@@ -425,13 +425,17 @@ def build_pick_request(cfg: HelpAskConfig, *, question: str,
 
 def parse_pick(response: ChatResponse, catalog: list[dict]) -> list[str] | None:
     """The chosen ids, in the model's order, only ones that are in the
-    catalog, at most PICK_MAX. None when the reply cannot be read at all
-    (the caller then has nothing to answer from)."""
+    catalog, at most PICK_MAX. None when the reply cannot be read at all,
+    or named ids and none of them is in the catalog: that is a confused
+    pick, not the model saying nothing answers. [] only when the model
+    itself returned an empty list."""
     obj = _tool_input(response, PICK_TOOL_NAME)
     if not isinstance(obj, dict) or not isinstance(obj.get("article_ids"), list):
         return None
     known = {e["id"] for e in catalog}
     ids = [i for i in dict.fromkeys(obj["article_ids"]) if isinstance(i, str) and i in known]
+    if obj["article_ids"] and not ids:
+        return None
     return ids[:PICK_MAX]
 
 
@@ -539,6 +543,15 @@ def fallback_answer(app_locale: str | None, support_email: str | None) -> str:
     base = (normalize_locale(app_locale) or "en").split("-", 1)[0]
     with_email, without = _FALLBACK.get(base, _FALLBACK["en"])
     return with_email.format(email=support_email) if support_email else without
+
+
+def nothing_picked(app_locale: str | None, support_email: str | None) -> dict:
+    """The result when the pick call read the whole catalog and chose no
+    article. The model has said nothing there answers, so the server's own
+    "not covered" line is true and is served without a second call."""
+    return {"answer": fallback_answer(app_locale, support_email), "covered": False,
+            "used_article_ids": [], "related_article_ids": [],
+            "outcome": "not_covered", "serve": True}
 
 
 def finalize(parsed: dict | None, *, articles: list[dict], app_locale: str | None,
