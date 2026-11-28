@@ -14,6 +14,8 @@ the source only for wiring that has no logic of its own.
 import json
 import re
 
+import pytest
+
 from tests.test_admin_load_path import _extract, _node, _src
 
 _GRID_JS = "\n".join(_extract(n) for n in ("_gcd", "_packGrid", "_planGrid"))
@@ -129,9 +131,13 @@ class jsVectorMap {
   constructor(o) {
     this.o = o; this._baseScale = 2; this._baseTransX = 0; this._baseTransY = 5;
     this.scale = 2; this.transX = 0; this.transY = 5; this.regions = {}; this.applied = 0;
+    this._defaultWidth = 900; this._defaultHeight = 566; this._width = 800; this._height = 400;
+    this.strict = 0;
+    this.canvas = {applyTransformParams: () => { this.applied++; }};
     built.push(this);
   }
-  _applyTransform() { this.applied++; }
+  _applyTransform() { this.strict++; this.applied++; }
+  _repositionLabels() {}
   destroy() { this.destroyed = true; }
   updateSize() {}
 }
@@ -143,7 +149,8 @@ function heatScale() { return {}; }
 
 _MAP_FNS = ("_sameCounts", "renderHeatMap", "setHeatMapView", "_heatHint", "_setHeatActive",
             "_markHeatSelection", "resetHeatMap", "focusHeatMapRegion", "_heatFocusBox",
-            "_wireHeatMap", "_restoreHeatView", "_drawHeatMap")
+            "_wireHeatMap", "_heatWheelFactor", "_heatPanRange", "_freeHeatPan",
+            "_restoreHeatView", "_drawHeatMap")
 
 
 def _map(script):
@@ -234,14 +241,76 @@ console.log(JSON.stringify({box: _heatFocusBox(node), one: _heatFocusBox(one)}))
     assert out["one"] == {"x": 1, "y": 2, "width": 3, "height": 4}, "a single piece keeps its own box"
 
 
-def test_the_wheel_only_reaches_the_map_after_a_click_or_with_a_modifier():
+def test_the_wheel_only_zooms_the_map_after_a_click_or_with_a_modifier():
     body = _extract("_wireHeatMap")
     guard = re.search(r"addEventListener\('wheel', e => \{(.*?)\}, \{([^}]*)\}\)", body, re.S)
-    assert guard, "no wheel guard on the map element"
-    assert "if (!st.active && !e.ctrlKey && !e.metaKey) e.stopPropagation();" in guard.group(1)
-    assert "capture: true" in guard.group(2), "it has to run before the library's listener on the canvas"
-    assert "preventDefault" not in guard.group(1), "a stopped wheel must still scroll the page"
+    assert guard, "no wheel handler on the map element"
+    lines = [ln.strip() for ln in guard.group(1).strip().splitlines()]
+    assert lines[0] == "if (!st.active && !e.ctrlKey && !e.metaKey) return;", \
+        "an inactive map must leave the wheel alone, before anything else, so the page scrolls"
+    assert guard.group(1).index("return;") < guard.group(1).index("preventDefault")
+    assert "passive: false" in guard.group(2), "preventDefault in a passive listener is ignored and the page scrolls too"
+    assert "_heatWheelFactor(e.deltaY, e.deltaMode, e.ctrlKey || e.metaKey)" in guard.group(1)
     assert "_setHeatActive(elId, true)" in body and "'mouseleave', () => _setHeatActive(elId, false)" in body
+    assert "zoomOnScroll: false" in _extract("_drawHeatMap"), \
+        "the library's own wheel zoom (a fixed 40 percent per event) must be off, or both run"
+
+
+def test_wheel_zoom_follows_how_far_the_wheel_moved():
+    """The library zoomed 40 percent per wheel event whatever the delta. A
+    trackpad swipe is dozens of small events, so the map ran to an end of
+    its range (Scott, 2026-11-28: "I cannot zoom in and out")."""
+    out = _node(_extract("_heatWheelFactor") + r"""
+const f = _heatWheelFactor;
+let swipe = 1; for (let i = 0; i < 30; i++) swipe *= f(4, 0, false);
+console.log(JSON.stringify({small: f(4, 0, false), smallIn: f(-4, 0, false), notch: f(-100, 0, false),
+  huge: f(-5000, 0, false), hugeOut: f(5000, 0, false), line: f(-3, 1, false), pinch: f(-4, 0, true),
+  zero: f(0, 0, false), swipe}));
+""")
+    assert 0.98 < out["small"] < 1 < out["smallIn"] < 1.02, "one small trackpad event is a small step"
+    assert 1.2 < out["notch"] < 1.4, "one mouse wheel notch is a visible step in"
+    assert out["huge"] == pytest.approx(out["hugeOut"] ** -1) and out["huge"] < 1.4, "one event is capped"
+    assert out["line"] > 1.1, "a wheel that reports lines is scaled up to pixels"
+    assert out["pinch"] > out["smallIn"], "a pinch zooms faster than a scroll of the same delta"
+    assert out["zero"] == 1
+    assert 0.7 < out["swipe"] < 0.8, "thirty small events are one gentle zoom out, not the end of the range"
+
+
+def test_a_zoomed_map_drags_sideways_on_a_card_wider_than_the_map():
+    """The library pins the map along any axis where the map is no larger
+    than the card. The US map is 900 wide; on a 1550 px card it could not
+    be dragged sideways until it was zoomed past 2.3 times."""
+    out = _map(r"""
+renderHeatMap('m', {US: 3}, {'US-TX': 2}, 'user');
+const m = built[0];
+m._width = 1550; m._height = 420; m._baseScale = 0.74;
+m.scale = 0.74; m.transX = 300; m.transY = 0; m._applyTransform();
+const atFit = {strict: m.strict, x: m.transX};
+m.scale = 1.4;                       // zoomed, and 900 * 1.4 is still narrower than the card
+m.transX = 100; m.transY = -50; m._applyTransform();
+const dragged = {strict: m.strict, x: m.transX, y: m.transY};
+m.transX = -5000; m.transY = 5000; m._applyTransform();
+const far = {x: m.transX, y: m.transY};
+m.transX = 5000; m.transY = -5000; m._applyTransform();
+const farOther = {x: m.transX, y: m.transY};
+console.log(JSON.stringify({atFit, dragged, far, farOther, view: [1550 / 1.4, 420 / 1.4]}));
+""")
+    assert out["atFit"]["strict"] >= 1, "at the fitted scale the library's own centering is kept"
+    assert out["dragged"]["strict"] == out["atFit"]["strict"], "once zoomed, the library's clamp is not used"
+    assert (out["dragged"]["x"], out["dragged"]["y"]) == (100, -50), "a zoomed map goes where it is dragged"
+    vw, vh = out["view"]
+    # A quarter of the smaller of map and view stays on screen at each end.
+    assert out["far"]["x"] == pytest.approx(900 * 0.25 - 900) and out["far"]["y"] == pytest.approx(vh - vh * 0.25)
+    assert out["farOther"]["x"] == pytest.approx(vw - 900 * 0.25) and out["farOther"]["y"] == pytest.approx(vh * 0.25 - 566)
+
+
+def test_the_hover_label_cannot_take_the_pointer():
+    """It sits inside the map, up and left of the pointer. Taking pointer
+    events it covered the zoom buttons, and moving onto it fired the map's
+    mouseleave, which switched wheel zoom off."""
+    src = _src()
+    css = src[src.index("<style>"):src.index("</style>")]
+    assert re.search(r"\.jvm-tooltip \{ pointer-events: none; \}", css)
 
 
 def test_list_rows_beside_both_maps_focus_the_map():

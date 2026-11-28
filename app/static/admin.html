@@ -178,6 +178,11 @@
   .heat-canvas:active { cursor: grabbing; }
   .heat-canvas .jvm-region { cursor: pointer; }
   .heat-canvas .jvm-region.heat-selected { stroke: var(--orange); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+  /* The hover label is drawn up and left of the pointer, inside the map.
+     Taking pointer events it covered the zoom buttons, and the pointer
+     moving onto it counted as leaving the map, which switched wheel zoom
+     off (Scott, 2026-11-28). */
+  .jvm-tooltip { pointer-events: none; }
   .heat-map .jvm-zoom-btn {
     width: 32px; height: 32px; left: 10px; padding: 0; box-sizing: border-box;
     font-size: 18px; line-height: 30px; text-align: center; font-weight: 600;
@@ -4034,7 +4039,7 @@ function _heatHint(st) {
   const place = st.view === 'us' ? 'state' : 'country';
   return st.active
     ? 'Wheel zooms the map. Move the pointer off it to scroll the page.'
-    : `Click the map, then the wheel zooms. Drag to pan. Click a ${place} to center it.`;
+    : `Click the map, then the wheel zooms (or pinch). Drag to pan once zoomed in. Click a ${place} to center it.`;
 }
 
 function _setHeatActive(elId, on) {
@@ -4170,12 +4175,22 @@ function _wireHeatMap(elId) {
   const el = document.getElementById(elId);
   if (!st || !el || st.wired) return;
   st.wired = true;
-  // The wheel reaches the library only once the map has been clicked, or
-  // with Ctrl or Cmd held (which is also what a trackpad pinch sends).
-  // Otherwise it is stopped on the way down and the page scrolls as usual.
+  // The wheel zooms only once the map has been clicked, or with Ctrl or Cmd
+  // held (which is also what a trackpad pinch sends). Otherwise the page
+  // scrolls as usual. The zoom is ours, not the library's: its handler
+  // moved a fixed 40 percent per wheel event whatever the delta, so one
+  // trackpad swipe (dozens of events) ran straight to an end of the range.
   el.addEventListener('wheel', e => {
-    if (!st.active && !e.ctrlKey && !e.metaKey) e.stopPropagation();
-  }, {capture: true, passive: true});
+    if (!st.active && !e.ctrlKey && !e.metaKey) return;
+    const m = st.map;
+    if (!m || !(m._baseScale > 0)) return;
+    e.preventDefault();
+    const box = el.getBoundingClientRect();
+    try {
+      m._setScale(m.scale * _heatWheelFactor(e.deltaY, e.deltaMode, e.ctrlKey || e.metaKey),
+                  e.clientX - box.left, e.clientY - box.top);
+    } catch (err) {}
+  }, {passive: false});
   el.addEventListener('mousedown', e => {
     st.downX = e.pageX; st.downY = e.pageY; st.dragged = false;
     _setHeatActive(elId, true);
@@ -4197,6 +4212,45 @@ function _wireHeatMap(elId) {
       } catch (e) {}
     }).observe(el);
   }
+}
+
+// How much one wheel event zooms. Proportional to how far the wheel moved,
+// so a trackpad's stream of small deltas is smooth and a mouse notch is a
+// visible step. A pinch arrives as small deltas with Ctrl set, so it gets a
+// stronger rate. One event never moves more than about a third.
+function _heatWheelFactor(deltaY, deltaMode, pinch) {
+  let d = (deltaY || 0) * (deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1);
+  d = Math.max(-120, Math.min(120, d));
+  return Math.exp(-d * (pinch ? 0.01 : 0.0025));
+}
+
+// The furthest a zoomed map may be dragged, as the allowed range of a
+// translate in map units: a quarter of the map (or of the view, when the
+// view is the smaller) always stays on screen.
+function _heatPanRange(mapSize, viewSize) {
+  const keep = Math.min(mapSize, viewSize) * 0.25;
+  return [keep - mapSize, viewSize - keep];
+}
+
+// Replace the library's clamp. Its own pins the map in place along any axis
+// where the map is no larger than the card, so on a wide card a map zoomed
+// to twice its size still could not be dragged sideways at all. At the
+// fitted scale the library's rule is kept (the whole map is in view and it
+// stays centered through a resize); once zoomed in, the map drags freely
+// within _heatPanRange.
+function _freeHeatPan(m) {
+  const strict = m._applyTransform;
+  m._applyTransform = function () {
+    if (!(this.scale > this._baseScale * 1.001)) return strict.call(this);
+    const [x0, x1] = _heatPanRange(this._defaultWidth, this._width / this.scale);
+    const [y0, y1] = _heatPanRange(this._defaultHeight, this._height / this.scale);
+    this.transX = Math.max(x0, Math.min(x1, this.transX));
+    this.transY = Math.max(y0, Math.min(y1, this.transY));
+    this.canvas.applyTransformParams(this.scale, this.transX, this.transY);
+    if (this._markers) this._repositionMarkers();
+    if (this._lines) this._repositionLines();
+    this._repositionLabels();
+  };
 }
 
 function _restoreHeatView(st, keep) {
@@ -4265,6 +4319,7 @@ function _drawHeatMap(elId, keepViewport) {
       map: st.view === 'us' ? 'us-states' : 'world',
       backgroundColor: 'transparent',
       zoomButtons: true,
+      zoomOnScroll: false,  // _wireHeatMap zooms on the wheel itself
       draggable: true,
       zoomMax: 20,
       zoomStep: 1.6,
@@ -4285,6 +4340,7 @@ function _drawHeatMap(elId, keepViewport) {
       },
     });
     st.drawnView = st.view;
+    _freeHeatPan(st.map);
     const canvas = el.querySelector('.heat-canvas');
     const zin = canvas.querySelector('.jvm-zoomin'), zout = canvas.querySelector('.jvm-zoomout');
     if (zin) { zin.title = 'Zoom in'; zin.setAttribute('role', 'button'); }
