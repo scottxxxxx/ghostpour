@@ -41,7 +41,9 @@ feature pays for itself out of one daily budget (app/services/help_ask.py).
 
 Order of the checks, cheapest first and the model last:
 size, shape, the on/off dial, the three rate limits, the spend cap (which
-is also the reservation), then the one model call.
+is also the reservation), then the model (one call, or with a Help set GP
+holds a pick call and then an answer call; a pick of nothing skips the
+second).
 
 Neither the question nor the answer is logged by anything in this file.
 """
@@ -322,6 +324,7 @@ async def help_ask_route(request: Request,
     from app.services.anthropic_or_fallback import route_with_fallback
     start = time.monotonic()
     pick_response = None
+    response = None
     try:
         if pick_request is not None:
             pick_response = await asyncio.wait_for(
@@ -336,9 +339,14 @@ async def help_ask_route(request: Request,
             articles = [{"id": i, "title": by_id[i]["title"], "body": by_id[i]["body"]}
                         for i in picked or []]
             model_request = _answer_request(articles)
-        response = await asyncio.wait_for(
-            route_with_fallback(app_state.provider_router, model_request, db),
-            timeout=help_ask.MODEL_TIMEOUT_SECONDS)
+        # A pick that was read and chose nothing means no article is about
+        # the question (most often it is not about the app at all). The
+        # answer call would only write "Help has no answer" at about half
+        # the question's cost and time, so the server's own line says it.
+        if pick_response is None or picked != []:
+            response = await asyncio.wait_for(
+                route_with_fallback(app_state.provider_router, model_request, db),
+                timeout=help_ask.MODEL_TIMEOUT_SECONDS)
     except Exception as exc:  # noqa: BLE001
         elapsed = int((time.monotonic() - start) * 1000)
         # A provider that ANSWERED with an error did not bill. A timeout or
@@ -356,11 +364,15 @@ async def help_ask_route(request: Request,
         raise _unavailable("model_error")
     elapsed = int((time.monotonic() - start) * 1000)
 
-    result = help_ask.finalize(help_ask.parse_reply(response), articles=articles,
-                               app_locale=body.app_locale, support_email=support_email,
-                               catalog=catalog)
-    cost = help_ask.actual_cost(pricing, prices, model_request, response)
-    tokens_in, tokens_out = response.input_tokens, response.output_tokens
+    if response is None:
+        result = help_ask.nothing_picked(body.app_locale, support_email)
+        cost, tokens_in, tokens_out = 0.0, 0, 0
+    else:
+        result = help_ask.finalize(help_ask.parse_reply(response), articles=articles,
+                                   app_locale=body.app_locale, support_email=support_email,
+                                   catalog=catalog)
+        cost = help_ask.actual_cost(pricing, prices, model_request, response)
+        tokens_in, tokens_out = response.input_tokens, response.output_tokens
     if pick_response is not None:
         # One row per question: both calls' tokens and cost are added. If
         # either call reported no usage, the reservation stands.
@@ -377,7 +389,8 @@ async def help_ask_route(request: Request,
     # means the reply was cut off at the cap, not that the model had no answer.
     logger.info("help_ask outcome=%s stop=%s kb=%s picked=%s catalog=%d used=%d related=%d "
                 "in=%s out=%s cost_usd=%s ms=%d", result["outcome"],
-                (response.usage or {}).get("finish_reason"),
+                (response.usage or {}).get("finish_reason") if response is not None
+                else "no_answer_call",
                 f"{kb_hash[:12]}/{kb_language}" if pick_response is not None else "none",
                 len(articles) if pick_response is not None else "-", len(catalog or []),
                 len(result["used_article_ids"]), len(result["related_article_ids"]),
