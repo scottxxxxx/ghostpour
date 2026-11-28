@@ -266,22 +266,59 @@ def test_ids_the_pick_invented_are_dropped_and_five_is_the_most(client, mock_pro
 
 
 @pytest.mark.parametrize("pick", [
-    _pick([]),
+    _pick(["not-an-article", "nor-this"]),
     ChatResponse(text="no idea", input_tokens=10, output_tokens=5, model="m",
                  provider="anthropic", usage={"input_tokens": 10, "output_tokens": 5},
                  raw_response_json=json.dumps({"content": [{"type": "text", "text": "x"}]})),
 ])
-def test_no_pick_still_gets_an_answer_from_the_catalog_alone(client, mock_provider, pick):
-    """An empty or unreadable pick is not a failure: the answer call still
-    sees the catalog and can say Help has no answer, or point at an article."""
+def test_a_pick_that_cannot_be_read_still_gets_an_answer_from_the_catalog(
+        client, mock_provider, pick):
+    """An unreadable pick, or one that names only ids that do not exist, is
+    not the model saying nothing answers: the answer call still sees the
+    catalog and can say Help has no answer, or point at an article."""
     mock_provider.side_effect = [pick, _reply("Help does not have an answer.", False, [],
                                               related=["am-import"])]
     r = _post(client, _kb_body(question="what is the capital of France"))
     assert r.status_code == 200, r.text
     assert r.json()["covered"] is False and r.json()["related_article_ids"] == ["am-import"]
+    assert mock_provider.call_count == 2
     answer = _sent(mock_provider, 1)
     assert answer.user_content.count("<article id=") == 0
     assert answer.user_content.count("<entry id=") == 75
+
+
+def test_a_pick_of_nothing_is_answered_without_a_second_call(client, mock_provider,
+                                                             tmp_db_path):
+    """The real question on 2026-11-28: who the president is. The pick read
+    the catalog and chose nothing, and the answer call then cost as much
+    again to write "Help has no answer". The server's own line says it."""
+    mock_provider.side_effect = [_pick([])]
+    body = _kb_body(question="who's the president of the united states",
+                    support_email="help@example.com")
+    r = _post(client, body)
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "answer": help_ask.fallback_answer("en", "help@example.com"),
+        "covered": False, "used_article_ids": [], "related_article_ids": [],
+        "source": "kb", "output_language": None, "kb_hash": KB_2702,
+    }
+    assert "help@example.com" in r.json()["answer"]
+    assert mock_provider.call_count == 1
+    (row,) = _rows(tmp_db_path, body["device_id"])
+    assert row["outcome"] == "not_covered" and row["cost_final"] == 1
+    assert json.loads(row["offered_article_ids"]) == []
+    # The row is the pick call alone.
+    assert row["input_tokens"] == 5000 and row["output_tokens"] == 30
+    assert row["cost_usd"] == pytest.approx(MODEL_COST)
+
+
+def test_the_line_for_a_pick_of_nothing_is_in_the_apps_language(client, mock_provider):
+    mock_provider.side_effect = [_pick([])]
+    r = _post(client, _kb_body(app_locale="pt-BR", question="quem é o presidente?"))
+    assert r.status_code == 200, r.text
+    assert r.json()["answer"] == help_ask.fallback_answer("pt-BR", None)
+    assert r.json()["answer"].startswith("A Ajuda não tem")
+    assert mock_provider.call_count == 1
 
 
 def test_a_pick_that_fails_is_a_503_and_keeps_the_reservation(client, mock_provider,

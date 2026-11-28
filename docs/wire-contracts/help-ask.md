@@ -63,6 +63,15 @@ answer from those articles in full. Expect about twice the latency of the
 `help_ask_events` keeps one row per question: `offered_article_ids` is what
 GP chose, and tokens and cost are the two calls added.
 
+When the first call reads the catalog and chooses nothing (the question is
+not about the app, or no article is about it), GP does not make the second
+call. The response is 200 with `covered` false, both id lists empty, and
+`answer` set to GP's own fixed line ("Help doesn't have an answer to that
+question. For more help, write to ...") in the language of `app_locale`,
+not of the question. The row has `outcome` `not_covered` and an empty
+`offered_article_ids`. A first call that cannot be read, or that names only
+ids that do not exist, still gets the second call.
+
 **Importing a Help set.** GP keeps every imported set, in
 `config/help-kb/<app_id>/<kb_hash>/`. Before a build that changes Help
 reaches users, the app team sends GP the commit and the hash, and GP runs
