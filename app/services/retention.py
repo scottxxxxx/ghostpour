@@ -62,12 +62,18 @@ KEEP_USAGE_ROWS_FOR: tuple[str, ...] = KEEP_RAW_REQUESTS_FOR
 
 # Dated holds: usage_log rows of one app inside a window keep their raw
 # request/reply and are never expired, whoever made them (Scott, 2026-11-16:
-# Steven's N-400 run last week is the only N-400 session from a production
-# install, preserve it). Keyed by app and date rather than user id because
-# the run spans anonymous accounts that only a prod read could list. Remove
-# the entry to let the rows age out normally.
+# Steven's N-400 run is the only N-400 session from a production install,
+# preserve it). Keyed by app and date rather than user id, so no account id
+# is written here. Remove the entry to let the rows age out normally.
+#
+# Narrowed 2026-11-28 (Scott, relayed by the N-400 team: "Narrow it to
+# Steven"). The window was 2026-11-09 to 2026-11-17 and also held 9 rows of
+# two other accounts, from 11-09 and 11-13. A prod read on 2026-11-28 found
+# that Steven's 45 rows are all on 2026-11-14 and that no other account has
+# an N-400 row that day, so one day holds his run and nothing else. The
+# other 9 rows are back on the normal 30 and 90 day retention.
 HOLD_USAGE_WINDOWS: tuple[tuple[str, str, str], ...] = (
-    ("n400", "2026-11-09T00:00:00", "2026-11-17T00:00:00"),
+    ("n400", "2026-11-14T00:00:00", "2026-11-15T00:00:00"),
 )
 
 
