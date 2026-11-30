@@ -533,7 +533,29 @@ CAPTURE_METADATA_ALLOWLIST = frozenset({
     # here would be a second place to update and a new way to drop a kind
     # they add later, which is the `to_name` shape.
     "material_kind",
+    # How the diarizer split this recording, so CQ knows when a transcript's
+    # speaker labels are not worth trusting (one label holding nearly all of
+    # the talk is a merged cluster, and every "who said it" claim taken from
+    # it is a guess). Added 2026-11-30, keys agreed between CQ and SS; SS
+    # ships it in 1.21 and CQ tolerates it being absent.
+    #
+    # Shape, forwarded verbatim and never inspected here: an object with
+    # `label_count` (int), `dominant_label` (str), `dominant_label_share`
+    # (0..1), `self_share` (0..1, or null when no owner is enrolled) and
+    # `basis` ("talk_time" | "chars"). CQ owns it. A null INSIDE the object
+    # crosses as null: the None-drop below only looks at the top-level value.
+    "diarization",
+    # Other names the person holding the phone goes by, besides `user_label`:
+    # the onboarding name and the like. An array of strings, forwarded
+    # verbatim, so CQ can match "self" when the label is a nickname. Same
+    # date and agreement as `diarization`.
+    "owner_aliases",
 })
+
+# Keys already reported by the warning in capture(). Process-wide and never
+# cleared: one line per key per container life says a client is sending
+# something this hop does not forward, and a line per capture would bury it.
+_reported_dropped_keys: set[str] = set()
 
 
 async def capture(
@@ -615,6 +637,20 @@ async def capture(
         k: v for k, v in (passthrough or {}).items()
         if k in CAPTURE_METADATA_ALLOWLIST and v is not None
     }
+    # Make the drop audible. A key a client sends that is not on the list is
+    # accepted by the route, present in the request, and gone here, and
+    # neither end can see that: the client saw a 200 and CQ saw a complete
+    # body that simply lacked it (the `to_name` shape). The key NAME only,
+    # never the value, which is the client's data.
+    _dropped = sorted(
+        str(k) for k in (passthrough or {})
+        if k not in CAPTURE_METADATA_ALLOWLIST and str(k) not in _reported_dropped_keys)
+    if _dropped:
+        _reported_dropped_keys.update(_dropped)
+        logger.warning(
+            "cq_capture_metadata_dropped keys=%s app=%s (not on "
+            "CAPTURE_METADATA_ALLOWLIST, so CQ never sees them)",
+            ",".join(_dropped), app_id)
     if origin_id:
         metadata["origin_id"] = origin_id
     if origin_type:
