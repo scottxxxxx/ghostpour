@@ -1263,6 +1263,27 @@ MIGRATIONS = [
     # the dashboard can show money (Scott, 2026-10-22). None = Apple did not say.
     "ALTER TABLE purchases ADD COLUMN price_paid REAL",
     "ALTER TABLE purchases ADD COLUMN currency TEXT",
+    # An app's own paid plan (Tech Rehearsal 1.0, Scott 2026-11-30), one row
+    # per (app, Apple original transaction). Apart from users.tier and
+    # users.original_transaction_id on purpose: TR shares the user row with
+    # ShoulderSurf, and a TR purchase must never move an SS plan.
+    # status: active | expired | revoked | refunded.
+    """CREATE TABLE IF NOT EXISTS app_entitlements (
+        app_id TEXT NOT NULL,
+        original_transaction_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        is_trial INTEGER NOT NULL DEFAULT 0,
+        expires_at TEXT,
+        environment TEXT,
+        transaction_id TEXT,
+        source TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (app_id, original_transaction_id)
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_app_entitlements_user ON app_entitlements(user_id, app_id)",
     # The free monthly Project Chat taste (Scott 2026-10-13): one
     # CONVERSATION a month on SS AI, counted as distinct metadata.session_id
     # per UTC calendar month. New builds only; see project_chat_policy.

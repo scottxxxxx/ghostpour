@@ -75,6 +75,13 @@ async def merge_into(db: aiosqlite.Connection, anon: dict, apple: dict) -> dict:
         from app.services.unlocks import _resolve_pending
         await _resolve_pending(db, apple["id"])
 
+    # An app's own plan (Tech Rehearsal) follows the same rule as the SS
+    # plan above: it moves unless the Apple account holds an active one.
+    from app.services import app_entitlements
+    ent = await app_entitlements.merge(db, anon["id"], apple["id"])
+    moved["app_entitlements"] = ent["moved"]
+    plan_conflict = plan_conflict or ent["conflict"]
+
     await db.execute("UPDATE users SET is_active = 0, updated_at = ? WHERE id = ?",
                      (now, anon["id"]))
     from app.services.account_groups import link

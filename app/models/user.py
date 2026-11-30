@@ -16,7 +16,11 @@ ANONYMOUS_SUB_PREFIX = "anonymous:"
 # anonymous door, the token app claim and the push exclusion were live.
 # i765 joined 2026-10-09 the same way n400 did: caps in its own budget
 # document, the strict token claim, the push exclusion, all in one change.
-ANONYMOUS_APPS = frozenset({"shouldersurf", "n400", "i765"})
+# techrehearsal joined 2026-11-30 (Scott, TR 1.0) on ShoulderSurf's rule, not
+# N-400's: no allowance at all until a verified purchase binds a plan
+# (app/services/app_entitlements.py), so the door opens onto $0 and needs
+# no anonymous caps behind it.
+ANONYMOUS_APPS = frozenset({"shouldersurf", "n400", "i765", "techrehearsal"})
 
 
 class UserRecord(BaseModel):

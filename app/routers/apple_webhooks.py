@@ -359,6 +359,23 @@ async def apple_notifications(
         logger.info("Apple notification: unlock %s type=%s, no action", product_id, notification_type)
         return {"status": "received", "action": "none", "type": notification_type}
 
+    # An app's own plan (Tech Rehearsal, 2026-11-30) is kept in
+    # app_entitlements and handled here, before anything below can look for
+    # the SS subscription slot. It never touches users.tier.
+    from app.routers.config import load_apps as _load_apps_ent
+    from app.services import app_entitlements as _app_ent
+    _ent_app = _app_ent.app_for_product(_load_apps_ent(), product_id)
+    if _ent_app:
+        from app.services.subscriptions import money_fields_from_apple as _ent_money
+        _ent_res = await _app_ent.apply_notification(
+            db, app_id=_ent_app, notification_type=notification_type,
+            transaction_info=transaction_info,
+            expires_at=_ms_to_iso(transaction_info.get("expiresDate")),
+            trial=_app_ent.is_trial(_ent_money(transaction_info)))
+        logger.info("Apple notification: %s plan %s type=%s -> %s",
+                    _ent_app, product_id, notification_type, _ent_res)
+        return {"status": "received", **_ent_res}
+
     # Only ShoulderSurf's own subscription products may move users.tier
     # (TR, 2026-10-18). Tech Rehearsal's bundle is ours too, so its
     # notifications are accepted above, and TR shares one user row with SS and

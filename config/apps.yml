@@ -97,6 +97,15 @@ apps:
     # so their tier (e.g. pro) carries SS defaults; these scope app-specific
     # caps without editing the shared tiers.yml. Applied ONLY for
     # app_id=techrehearsal — SS (shouldersurf / no header) is never touched.
+    # TR's own plan (Scott, 2026-11-30). Both products are in one
+    # subscription group and buy the same entitlement. A purchase is
+    # recorded in app_entitlements from the transaction Apple signed and
+    # never touches users.tier (app/services/app_entitlements.py). The
+    # budget caps above are keyed on that row now; X-TR-Entitlement is
+    # ignored.
+    entitlement_products:
+      com.weirtech.techrehearsal.sub.monthly: paid
+      com.weirtech.techrehearsal.sub.annual: paid
     tier_overrides:
       max_images_per_request: 1   # TR live-interview single-shot cap (TR ask 2026-06-23; tunable)
   n400:

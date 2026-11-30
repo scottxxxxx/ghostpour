@@ -204,6 +204,10 @@ class TransactionIdentity:
     # subscription is real; nothing proved this caller bought it. The
     # tier is granted, a plan is never moved off another account on it.
     via_lookup: bool = False
+    # Apple's expiresDate off the signed payload, ISO-8601, or None when
+    # nothing was signed or the product has no expiry (2026-11-30, for an
+    # app's own plan in app_entitlements).
+    expires_at: str | None = None
 
     @property
     def is_xcode(self) -> bool:
@@ -307,6 +311,16 @@ def verify_storekit_test_transaction(jws: str, bundle_ids: set[str],
     return payload
 
 
+def _expires_iso(payload: dict) -> str | None:
+    """Apple's expiresDate (milliseconds) as ISO-8601 UTC, or None."""
+    from datetime import datetime, timezone
+    try:
+        ms = int(payload.get("expiresDate"))
+    except (TypeError, ValueError):
+        return None
+    return datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc).isoformat()
+
+
 def resolve_identity(body, settings, remote_configs: dict | None = None) -> TransactionIdentity:
     """Work out who this transaction really is.
 
@@ -348,6 +362,7 @@ def resolve_identity(body, settings, remote_configs: dict | None = None) -> Tran
                             product_id=local.get("productId"),
                             verified=True,
                             money=money_fields_from_apple(local),
+                            expires_at=_expires_iso(local),
                             # No reject_reason for an implausible id: a local
                             # StoreKit configuration numbers from 0, so "0" is
                             # an honest Xcode id and not something to alert on.
@@ -388,6 +403,7 @@ def resolve_identity(body, settings, remote_configs: dict | None = None) -> Tran
             product_id=payload.get("productId"),
             verified=True,
             money=money_fields_from_apple(payload),
+            expires_at=_expires_iso(payload),
             reject_reason=(
                 None if is_plausible_transaction_id(otid)
                 else f"apple_signed_but_implausible_otid: {otid!r}"
