@@ -12,9 +12,8 @@ Three rules live here so the route reads them in one place:
 - Interview only. Negotiation, pitch and personal scenarios are out of
   scope for v1, and a generic document for them would be worse than a
   refusal, so any other scenario is a 400.
-- Paid only, read from `X-TR-Entitlement` because that is the only paid
-  signal TR has on the wire today (tr_budget keys its caps on the same
-  header). When the server-side TR entitlement lands, this reads that.
+- Paid only, read from the server-side TR plan (app_entitlements) since
+  2026-11-30. The X-TR-Entitlement header is ignored.
 - Web search is on for this call type and no other. The SS search caps in
   search_caps are keyed on the account tier, which is `free` for every TR
   account, so the generic flag would be paywalled; TR meters in dollars

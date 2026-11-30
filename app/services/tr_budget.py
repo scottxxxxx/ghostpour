@@ -1,5 +1,11 @@
 """Per-app budget gate for Tech Rehearsal (#249).
 
+SINCE 2026-11-30 the `entitlement` every function here takes is the
+SERVER-SIDE plan (app/services/app_entitlements.plan_for: paid or free),
+never the X-TR-Entitlement header, which is ignored. An anonymous account
+with no plan is refused before this gate is asked. The paragraphs below
+describe the header because that is what the gate was built on.
+
 Tech Rehearsal's free/paid plan is a TR-side entitlement, sent per call as the
 `X-TR-Entitlement: free|paid` header. It is INDEPENDENT of the user's
 ShoulderSurf subscription tier, and TR users share one user row with SS (same

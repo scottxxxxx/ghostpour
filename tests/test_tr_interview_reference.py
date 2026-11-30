@@ -158,11 +158,14 @@ def _post(client, user, entitlement, system_prompt=None, **meta_over):
                             output_tokens=1, model="claude-sonnet-5", provider="anthropic",
                             usage={}, raw_request_json="{}", raw_response_json="{}")
 
-    headers = {**user["headers"], "X-App-ID": "techrehearsal"}
-    if entitlement is not None:
-        headers["X-TR-Entitlement"] = entitlement
+    # The plan is the server-side row since 2026-11-30 (app_entitlements;
+    # the row itself is exercised in tests/test_tr_plan.py). The header is
+    # sent as "paid" on every call here to show it decides nothing.
+    headers = {**user["headers"], "X-App-ID": "techrehearsal", "X-TR-Entitlement": "paid"}
     with patch("app.services.anthropic_or_fallback.route_with_fallback",
-               new=AsyncMock(side_effect=_capture)):
+               new=AsyncMock(side_effect=_capture)), \
+         patch("app.services.app_entitlements.plan_for",
+               new=AsyncMock(return_value=entitlement or "none")):
         payload = {"provider": "auto", "model": "auto", "user_content": "",
                    "metadata": _meta(**meta_over)}
         if system_prompt:

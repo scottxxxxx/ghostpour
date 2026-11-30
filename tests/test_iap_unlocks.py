@@ -438,7 +438,9 @@ def test_a_lapsed_or_refunded_tr_subscription_leaves_the_ss_plan_alone(client, t
     uid, _ = _user(tmp_db_path, tier="pro")
     for ntype in ("EXPIRED", "REFUND", "REVOKE", "GRACE_PERIOD_EXPIRED"):
         r = _notify(client, monkeypatch, ntype, TR_SUB, "tr-otid", token=uid.upper())
-        assert r.json()["reason"] == "not_a_tier_product", (ntype, r.json())
+        # Since 2026-11-30 a TR plan product is handled in app_entitlements
+        # (tests/test_tr_plan.py) and returns before the SS tier code.
+        assert r.json()["action"].startswith("entitlement_"), (ntype, r.json())
     assert _row(tmp_db_path, "SELECT tier FROM users WHERE id=?", uid) == ("pro",)
 
 

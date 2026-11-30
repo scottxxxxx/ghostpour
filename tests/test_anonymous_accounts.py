@@ -72,10 +72,10 @@ def test_a_non_uuid_install_id_is_refused(client, bad):
     assert r.status_code == 400 and r.json()["detail"]["code"] == "invalid_request"
 
 
-@pytest.mark.parametrize("headers", [{}, {"X-App-ID": "techrehearsal"}])
+@pytest.mark.parametrize("headers", [{}, {"X-App-ID": "unknown"}])
 def test_only_the_anonymous_apps_are_offered_anonymous_accounts(client, headers):
-    """shouldersurf, n400 and (2026-10-09) i765; techrehearsal and a headerless
-    caller are refused."""
+    """shouldersurf, n400, (2026-10-09) i765 and (2026-11-30) techrehearsal; a
+    caller that names no app is refused."""
     r = _anon(client, headers=headers)
     assert r.status_code == 403 and r.json()["detail"]["code"] == "anonymous_not_offered"
 

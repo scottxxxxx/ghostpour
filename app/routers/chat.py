@@ -650,6 +650,39 @@ async def verify_receipt(
             price_paid=identity.money.get("price_paid"), currency=identity.money.get("currency"))
         return res
 
+    # An app's own plan (Tech Rehearsal, 2026-11-30) is not a tier either.
+    # It is written to app_entitlements and never reaches the subscription
+    # code below, which writes users.tier and the ONE SS subscription slot;
+    # TR shares the user row, so that would hand a TR buyer an SS plan. Like
+    # an unlock it is granted only on a transaction Apple signed, whatever
+    # the subscription dial says: the client's word is never enough.
+    from app.routers.config import load_apps as _load_apps_plan
+    from app.services import app_entitlements
+    _plan_app = (app_entitlements.app_for_product(_load_apps_plan(), _effective_product_id)
+                 or (None if identity.verified else
+                     app_entitlements.app_for_product(_load_apps_plan(), body.product_id)))
+    if _plan_app:
+        if getattr(request.state, "app_id", None) != _plan_app:
+            raise HTTPException(status_code=400, detail={
+                "code": "wrong_app",
+                "message": "This product belongs to a different app."})
+        if not (identity.verified and identity.product_id and identity.original_transaction_id):
+            raise HTTPException(status_code=400, detail={
+                "code": "signed_transaction_required",
+                "message": "A plan needs the signed transaction (JWS)."})
+        _ent_row = await app_entitlements.record(
+            db, app_id=_plan_app, user_id=user.id,
+            original_transaction_id=identity.original_transaction_id,
+            product_id=identity.product_id, expires_at=identity.expires_at,
+            trial=app_entitlements.is_trial(identity.money),
+            environment=identity.environment, transaction_id=identity.transaction_id,
+            source="verify_receipt")
+        _ent_plan = await app_entitlements.plan_for(db, user, _plan_app)
+        logger.info("verify-receipt: %s plan user=%s product=%s plan=%s expires=%s env=%s",
+                    _plan_app, user.id[:8], identity.product_id, _ent_plan,
+                    identity.expires_at, identity.environment)
+        return app_entitlements.read_back(_plan_app, _ent_plan, _ent_row)
+
     # Look up tier for this product
     new_tier_name = PRODUCT_TO_TIER.get(_effective_product_id)
     if not new_tier_name:
@@ -1091,6 +1124,17 @@ async def sync_subscription(
     tier_config = request.app.state.tier_config
     now = datetime.now(timezone.utc)
 
+    # An app with its own plan (Tech Rehearsal) has no say over the SS tier
+    # on the row it shares: its "no active product" would otherwise take the
+    # same person's ShoulderSurf Plus or Pro to free. Its plan state is
+    # GET /v1/entitlement.
+    from app.routers.config import load_apps as _load_apps_sync
+    from app.services import app_entitlements as _app_ent
+    _sync_app = getattr(request.state, "app_id", None)
+    if _app_ent.products(_load_apps_sync(), _sync_app):
+        return {"status": "ok", "action": "none", "tier": user.tier,
+                "warning": "app_has_its_own_plan"}
+
     if body.active_product_id is None:
         # No active subscription — downgrade to free if not already
         if user.tier == "free":
@@ -1231,6 +1275,26 @@ async def sync_subscription(
         result["monthly_limit_usd"] = limit
         result["allocation_resets_at"] = resets_at
     return result
+
+
+@router.get("/entitlement")
+async def app_entitlement(
+    request: Request,
+    user: UserRecord = Depends(get_current_user),
+    db: aiosqlite.Connection = Depends(get_db),
+):
+    """The caller's plan in the calling app, for an app that sells its own
+    (Tech Rehearsal). The same object verify-receipt answers, so the client
+    can show plan state from GP on launch and after a restore."""
+    from app.routers.config import load_apps
+    from app.services import app_entitlements
+    app_id = getattr(request.state, "app_id", None)
+    if not app_entitlements.products(load_apps(), app_id):
+        raise HTTPException(status_code=404, detail={
+            "code": "no_app_plan", "message": "This app has no plan of its own."})
+    return app_entitlements.read_back(
+        app_id, await app_entitlements.plan_for(db, user, app_id),
+        await app_entitlements.current_row(db, user.id, app_id))
 
 
 @router.get("/usage/me")
@@ -2057,9 +2121,16 @@ async def _chat_impl(
     # 1.8. Tech Rehearsal's interview reference: interview scenarios only,
     # and paid only (Scott, 2026-10-21). Refused before anything is spent;
     # the plan refusal is the lean 200 envelope TR already branches on.
+    # TR's plan is the server-side row (app_entitlements, 2026-11-30):
+    # paid, free, or none for an anonymous account with no plan. The
+    # X-TR-Entitlement header is ignored. None for every other app.
+    _tr_plan: str | None = None
+    if app_id == "techrehearsal":
+        from app.services import app_entitlements as _tr_ent
+        _tr_plan = await _tr_ent.plan_for(db, user, app_id)
     from app.services import tr_interview_reference as _tr_ref
     _ref_refusal = _tr_ref.refusal(body.get_meta("call_type"), body.get_meta("scenario"),
-                                   request.headers.get("X-TR-Entitlement"))
+                                   _tr_plan)
     if _ref_refusal == "scenario":
         raise HTTPException(status_code=400, detail={
             "code": "scenario_not_supported",
@@ -2067,7 +2138,7 @@ async def _chat_impl(
         })
     if _ref_refusal == "plan":
         logger.info("tr_interview_reference_plan_required user=%s entitlement=%r",
-                    user.id, request.headers.get("X-TR-Entitlement"))
+                    user.id, _tr_plan)
         return JSONResponse(status_code=200, content={
             "text": "",
             "model": body.model,
@@ -2530,6 +2601,19 @@ async def _chat_impl(
     )
     effective_limit = effective_monthly_limit(
         user, tier, anonymous_capped=_anon_caps is not None)
+    # TR meters itself (own_account_meter) and its own gate (5.6b) decides
+    # every TR call from the TR plan. The SS allowance gate below reads the
+    # SS tier and the SS meter on the shared row, so left on it would stop
+    # a paid anonymous TR account (SS allowance 0) and a TR user whose SS
+    # free allowance happens to be spent. It steps aside only while TR's
+    # gate is enabled, so TR is never left with no gate at all. -1 is how
+    # this route already says "the SS allowance does not apply": the gate
+    # below skips, and the X-Allocation and X-Monthly headers (which describe
+    # the SS allowance, never TR's) are not sent on a TR response.
+    from app.services import tr_budget as _tr_budget_pre
+    if app_id == "techrehearsal" and (
+            _tr_budget_pre.tr_budget_config(_load_apps_anon()) or {}).get("enabled"):
+        effective_limit = -1
 
     # 5.6. Pre-call gates — block before any LLM tokens are spent.
     # These run after feature hooks so they see the assembled prompt
@@ -2681,7 +2765,8 @@ async def _chat_impl(
             return JSONResponse(status_code=200, content=block_payload)
 
     # 5.6b. Tech Rehearsal per-app budget gate. TR free/paid is the
-    # X-TR-Entitlement header, independent of the SS tier above, and TR shares
+    # server-side plan in app_entitlements (the X-TR-Entitlement header is
+    # ignored since 2026-11-30), independent of the SS tier above, and TR shares
     # the SS user row — so it can't use the per-user bucket. Cap TR spend per
     # UTC month by summing this user's techrehearsal usage_log rows. DORMANT
     # until apps.techrehearsal.budget.enabled is true (and the marginal-cost
@@ -2692,7 +2777,14 @@ async def _chat_impl(
         from app.services import tr_budget
         _tr_budget_cfg = tr_budget.tr_budget_config(load_apps())
         if _tr_budget_cfg and _tr_budget_cfg.get("enabled"):
-            _entitlement = request.headers.get("X-TR-Entitlement")
+            from app.services import app_entitlements as _tr_ent_gate
+            if _tr_plan == _tr_ent_gate.NONE:
+                # Anonymous with no plan: nothing until a purchase binds one
+                # or the person signs in. Refused before anything is spent.
+                logger.info("tr_plan_required user=%s", user.id)
+                return JSONResponse(status_code=200, content=_tr_ent_gate.plan_required_envelope(
+                    request.app.state.remote_configs, app_id, body.model, body.provider))
+            _entitlement = _tr_plan
             _tr_estimate = None
             if pricing.is_loaded:
                 _tr_estimate = estimate_call_cost_usd(

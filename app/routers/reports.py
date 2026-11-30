@@ -359,13 +359,26 @@ async def _generate(meeting_id, body, request, user, tier, db, meeting_data):
     # this closes the pre-block gap. Shape per TR's client contract: 429
     # with code allocation_exhausted routes to their upgrade flow.
     app_id_for_gate = getattr(request.state, "app_id", "unknown")
+    _tr_gate_on = False  # True: TR's own gate ran, so the SS allowance gate below steps aside
     if app_id_for_gate == "techrehearsal":
         from app.routers.config import load_apps
         from app.services import tr_budget
         _tr_cfg = tr_budget.tr_budget_config(load_apps())
         if _tr_cfg and _tr_cfg.get("enabled"):
+            _tr_gate_on = True
+            # The plan is the server-side row; X-TR-Entitlement is ignored.
+            from app.services import app_entitlements
+            _tr_plan = await app_entitlements.plan_for(db, user, app_id_for_gate)
+            if _tr_plan == app_entitlements.NONE:
+                _plan_cta = app_entitlements.plan_required_cta(
+                    request.app.state.remote_configs, app_id_for_gate)
+                raise HTTPException(status_code=429, detail={
+                    "code": app_entitlements.CODE_PLAN_REQUIRED,
+                    "message": (_plan_cta.get("text") or {}).get("en", ""),
+                    "cta": _plan_cta,
+                })
             _tr_block, _tr_info = await tr_budget.would_exceed_tr_budget(
-                db, user.id, request.headers.get("X-TR-Entitlement"),
+                db, user.id, _tr_plan,
                 None, _tr_cfg,  # no marginal estimate: already-over check only
             )
             if _tr_block:
@@ -391,7 +404,7 @@ async def _generate(meeting_id, body, request, user, tier, db, meeting_data):
     from app.services.allowance import effective_monthly_limit
     effective_limit = effective_monthly_limit(user, tier)
 
-    if effective_limit != -1:
+    if effective_limit != -1 and not _tr_gate_on:
         from app.services.budget_gate import (
             dollars_to_credits,
             estimate_call_cost_usd,
