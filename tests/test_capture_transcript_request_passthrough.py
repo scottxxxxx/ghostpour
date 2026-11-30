@@ -332,3 +332,95 @@ def test_a_capture_without_the_key_is_unchanged(sent):
     invent one: a fabricated identity assignment is indistinguishable at CQ
     from a user's real answer, and it would rewrite a name in extraction."""
     assert "speaker_identities" not in sent["metadata"]
+
+
+# --- diarization and owner_aliases (CQ and SS, 2026-11-30) -----------------
+#
+# SS 1.21 puts both under `metadata`; CQ reads them at ingest and tolerates
+# their absence. That tolerance is the hazard: a key eaten on this hop looks
+# exactly like a client that never sent it, at both ends. Rule 3 again, so
+# the receipt is the body at the httpx boundary, compared value by value and
+# type by type.
+
+DIARIZATION = {
+    "label_count": 3,
+    "dominant_label": "Speaker 1",
+    "dominant_label_share": 0.956,
+    "self_share": None,
+    "basis": "talk_time",
+}
+OWNER_ALIASES = ["Anastasia", "Nastya K."]
+
+
+@pytest.fixture
+def sent_with_diarization(client, pro_user, cq_wire):
+    body = json.loads(json.dumps(SS_BODY))
+    body["metadata"]["diarization"] = DIARIZATION
+    body["metadata"]["owner_aliases"] = OWNER_ALIASES
+    resp = client.post("/v1/capture-transcript", json=body,
+                       headers=pro_user["headers"])
+    assert resp.status_code == 200, resp.text
+    return _wait_for_wire(cq_wire)
+
+
+def test_diarization_reaches_cq_with_every_value_and_type(sent_with_diarization):
+    md = sent_with_diarization["metadata"]
+    assert "diarization" in md, "the allowlist ate it and nothing at either end says so"
+    got = md["diarization"]
+    assert got == DIARIZATION
+    assert type(got["label_count"]) is int
+    assert type(got["dominant_label_share"]) is float
+    assert type(got["dominant_label"]) is str and type(got["basis"]) is str
+    assert "self_share" in got and got["self_share"] is None, (
+        "a null inside the object means no owner is enrolled; dropping the key "
+        "turns that into a shape CQ was not promised")
+
+
+def test_owner_aliases_reaches_cq_as_the_same_list(sent_with_diarization):
+    md = sent_with_diarization["metadata"]
+    assert "owner_aliases" in md, "the allowlist ate it and nothing at either end says so"
+    assert md["owner_aliases"] == OWNER_ALIASES, "order or content moved"
+    assert all(type(a) is str for a in md["owner_aliases"])
+
+
+def test_a_capture_without_them_gains_neither(sent):
+    for k in ("diarization", "owner_aliases"):
+        assert k not in sent["metadata"]
+
+
+def test_a_key_that_is_not_forwarded_is_named_in_a_warning(
+        client, pro_user, cq_wire, caplog, monkeypatch):
+    """The drop has to be audible on this hop, because it is silent on the
+    other two. The line names the key and never its value."""
+    monkeypatch.setattr(cq, "_reported_dropped_keys", set())
+    body = json.loads(json.dumps(SS_BODY))
+    body["metadata"]["diarisation"] = {"secret_value": "do-not-log-me"}
+    body["metadata"]["diarization"] = DIARIZATION
+    with caplog.at_level("WARNING", logger=cq.logger.name):
+        resp = client.post("/v1/capture-transcript", json=body,
+                           headers=pro_user["headers"])
+        assert resp.status_code == 200, resp.text
+        md = _wait_for_wire(cq_wire)["metadata"]
+    assert "diarisation" not in md
+    lines = [r.getMessage() for r in caplog.records
+             if "cq_capture_metadata_dropped" in r.getMessage()]
+    assert len(lines) == 1, lines
+    assert "diarisation" in lines[0]
+    assert "do-not-log-me" not in lines[0]
+    named = lines[0].split("keys=")[1].split(" ")[0].split(",")
+    assert named == ["diarisation"], (
+        f"a forwarded key was reported as dropped: {named}")
+
+
+def test_the_measured_ss_body_raises_no_dropped_key_warning(
+        client, pro_user, cq_wire, caplog, monkeypatch):
+    """Every key SS sends today is forwarded, so today's traffic is quiet
+    and the warning means something when it fires."""
+    monkeypatch.setattr(cq, "_reported_dropped_keys", set())
+    with caplog.at_level("WARNING", logger=cq.logger.name):
+        resp = client.post("/v1/capture-transcript", json=SS_BODY,
+                           headers=pro_user["headers"])
+        assert resp.status_code == 200, resp.text
+        _wait_for_wire(cq_wire)
+    assert not [r for r in caplog.records
+                if "cq_capture_metadata_dropped" in r.getMessage()]
