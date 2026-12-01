@@ -11,7 +11,12 @@ def test_every_summary_prompt_leads_with_the_bullet_format_and_bans_meta_notes()
         p = PP[mode]
         assert p.index("OUTPUT FORMAT") < p.index("Prioritize") if "Prioritize" in p else True
         assert "YOU SUMMARIZE WHAT WAS SAID, NEVER THE RECORDING" in p
-        assert '"- Small talk so far, no work discussed yet"' in p
+        # Scott, 2026-12-01: any conversation is summarized on its own terms
+        # and never labelled as work or not. The bullet this line used to
+        # require is the thing he asked to remove.
+        assert "no work discussed" not in p
+        assert "Never say or hint that a conversation is not work" in p
+        assert '"- Hellos and introductions so far"' in p
         assert "—" not in p and "–" not in p
 
 
@@ -27,12 +32,17 @@ def test_a_spaced_hyphen_in_a_title_becomes_a_colon():
 
 
 def test_each_locale_carries_the_same_change():
-    small = {"es": "- Por ahora solo charla informal, aún no se habló de trabajo",
-             "fr": "- Que des banalités pour l'instant, pas encore de travail abordé",
-             "ja": "- 今のところ雑談のみで、仕事の話はまだ出ていない",
-             "pt": "- Por enquanto só conversa informal, nenhum assunto de trabalho ainda"}
-    for loc, bullet in small.items():
+    # 2026-12-01: each locale names the greetings line and no longer names
+    # the small talk one (the old strings are the ones Scott asked to remove).
+    gone = {"es": "aún no se habló de trabajo", "fr": "pas encore de travail abordé",
+            "ja": "仕事の話はまだ出ていない", "pt": "nenhum assunto de trabalho ainda"}
+    now = {"es": "- Por ahora, saludos y presentaciones",
+           "fr": "- Salutations et présentations pour l'instant",
+           "ja": "- 今のところ挨拶と自己紹介のみ",
+           "pt": "- Por enquanto, cumprimentos e apresentações"}
+    for loc, bullet in now.items():
         sp = json.loads(Path(f"config/remote/protected-prompts.{loc}.json").read_text())["summaryPrompts"]
         for mode in ("full", "delta", "consolidation"):
-            assert f'"{bullet}"' in sp[mode] or f"« {bullet} »" in sp[mode] or f"「{bullet}」" in sp[mode], (loc, mode)
+            assert f'"{bullet}"' in sp[mode] or f"「{bullet}」" in sp[mode], (loc, mode)
+            assert gone[loc] not in sp[mode], (loc, mode)
             assert "—" not in sp[mode] and "–" not in sp[mode]

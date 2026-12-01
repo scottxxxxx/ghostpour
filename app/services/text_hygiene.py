@@ -62,14 +62,28 @@ SMALL_TALK_BULLETS = (
     "- 今のところ雑談のみで、仕事の話はまだ出ていない",
     "- Por enquanto só conversa informal, nenhum assunto de trabalho ainda",
 )
+# The prompts stopped naming those five on 2026-12-01 (Scott: summarize any
+# conversation, never label it as work or not). They stay listed because a
+# meeting in flight across the change still carries one in its previous
+# summary. What the prompts name now is a greetings-only line, which has the
+# same failure shape: it is only true as the whole summary.
+GREETINGS_ONLY_BULLETS = (
+    "- Hellos and introductions so far",
+    "- Por ahora, saludos y presentaciones",
+    "- Salutations et présentations pour l'instant",
+    "- 今のところ挨拶と自己紹介のみ",
+    "- Por enquanto, cumprimentos e apresentações",
+)
+_PLACEHOLDER_BULLETS = SMALL_TALK_BULLETS + GREETINGS_ONLY_BULLETS
 
 
 def drop_stray_small_talk_bullet(text: str) -> str:
-    """Remove the small-talk bullet when any other bullet is present."""
+    """Remove a placeholder bullet (small talk, or greetings only) when any
+    other bullet is present."""
     if not text:
         return text
     lines = text.splitlines()
-    hits = [i for i, l in enumerate(lines) if l.strip() in SMALL_TALK_BULLETS]
+    hits = [i for i, l in enumerate(lines) if l.strip() in _PLACEHOLDER_BULLETS]
     if not hits:
         return text
     others = [l for i, l in enumerate(lines)

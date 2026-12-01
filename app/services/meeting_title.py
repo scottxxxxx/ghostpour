@@ -100,7 +100,8 @@ _SYSTEM = (
     "and it never contains a verb phrase describing what the team did.\n\n"
     "No decisions or action items does not mean no subject. Return null "
     "only when the summary says the recording was empty or unintelligible, "
-    "or it was purely social small talk. A "
+    "or holds nothing but greetings. A personal or casual conversation has "
+    "a subject like any other and gets a title for it. A "
     "missing title is better than a generic one, because something else "
     "supplies the fallback and a wrong name sticks."
 )
