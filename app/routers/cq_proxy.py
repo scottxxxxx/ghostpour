@@ -306,6 +306,9 @@ def _subj(request: Request, user_id: str) -> str:
 # waits for CQ on it. 10s is CQ's suggestion for an unmeasured path (their
 # replace scans the whole stream); SS's client allows far longer.
 WORD_CORRECTION = "word-correction"
+
+# metadata.memory was not in the request at all (as opposed to sent as null).
+_NOT_SENT = object()
 WORD_CORRECTION_WAIT_S = 10.0
 
 
@@ -331,6 +334,9 @@ async def capture_transcript(
                quota, skip capture.
     The free-tier Memory upsell rides the gate/teaser lane with served
     copy (decision 2026-08-11); GP no longer stamps or injects anything.
+
+    Report-only: an anonymous account, or any request with metadata.memory
+    other than true, stores the transcript and never reaches CQ.
     See docs/wire-contracts/memory-capture.md for the full matrix.
     """
     # Normalize origin fields — prefer explicit origin_id/origin_type;
@@ -375,6 +381,41 @@ async def capture_transcript(
                 datetime.now(timezone.utc).isoformat(),
             ),
         )
+
+    # Report-only capture (SS, 2026-12-01, approved by Scott in SS's chat).
+    # An anonymous account that bought a plan gets no meeting report today:
+    # the client never captures for an account that never chose memory
+    # (Scott, 2026-10-18), and a report reads the meeting_transcripts row
+    # that only a capture writes. So the row above is written and CQ is
+    # never called. Two triggers, deliberately independent:
+    #
+    #   the JWT is anonymous    decided HERE, whatever the client sent. This
+    #                           is the half that holds if a client forgets
+    #                           the key or sends memory: true.
+    #   metadata.memory         the client's own statement. Only a JSON true
+    #                           keeps memory on; false, null, "false" or any
+    #                           other value turns it off, because the wrong
+    #                           guess in that direction costs a memory and
+    #                           the other one leaks a transcript.
+    #
+    # The body is the echo the client compares (rule 4): a 200 from a build
+    # of GP that predates this would have forwarded, and would not carry
+    # `forwarded_to_cq`. No quota is read or decremented on this path.
+    _memory = body.get_meta("memory", _NOT_SENT)
+    _client_off = _memory is not _NOT_SENT and _memory is not True
+    if user.is_anonymous or _client_off:
+        await db.commit()
+        _reason = "anonymous_account" if user.is_anonymous else "memory_off_by_client"
+        logger.info("capture_report_only reason=%s stored=%s user=%s origin=%s",
+                    _reason, bool(effective_origin_id), user.id, effective_origin_id)
+        return {
+            "status": "report_only",
+            "forwarded_to_cq": False,
+            # False when the request named no meeting: nothing was written,
+            # so a report will still answer no_meeting_data.
+            "stored": bool(effective_origin_id),
+            "reason": _reason,
+        }
 
     # Resolve tier-based verdict for the CQ extraction call.
     feature_config = request.app.state.feature_config

@@ -116,6 +116,42 @@ plan withholds stay served).
   pure passthrough even for a user carrying a legacy pre-retirement
   stamp.
 
+## Report-only capture (2026-12-01)
+
+For an account that never chose memory but is owed a meeting report. The
+transcript is written to `meeting_transcripts`, so
+`POST /v1/meetings/{id}/report` finds it, and Context Quilt is never called.
+
+Two independent triggers on `POST /v1/capture-transcript`:
+
+| trigger | who decides | rule |
+|---|---|---|
+| the JWT is anonymous | GP | always report-only, whatever the body says |
+| `metadata.memory` | the client | only JSON `true` keeps memory on; `false`, `null` or any other value is report-only. Absent means the tier gate decides, as before. |
+
+Response, 200:
+
+```json
+{"status": "report_only", "forwarded_to_cq": false, "stored": true,
+ "reason": "anonymous_account"}
+```
+
+- `reason` is `anonymous_account` or `memory_off_by_client`. An anonymous
+  account always reports `anonymous_account`.
+- `stored` is `false` when the request named no `meeting_id` or `origin_id`:
+  nothing was written and a report will still answer `no_meeting_data`.
+- `forwarded_to_cq` appears ONLY on this path. Every other response is
+  unchanged (`queued`, `skipped`, `captured`), so a client that sent
+  `memory: false` and reads back no `forwarded_to_cq` key is talking to a
+  GP that forwarded.
+- No memory quota is read or decremented.
+- On a later Sign in with Apple the rows stay with the person (the account
+  converts in place, or `meeting_transcripts` moves in the merge). Nothing
+  sends them to CQ afterwards: GP has no sweep over stored transcripts, so
+  they stay out of memory until the client captures them again.
+
+Tests: `tests/test_capture_report_only.py`.
+
 ## Test plan (TestFlight, manual)
 
 - Free user, first meeting of the month: capture fires → quilt view shows
