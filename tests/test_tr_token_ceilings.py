@@ -254,8 +254,12 @@ def test_every_raised_config_declares_a_new_version():
     """The overlay is served, not the bundle, and a value change does not
     auto-hydrate. A version that did not move is the tell that a sync was
     never done, so the number has to move with the value."""
-    expected = {"mock-interview": 18, "match-analysis": 17,
-                "jd-analysis": 15, "compare-reality": 12,
-                "response-analysis": 22}
-    for slug, version in expected.items():
-        assert _config(slug)["version"] == version, slug
+    # A floor, not an equality: the version the raise shipped at. Later
+    # changes move it further (compare-reality 13 and response-analysis 23
+    # with the Something else kinds, 2026-12-01), and an exact pin failed
+    # on that for a reason that had nothing to do with token ceilings.
+    floors = {"mock-interview": 18, "match-analysis": 17,
+              "jd-analysis": 15, "compare-reality": 12,
+              "response-analysis": 22}
+    for slug, version in floors.items():
+        assert _config(slug)["version"] >= version, slug
