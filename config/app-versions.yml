@@ -67,7 +67,12 @@ com.shouldersurf.ShoulderSurf:
         # this file catches up. CLEAR THE OVERLAY once this deploys or it
         # pins 1.18 over every later bump:
         #   DELETE /webhooks/admin/app-version/override/com.shouldersurf.ShoulderSurf
-        version: "1.18"
+        # (That overlay was read empty on 2026-12-01, so this file governs.)
+        # 1.20 build 2702, moved 2026-12-01 on SS Dev's ping: ASC reads
+        # READY_FOR_SALE with 2702 attached and the public US iTunes lookup
+        # returns 1.20. 1.19 was never set here, so 1.18 and 1.19 installs
+        # both start seeing the toast with this bump.
+        version: "1.20"
         # CFBundleVersion (numeric string). Clients only consult this
         # when their marketing version equals `version` above:
         #   - TestFlight installs whose build number is < this show the
@@ -75,7 +80,7 @@ com.shouldersurf.ShoulderSurf:
         #   - App Store installs ignore it entirely.
         # Bump alongside `version` on every release. The bump pair from
         # SS will always come as "version + build", e.g. "1.13 build 450".
-        build: "1989"
+        build: "2702"
         # Tap target for the upgrade prompt. Swapped from the TestFlight
         # invite to the App Store link 2026-09-08, per the standing rule
         # in [[feedback_app_version_bump_sequence]]: "when the app reaches
@@ -131,8 +136,9 @@ com.shouldersurf.ShoulderSurf:
           # MOVED to 1.18/1989 on 2026-09-30 (Scott), the day it went live.
           # TestFlight above deliberately NOT moved: Scott has not put the
           # latest build in TestFlight.
-          version: "1.18"
-          build: "1989"
+          # MOVED to 1.20/2702 on 2026-12-01 (SS Dev's ping, see `latest`).
+          version: "1.20"
+          build: "2702"
           # Real App Store link (apple_id from ASC). Dead until approval,
           # but unreachable until then too: only appstore-distribution
           # clients read this block and none exist pre-approval.
