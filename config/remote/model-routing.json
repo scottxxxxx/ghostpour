@@ -1,5 +1,5 @@
 {
-  "version": 46,
+  "version": 47,
   "server_only": true,
   "models": [
     {
@@ -47,6 +47,7 @@
       "call_types": {
         "summary": {
           "label": "Auto Summary",
+          "max_tokens": 12000,
           "models": {
             "free": "anthropic/claude-haiku-4-5-20251001",
             "plus": "anthropic/claude-sonnet-5",
