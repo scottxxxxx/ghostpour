@@ -315,7 +315,7 @@ def _apply_routed_model(body: ChatRequest, resolved: str | None) -> ChatRequest:
 def _apply_routed_thinking(request: Request, body: ChatRequest) -> ChatRequest:
     """The resolved routing row's lane settings onto the request.
 
-    Two keys, both owned by GP and both set from the row:
+    Three keys, all owned by GP and all set from the row:
 
     - `thinking`: Scott, 2026-10-21, live Copilot taps (`query`,
       `query_follow_up`) run with the least thinking their model allows.
@@ -324,6 +324,8 @@ def _apply_routed_thinking(request: Request, body: ChatRequest) -> ChatRequest:
       "disabled" is the existing lane value and already means the floor per
       model (anthropic_thinking_block): off on Sonnet 5, `between_tools` on
       Sonnet 5.5, no block at effort low on Opus 5.5.
+    - `max_tokens`: an output floor for the lane (see the note at the
+      bottom of this function).
     - `reasoning`: the effort level, which wins over the client's pick.
       Scott, 2026-10-21: TR's Copilot surface runs on Sonnet 5.5 at effort
       low (TR's replay: first word about 1 s against 6 to 10 s).
@@ -346,6 +348,21 @@ def _apply_routed_thinking(request: Request, body: ChatRequest) -> ChatRequest:
         elif placed is not None and getattr(body, key) == placed:
             setattr(request.state, state_key, None)
             update[key] = None
+    # `max_tokens`: a FLOOR for the lane, never a lowering. A new Plus user's
+    # 53-minute meeting on 2026-12-01 had two live summaries stop on the
+    # 4,096 default (f7c58f036526, 0e9e2d5ad81e): the summary is rewritten in
+    # full every ten minutes so it grows with the meeting, and Sonnet 5's
+    # thinking (about 1,500 tokens each time) spends the same budget. The
+    # client sends no cap, so the row is the only place to raise it.
+    floor = row.get("max_tokens")
+    placed = getattr(request.state, "routed_max_tokens", None)
+    if isinstance(floor, int) and not isinstance(floor, bool) and floor > 0:
+        if (body.max_tokens or 0) < floor:
+            request.state.routed_max_tokens = floor
+            update["max_tokens"] = floor
+    elif placed is not None and body.max_tokens == placed:
+        request.state.routed_max_tokens = None
+        update["max_tokens"] = None
     return body.model_copy(update=update) if update else body
 
 
