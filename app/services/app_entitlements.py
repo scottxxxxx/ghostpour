@@ -30,6 +30,15 @@ import aiosqlite
 logger = logging.getLogger("ghostpour.app_entitlements")
 
 PAID, FREE, NONE = "paid", "free", "none"
+
+# An admin grant of the FREE plan to an account that could not earn it the
+# normal way (Scott, 2026-12-02: a TR simulator test account that cannot sign
+# in with Apple, "give you a free plan like a real user would have"). Stored
+# as an app_entitlements row with this status, so it never reads as active
+# and never wins over a real purchase. It grants exactly what signing in
+# grants, never paid.
+GRANTED_FREE = "granted_free"
+GRANT_TRANSACTION_ID = "admin-free-grant"
 CODE_PLAN_REQUIRED = "techrehearsal_plan_required"
 
 # A plan stays active this long past Apple's expiresDate. A renewal reaches
@@ -108,14 +117,39 @@ async def current_row(db: aiosqlite.Connection, user_id: str, app_id: str) -> di
     for r in rows:
         if row_is_active(r):
             return r
-    return rows[0] if rows else None
+    # A real plan's history (expired, refunded) describes the person better
+    # than an admin grant, so the grant is the fallback of last resort.
+    real = [r for r in rows if r.get("status") != GRANTED_FREE]
+    return (real or rows or [None])[0]
 
 
 async def plan_for(db: aiosqlite.Connection, user, app_id: str) -> str:
     """paid, free or none for this user in this app. See the module docstring."""
-    if row_is_active(await current_row(db, user.id, app_id)):
+    row = await current_row(db, user.id, app_id)
+    if row_is_active(row):
         return PAID
-    return NONE if getattr(user, "is_anonymous", False) else FREE
+    if not getattr(user, "is_anonymous", False):
+        return FREE
+    if row and row.get("status") == GRANTED_FREE:
+        return FREE
+    return NONE
+
+
+async def set_free_grant(db: aiosqlite.Connection, *, user_id: str, app_id: str,
+                         granted: bool) -> dict | None:
+    """Grant or remove the admin free plan for one account in one app.
+    Returns the row as stored, or None after a removal."""
+    if granted:
+        return await record(
+            db, app_id=app_id, user_id=user_id,
+            original_transaction_id=f"{GRANT_TRANSACTION_ID}:{user_id}",
+            product_id="", expires_at=None, trial=False, environment=None,
+            transaction_id=None, source="admin", status=GRANTED_FREE)
+    await db.execute(
+        "DELETE FROM app_entitlements WHERE app_id = ? AND original_transaction_id = ?",
+        (app_id, f"{GRANT_TRANSACTION_ID}:{user_id}"))
+    await db.commit()
+    return None
 
 
 def read_back(app_id: str, plan: str, row: dict | None) -> dict:
