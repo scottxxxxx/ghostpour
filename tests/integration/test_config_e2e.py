@@ -49,12 +49,15 @@ class TestRemoteConfig:
         header, which says which file answered, rather than on a number
         that can coincide.
         """
-        base_resp = client.get("/v1/config/idle-tips")
+        # A current build: without one the caller gets the 1.19 pin
+        # (build-lte-2621), and this test is about locale, not builds.
+        cur = {"X-App-Build": "99999"}
+        base_resp = client.get("/v1/config/idle-tips", headers=cur)
         assert base_resp.status_code == 200
 
         resp = client.get(
             "/v1/config/idle-tips",
-            headers={"Accept-Language": "de"},
+            headers={"Accept-Language": "de", **cur},
         )
         assert resp.status_code == 200
         # X-Config-Locale echoes what was ASKED for; X-Config-Resolved names
