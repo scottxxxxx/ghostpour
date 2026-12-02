@@ -144,6 +144,46 @@ async def set_stats_exclusion(
     return {"user_id": row[0], "tier": row[1], "exclude_from_stats": bool(row[2])}
 
 
+class AppFreeGrantRequest(BaseModel):
+    user_id: str
+    app_id: str
+    granted: bool
+
+
+@router.post("/admin/app-free-grant")
+async def set_app_free_grant(
+    body: AppFreeGrantRequest,
+    request: Request,
+    db: aiosqlite.Connection = Depends(get_db),
+    x_admin_key: str = Header(...),
+):
+    """Give one account the FREE plan of an app that sells its own plan (Tech
+    Rehearsal), or take it back. For a test account that cannot sign in with
+    Apple (Scott, 2026-12-02). Free only: a paid plan comes from Apple.
+    Echoes what GET /v1/entitlement will answer, so the caller can compare."""
+    _verify_admin(request, x_admin_key)
+    from app.routers.config import load_apps
+    from app.services import app_entitlements as ent
+    if not ent.products(load_apps(), body.app_id):
+        raise HTTPException(status_code=400, detail={"code": "no_app_plan",
+                            "message": "That app has no plan of its own."})
+    row = await (await db.execute("SELECT id, apple_sub FROM users WHERE id = ?",
+                                  (body.user_id,))).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="unknown user_id")
+    await ent.set_free_grant(db, user_id=body.user_id, app_id=body.app_id,
+                             granted=body.granted)
+    from types import SimpleNamespace
+    from app.models.user import ANONYMOUS_SUB_PREFIX
+    who = SimpleNamespace(id=body.user_id,
+                          is_anonymous=str(row[1] or "").startswith(ANONYMOUS_SUB_PREFIX))
+    plan = await ent.plan_for(db, who, body.app_id)
+    return {"user_id": body.user_id, "app_id": body.app_id, "granted": body.granted,
+            "is_anonymous": who.is_anonymous,
+            "entitlement": ent.read_back(body.app_id, plan,
+                                         await ent.current_row(db, body.user_id, body.app_id))}
+
+
 @router.post("/admin/simulate-tier")
 async def simulate_tier(
     body: SimulateTierRequest,
