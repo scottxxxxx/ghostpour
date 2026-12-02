@@ -46,16 +46,20 @@ def _write_pin(ceiling: int, name: str, payload: dict) -> None:
 
 @pytest.fixture(autouse=True)
 def _clean_pins():
+    """Only the synthetic ceilings these tests write. Real pins ship in the
+    bundle (build-lte-2621 holds the 1.19 idle tips) and must survive."""
     yield
-    for d in CONFIG_DIR.glob("build-lte-*"):
-        shutil.rmtree(d, ignore_errors=True)
+    for n in (803, 900):
+        shutil.rmtree(CONFIG_DIR / f"build-lte-{n}", ignore_errors=True)
 
 
 # --- which pin applies -----------------------------------------------
 
 
-def test_no_pins_means_no_pinning():
+def test_no_pins_means_no_pinning(monkeypatch, tmp_path):
     """The lever is inert until somebody creates a pin directory."""
+    import app.routers.config as config_module
+    monkeypatch.setattr(config_module, "CONFIG_DIR", tmp_path)
     assert build_pin_dirs() == []
     assert resolve_build_pin("803") is None
     assert resolve_build_pin(None) is None
@@ -69,7 +73,7 @@ def test_a_build_at_or_below_the_ceiling_is_pinned():
 
 def test_a_build_above_every_ceiling_is_not_pinned():
     _write_pin(803, "tiers", {"version": 1})
-    assert resolve_build_pin("906") is None
+    assert resolve_build_pin("99999") is None
 
 
 def test_the_tightest_applicable_pin_wins():
@@ -132,7 +136,8 @@ def test_a_pinned_build_gets_the_pinned_shape(client):
 def test_a_current_build_gets_the_current_shape(client):
     _write_pin(803, "idle-tips", {"version": 1, "tips": ["OLD SHAPE"]})
     _reload(client)
-    r = client.get("/v1/config/idle-tips", headers={**SS, "X-App-Build": "906"})
+    # Above every ceiling, including the real bundled ones (build-lte-2621).
+    r = client.get("/v1/config/idle-tips", headers={**SS, "X-App-Build": "99999"})
     assert r.json().get("tips") != ["OLD SHAPE"]
     assert r.headers["x-config-build-pin"] == "none"
 

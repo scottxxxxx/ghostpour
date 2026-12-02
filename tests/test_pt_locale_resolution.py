@@ -12,6 +12,10 @@ actually picked, so it proves the served bundle and not just the parser.
 from __future__ import annotations
 
 import json
+
+# Above every build pin, so these read the current files (pins are
+# tested in test_config_build_pins and test_idle_tips_by_build).
+CURRENT_BUILD = "99999"
 import pathlib
 
 import pytest
@@ -57,7 +61,7 @@ def test_every_family_has_a_pt_file_at_or_above_the_english_version(family):
 @pytest.mark.parametrize("header", ("pt-BR", "pt_BR", "pt"))
 @pytest.mark.parametrize("family", FAMILIES)
 def test_the_route_serves_the_pt_file(client, family, header):
-    r = client.get(f"/v1/config/{family}", headers={"Accept-Language": header})
+    r = client.get(f"/v1/config/{family}", headers={"Accept-Language": header, "X-App-Build": CURRENT_BUILD})
     assert r.status_code == 200, (family, header, r.text[:200])
     assert r.headers["X-Config-Resolved"] == f"{family}.pt", (family, header)
     assert r.headers["X-Config-Locale"] == "pt"
@@ -67,7 +71,7 @@ def test_a_pt_phone_does_not_get_english_tips(client):
     """The resolved name could be right while the body is English (a copied
     file). The first tip is the one under the orb on every idle visit."""
     en = json.loads((REMOTE / "idle-tips.json").read_text())["tips"]
-    r = client.get("/v1/config/idle-tips", headers={"Accept-Language": "pt-BR"})
+    r = client.get("/v1/config/idle-tips", headers={"Accept-Language": "pt-BR", "X-App-Build": CURRENT_BUILD})
     tips = r.json()["tips"]
     assert len(tips) == len(en)
     assert tips[0] != en[0]
