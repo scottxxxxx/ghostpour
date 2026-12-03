@@ -1,5 +1,8 @@
 {
- "version": 11,
+ "version": 12,
+ "initialDelay": 8,
+ "displayDuration": 15,
+ "pauseDuration": 6,
  "tips": [
   "Drifted off? Tap Catch Me Up and I'll fill you in",
   "Tap the orb to start recording",

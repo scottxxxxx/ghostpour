@@ -1,5 +1,8 @@
 {
- "version": 10,
+ "version": 11,
+ "initialDelay": 8,
+ "displayDuration": 15,
+ "pauseDuration": 6,
  "tips": [
   "¿Te distrajiste? Toca Ponme al Día y te pongo al tanto",
   "Toca el orbe para empezar a grabar",

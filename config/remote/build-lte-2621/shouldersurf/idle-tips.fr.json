@@ -1,5 +1,8 @@
 {
- "version": 10,
+ "version": 11,
+ "initialDelay": 8,
+ "displayDuration": 15,
+ "pauseDuration": 6,
  "tips": [
   "Décroché un instant ? Touchez Résume-moi l'essentiel et je vous remets à jour",
   "Touchez l'orbe pour lancer l'enregistrement",
