@@ -562,10 +562,18 @@ async def apple_notifications(
         new_tier = await _upgrade_to_tier(
             db, user_id, new_tier_name, tier_config, apple_expires_ms,
         )
-        await _record(
-            "subscribed" if old_tier in ("free", None) else "upgraded",
-            from_tier=old_tier, to_tier=new_tier,
-        )
+        # A trial that converts to its first paid period arrives here as
+        # a same-tier DID_RENEW (the is_trial guard above sends it down this
+        # path so the trial flag clears). That is a renewal, not an upgrade:
+        # labelling it "upgraded" logged a Plus to Plus upgrade for the
+        # 12-02 trial conversion. Only a real tier change is an upgrade.
+        if old_tier in ("free", None):
+            _evt = "subscribed"
+        elif old_tier == new_tier:
+            _evt = "renewed"
+        else:
+            _evt = "upgraded"
+        await _record(_evt, from_tier=old_tier, to_tier=new_tier)
         logger.info(
             "Apple notification: upgraded user %s from %s to %s (type=%s)",
             user_id, old_tier, new_tier, notification_type,

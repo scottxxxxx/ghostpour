@@ -1052,9 +1052,16 @@ async def verify_receipt(
         try:
             from app.services import subscriptions as subs
             _rank = {"free": 0, "plus": 1, "pro": 2, "admin": 3}
-            if trial_to_paid or old_tier_name in ("free", None):
+            # A trial converting on the same tier is the first paid period,
+            # the same event Apple's DID_RENEW reports, so it is labelled
+            # "renewed" on both paths. The dashboard's `paid` count keys on
+            # renewed/upgraded; "subscribed" here left a conversion seen only
+            # by this path reading as not paid.
+            if old_tier_name in ("free", None):
                 _sub_evt = "subscribed"
-            elif _rank.get(new_tier_name, 0) >= _rank.get(old_tier_name, 0):
+            elif new_tier_name == old_tier_name:
+                _sub_evt = "renewed"
+            elif _rank.get(new_tier_name, 0) > _rank.get(old_tier_name, 0):
                 _sub_evt = "upgraded"
             else:
                 _sub_evt = "downgraded"

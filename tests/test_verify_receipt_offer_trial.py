@@ -44,3 +44,40 @@ def test_genuine_intro_trial_still_marks_trial(client, free_user, tmp_db_path):
     tier, is_trial = _user_row(tmp_db_path, free_user["user_id"])
     assert tier == "plus"
     assert is_trial == 1
+
+
+def _last_event(db_path, user_id):
+    conn = sqlite3.connect(db_path)
+    try:
+        return conn.execute(
+            "SELECT event_type, from_tier, to_tier, subtype FROM subscription_events "
+            "WHERE user_id = ? ORDER BY recorded_at DESC LIMIT 1", (user_id,)).fetchone()
+    finally:
+        conn.close()
+
+
+def test_trial_converting_on_the_same_tier_is_a_renewal(client, free_user, tmp_db_path):
+    """Prod 2026-12-02: the first paid month after a Plus trial. Apple's
+    DID_RENEW path labels it "renewed"; this path labelled it "subscribed",
+    which the acquisition report's `paid` count does not read."""
+    base = {"product_id": "com.weirtech.shouldersurf.sub.plus.monthly",
+            "transaction_id": "2000001198031298"}
+    client.post("/v1/verify-receipt", json={**base, "is_trial": True, "offer_type": "introductory",
+                                            "offer_price": 0}, headers=free_user["headers"])
+    r = client.post("/v1/verify-receipt", json={**base, "is_trial": False},
+                    headers=free_user["headers"])
+    assert r.status_code == 200, r.text
+    assert _user_row(tmp_db_path, free_user["user_id"]) == ("plus", 0)
+    assert _last_event(tmp_db_path, free_user["user_id"]) == ("renewed", "plus", "plus", "conversion")
+
+
+def test_trial_converting_to_a_higher_tier_is_an_upgrade(client, free_user, tmp_db_path):
+    client.post("/v1/verify-receipt", json={
+        "product_id": "com.weirtech.shouldersurf.sub.plus.monthly",
+        "transaction_id": "2000001198031298", "is_trial": True,
+        "offer_type": "introductory", "offer_price": 0}, headers=free_user["headers"])
+    r = client.post("/v1/verify-receipt", json={
+        "product_id": "com.weirtech.shouldersurf.sub.pro.monthly",
+        "transaction_id": "2000001198031299", "is_trial": False}, headers=free_user["headers"])
+    assert r.status_code == 200, r.text
+    assert _last_event(tmp_db_path, free_user["user_id"]) == ("upgraded", "plus", "pro", "conversion")
