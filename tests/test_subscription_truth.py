@@ -335,3 +335,44 @@ def test_a_failed_trial_charge_reads_as_payment_failed_on_free_not_plus(client, 
     row = {s["original_transaction_id"]: s for s in t["subscribers"]}[otid]
     assert (row["tier"], row["current_tier"], row["state"], row["auto_renew"]) == ("plus", "free", "billing_retry", 1)
     assert t["billing_retry"] == 1 and t["trials_lapsed"] == 0 and t["paying_now"] == 0
+
+
+# --- a trial converting to its first paid period (prod 2026-12-02) ------------------
+
+def test_a_trial_conversion_is_a_renewal_and_clears_the_trial_offer(client, tmp_db_path, monkeypatch):
+    """Prod 2026-12-02: a Plus trial the app had recorded (users.is_trial=1)
+    converted to its first $9.99 month. The DID_RENEW took the upgrade path
+    because of the is_trial guard and was logged as a Plus to Plus
+    "upgraded", and the status row kept the trial's FREE_TRIAL beside the
+    $9.99 charge, so admin showed a paying subscriber as on a free trial."""
+    otid = "otid-" + uuid.uuid4().hex[:6]
+    uid = _seed_user(tmp_db_path, otid)
+    _post(client, monkeypatch, _notification("SUBSCRIBED", "INITIAL_BUY", otid))
+    conn = sqlite3.connect(tmp_db_path)
+    conn.execute("UPDATE users SET is_trial=1 WHERE id=?", (uid,))  # as the app's receipt check leaves it
+    conn.commit(); conn.close()
+
+    r = _post(client, monkeypatch, _notification("DID_RENEW", None, otid, price=9990, offer_type=None, discount=None))
+    assert r.status_code == 200, r.text
+    ev = _rows(tmp_db_path, "SELECT event_type, from_tier, to_tier FROM subscription_events WHERE user_id=? ORDER BY effective_at", uid)
+    assert ev[-1] == {"event_type": "renewed", "from_tier": "plus", "to_tier": "plus"}, ev
+    assert _rows(tmp_db_path, "SELECT is_trial FROM users WHERE id=?", uid)[0]["is_trial"] == 0
+
+    st = _rows(tmp_db_path, "SELECT * FROM subscription_status WHERE original_transaction_id=?", otid)[0]
+    assert st["offer_discount_type"] is None and st["offer_type"] is None, st
+    assert classify_status(st) == "paying"
+
+
+def test_a_notification_without_a_transaction_price_keeps_the_offer(client, tmp_db_path, monkeypatch):
+    """The other half: a renewal-status change carries no new charge, so the
+    trial's offer must survive it or a cancelled trial stops reading as one."""
+    otid = "otid-" + uuid.uuid4().hex[:6]
+    _seed_user(tmp_db_path, otid)
+    _post(client, monkeypatch, _notification("SUBSCRIBED", "INITIAL_BUY", otid))
+    n = _notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", otid, auto_renew=0)
+    n["data"]["signedTransactionInfo"].pop("price"); n["data"]["signedTransactionInfo"].pop("offerDiscountType")
+    n["data"]["signedTransactionInfo"].pop("offerType")
+    _post(client, monkeypatch, n)
+    st = _rows(tmp_db_path, "SELECT * FROM subscription_status WHERE original_transaction_id=?", otid)[0]
+    assert st["offer_discount_type"] == "FREE_TRIAL"
+    assert classify_status(st) == "trial_cancelled"

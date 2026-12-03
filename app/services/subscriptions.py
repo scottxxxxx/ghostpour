@@ -204,7 +204,14 @@ async def upsert_subscription_status(
     """One row per subscription. A None argument keeps the stored value
     (COALESCE), so a notification that carries no renewal info does not
     erase an auto_renew_status a previous one set. `paid_ever` only ever
-    turns on."""
+    turns on.
+
+    The offer fields are the exception. They describe ONE transaction, so
+    when a call carries that transaction (a price is present) its offer
+    fields win even when they are None: a paid renewal has no offer, and
+    keeping the trial's FREE_TRIAL beside a $9.99 charge made admin show
+    a paying subscriber as on a free trial (2026-12-03, a Plus trial that
+    converted on 12-02)."""
     paid_now = 1 if (price_paid or 0) > 0 else 0
     await db.execute(
         """INSERT INTO subscription_status
@@ -219,8 +226,10 @@ async def upsert_subscription_status(
              environment=COALESCE(excluded.environment, environment),
              status=COALESCE(excluded.status, status),
              auto_renew_status=COALESCE(excluded.auto_renew_status, auto_renew_status),
-             offer_type=COALESCE(excluded.offer_type, offer_type),
-             offer_discount_type=COALESCE(excluded.offer_discount_type, offer_discount_type),
+             offer_type=CASE WHEN excluded.price_paid IS NOT NULL
+                             THEN excluded.offer_type ELSE offer_type END,
+             offer_discount_type=CASE WHEN excluded.price_paid IS NOT NULL
+                             THEN excluded.offer_discount_type ELSE offer_discount_type END,
              price_paid=COALESCE(excluded.price_paid, price_paid),
              currency=COALESCE(excluded.currency, currency),
              expires_at=COALESCE(excluded.expires_at, expires_at),
