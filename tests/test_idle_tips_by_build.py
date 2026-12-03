@@ -72,3 +72,18 @@ def test_served_by_build(client, build, short):
     assert (not any("Fix a Word" in t for t in tips)) is short
     if not short:
         assert r.headers["x-config-resolved"] == "idle-tips"
+    # Timing rides on the served copy too, whichever file answered.
+    assert r.json()["displayDuration"] == 15
+
+
+@pytest.mark.parametrize("loc", LOCALES)
+def test_tips_stay_up_long_enough_to_read(loc):
+    """Scott, 2026-12-03: tips changed before he could read them. The app
+    reads initialDelay, displayDuration and pauseDuration from this file and
+    falls back to 8, 10 and 6 s when they are absent, which they always were.
+    Each tip now stays up 15 s; every file states all three so no phone falls
+    back to the built-in numbers."""
+    for p in (ROOT / f"idle-tips{loc}.json", PIN / f"idle-tips{loc}.json"):
+        d = _load(p)
+        assert d["displayDuration"] == 15 and d["pauseDuration"] == 6 and d["initialDelay"] == 8, p
+        assert all(isinstance(d[k], (int, float)) for k in ("initialDelay", "displayDuration", "pauseDuration"))

@@ -1,5 +1,8 @@
 {
- "version": 11,
+ "version": 12,
+ "initialDelay": 8,
+ "displayDuration": 15,
+ "pauseDuration": 6,
  "tips": [
   "Se distraiu? Toque em Me atualize e eu te coloco a par",
   "Toque no orbe para começar a gravar",
