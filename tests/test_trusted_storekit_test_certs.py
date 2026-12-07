@@ -621,3 +621,17 @@ def test_dial_on_sync_subscription_still_lowers_a_plan(
 
     assert r.json()["action"] == "downgraded", r.text
     assert _tier(tmp_db_path, free_user["user_id"]) == "free"
+
+
+def test_the_bundled_doc_trusts_scotts_xcode_cert():
+    """Scott, 2026-12-07: "add the cert". Receipt-unverified alerts on 12-03,
+    12-04 and 12-06 were his Xcode StoreKit Test purchases (transaction id
+    "0", one-cert chain), all signed by this certificate. Listing it lets
+    those verify as environment "Xcode" instead of alerting."""
+    import json
+    from pathlib import Path
+    from app.services import receipt_verification as rv
+    doc = json.loads((Path(__file__).resolve().parents[1] / "config" / "remote" / "verify-receipt.json").read_text())
+    assert doc["require_signed_transaction"] is False, "this change does not turn the dial on"
+    assert rv.trusted_storekit_test_certs({rv.SLUG: doc}) == frozenset(
+        {"777deb0a7d82caf45b9184fd5bceec35854ea2d3b4ce63e44cb3d56e36da2425"})
