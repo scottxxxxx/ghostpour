@@ -1,5 +1,8 @@
 {
-  "version": 1,
+  "version": 2,
   "server_only": true,
-  "require_signed_transaction": false
+  "require_signed_transaction": false,
+  "trusted_storekit_test_certs": [
+    "777deb0a7d82caf45b9184fd5bceec35854ea2d3b4ce63e44cb3d56e36da2425"
+  ]
 }
