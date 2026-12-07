@@ -417,8 +417,16 @@ async def subscription_truth(db: aiosqlite.Connection) -> dict:
         })
     received: dict[str, float] = {}
     async with db.execute(
-        """SELECT currency, SUM(price_paid) AS total FROM subscription_events
-            WHERE environment=? AND price_paid > 0 GROUP BY currency""", (PRODUCTION,)) as cur:
+        # One charge per TRANSACTION. Every notification about a transaction
+        # carries its price, so summing rows counted a Pro subscriber's
+        # 69.99 PLN twice once they cancelled (2026-12-06: the cancel notice
+        # repeated the charge's price), and a receipt check plus Apple's
+        # notice for the same charge would count it twice too.
+        """SELECT currency, SUM(p) AS total FROM (
+             SELECT currency, MAX(price_paid) AS p FROM subscription_events
+              WHERE environment=? AND price_paid > 0
+              GROUP BY COALESCE(transaction_id, id), currency)
+            GROUP BY currency""", (PRODUCTION,)) as cur:
         async for r in cur:
             received[r["currency"] or "?"] = round(r["total"] or 0.0, 2)
     last = await (await db.execute("SELECT MAX(checked_at) AS t FROM subscription_status")).fetchone()
