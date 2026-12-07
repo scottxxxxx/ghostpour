@@ -521,7 +521,7 @@ MIGRATIONS = [
     """CREATE TABLE IF NOT EXISTS subscription_events (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
-        event_type TEXT NOT NULL,                  -- normalized: subscribed|renewed|upgraded|downgraded|expired|revoked|refunded|billing_failed|reconciled
+        event_type TEXT NOT NULL,                  -- normalized: subscribed|renewed|upgraded|downgraded|expired|revoked|refunded|billing_failed|reconciled|renewal_status_changed|renewal_pref_changed
         notification_type TEXT,                    -- raw Apple notificationType
         subtype TEXT,                              -- raw Apple subtype
         from_tier TEXT,
