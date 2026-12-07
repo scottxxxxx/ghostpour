@@ -376,3 +376,70 @@ def test_a_notification_without_a_transaction_price_keeps_the_offer(client, tmp_
     st = _rows(tmp_db_path, "SELECT * FROM subscription_status WHERE original_transaction_id=?", otid)[0]
     assert st["offer_discount_type"] == "FREE_TRIAL"
     assert classify_status(st) == "trial_cancelled"
+
+
+# --- a plan change inside the group (prod 2026-12-03) -------------------------------
+
+PRO = "com.weirtech.shouldersurf.sub.pro.monthly"
+
+
+def _paid_plus(client, monkeypatch, tmp_db_path):
+    otid = "otid-" + uuid.uuid4().hex[:6]
+    uid = _seed_user(tmp_db_path, otid)
+    _post(client, monkeypatch, _notification("SUBSCRIBED", "INITIAL_BUY", otid,
+                                              price=9990, offer_type=None, discount=None))
+    return otid, uid
+
+
+def _pref(otid, subtype, product, price, txn):
+    n = _notification("DID_CHANGE_RENEWAL_PREF", subtype, otid, price=price, offer_type=None, discount=None)
+    n["data"]["signedTransactionInfo"].update({"productId": product, "transactionId": txn})
+    return n
+
+
+def test_an_upgrade_notice_moves_the_plan_and_is_recorded(client, tmp_db_path, monkeypatch):
+    """Prod 2026-12-03: Apple sent DID_CHANGE_RENEWAL_PREF UPGRADE for a Plus
+    to Pro move (its history says SUCCESS). GP left it unhandled, and the
+    status row update it had made was rolled back because that branch never
+    committed, so the plan read Plus beside an account on Pro."""
+    otid, uid = _paid_plus(client, monkeypatch, tmp_db_path)
+    r = _post(client, monkeypatch, _pref(otid, "UPGRADE", PRO, 14990, otid + "-up"))
+    assert r.status_code == 200, r.text
+    assert r.json()["action"] == "renewal_pref"
+    assert _rows(tmp_db_path, "SELECT tier FROM users WHERE id=?", uid)[0]["tier"] == "pro"
+    st = _rows(tmp_db_path, "SELECT * FROM subscription_status WHERE original_transaction_id=?", otid)[0]
+    assert st["tier"] == "pro" and st["product_id"] == PRO and st["price_paid"] == 14.99, st
+    ev = _rows(tmp_db_path, "SELECT event_type, from_tier, to_tier FROM subscription_events WHERE user_id=? ORDER BY effective_at", uid)
+    assert ev[-1] == {"event_type": "renewal_pref_changed", "from_tier": "plus", "to_tier": "pro"}, ev
+
+
+def test_a_downgrade_notice_waits_for_the_renewal(client, tmp_db_path, monkeypatch):
+    """Apple applies a downgrade at the next renewal, so the account keeps
+    what it paid for and the notice carries the current plan's transaction."""
+    otid, uid = _paid_plus(client, monkeypatch, tmp_db_path)
+    _post(client, monkeypatch, _pref(otid, "UPGRADE", PRO, 14990, otid + "-up"))
+    r = _post(client, monkeypatch, _pref(otid, "DOWNGRADE", PRO, 14990, otid + "-up"))
+    assert r.status_code == 200, r.text
+    assert _rows(tmp_db_path, "SELECT tier FROM users WHERE id=?", uid)[0]["tier"] == "pro"
+
+
+def test_an_unhandled_notice_still_saves_the_status_row(client, tmp_db_path, monkeypatch):
+    """The commit, on its own: a type GP takes no action on must still keep
+    Apple's status row current rather than roll it back."""
+    otid, uid = _paid_plus(client, monkeypatch, tmp_db_path)
+    r = _post(client, monkeypatch, _notification("PRICE_INCREASE", "PENDING", otid,
+                                                  price=9990, offer_type=None, discount=None, auto_renew=0))
+    assert r.status_code == 200, r.text
+    st = _rows(tmp_db_path, "SELECT auto_renew_status FROM subscription_status WHERE original_transaction_id=?", otid)[0]
+    assert st["auto_renew_status"] == 0
+
+
+def test_received_counts_each_charge_once(client, tmp_db_path, monkeypatch):
+    """Prod 2026-12-06: a Pro subscriber paying 69.99 PLN cancelled, the cancel
+    notice repeated the charge's price, and received_to_date read 139.98."""
+    otid = "otid-" + uuid.uuid4().hex[:6]
+    _seed_user(tmp_db_path, otid)
+    base = dict(price=69990, currency="PLN", offer_type=None, discount=None)
+    _post(client, monkeypatch, _notification("SUBSCRIBED", "INITIAL_BUY", otid, **base))
+    _post(client, monkeypatch, _notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", otid, auto_renew=0, **base))
+    assert _truth(client)["received_to_date"] == {"PLN": 69.99}

@@ -518,6 +518,13 @@ async def apple_notifications(
                 environment=_environment, status=_status, expires_at=_expires_iso,
                 transaction_id=_txn_id, commit=False, **_money,
             )
+            # Committed here, not by whichever branch runs below: several
+            # branches return without a commit, and the request's connection
+            # closes WITHOUT committing, so the row was silently rolled back.
+            # Apple's DID_CHANGE_RENEWAL_PREF UPGRADE for a Plus to Pro move
+            # on 2026-12-03 arrived (Apple's history says SUCCESS) and left
+            # the subscriber's plan reading Plus for four days.
+            await db.commit()
     except Exception as e:
         logger.warning("subscription_status upsert failed (type=%s): %s", notification_type, e)
 
@@ -646,6 +653,29 @@ async def apple_notifications(
         )
         return {"status": "received", "action": "renewal_status",
                 "auto_renew_status": _money.get("auto_renew_status")}
+    elif notification_type == "DID_CHANGE_RENEWAL_PREF":
+        # The subscriber changed plan inside the group. Apple applies an
+        # UPGRADE immediately (and bills the new plan now), so the account
+        # moves now; a DOWNGRADE or crossgrade takes effect at the next
+        # renewal, whose DID_RENEW sets the tier then. Both are recorded.
+        # Until 2026-12-07 this fell into the unhandled branch: no event,
+        # and the status row update was rolled back.
+        new_tier_name = _build_product_to_tier(tier_config).get(_product_id or "")
+        if subtype == "UPGRADE" and new_tier_name and new_tier_name != old_tier:
+            new_tier = await _upgrade_to_tier(
+                db, user_id, new_tier_name, tier_config, apple_expires_ms,
+            )
+            asyncio.create_task(cq.notify_tier_change(
+                user_id=user_id, old_tier=old_tier, new_tier=new_tier, event_type="upgrade",
+                offer_id=_offer_id, environment=_environment,
+            ))
+        await _record("renewal_pref_changed", from_tier=old_tier, to_tier=new_tier_name or old_tier)
+        logger.info(
+            "Apple notification: renewal preference for user %s subtype=%s product=%s",
+            user_id, subtype, _product_id,
+        )
+        return {"status": "received", "action": "renewal_pref", "subtype": subtype or None,
+                "tier": new_tier_name if subtype == "UPGRADE" and new_tier_name else old_tier}
     elif notification_type == "TEST":
         logger.info("Apple notification: test notification received")
         return {"status": "received", "action": "test"}
