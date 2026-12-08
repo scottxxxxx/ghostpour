@@ -93,7 +93,7 @@ const _telTheme = {mode: 'dark'}; const _telForeground = '#94a3b8'; const _telGr
 let seen = null;
 class ApexCharts { constructor(el, o) { seen = o; } render() {} destroy() {} }
 const document = {getElementById: () => ({})};
-""" + _extract("_renderChart") + r"""
+""" + _extract("esc") + _extract("_escChartText") + _extract("_renderChart") + r"""
 _renderChart('a', {series: [], chart: {type: 'bar', height: 230}, tooltip: {shared: true}});
 const plain = seen;
 _renderChart('b', {series: [], chart: {type: 'line', toolbar: {show: true}}});
@@ -147,7 +147,7 @@ const _heatMaps = {};
 function heatScale() { return {}; }
 """
 
-_MAP_FNS = ("_sameCounts", "renderHeatMap", "setHeatMapView", "_heatHint", "_setHeatActive",
+_MAP_FNS = ("esc", "jsArg", "_sameCounts", "renderHeatMap", "setHeatMapView", "_heatHint", "_setHeatActive",
             "_markHeatSelection", "resetHeatMap", "focusHeatMapRegion", "_heatFocusBox",
             "_wireHeatMap", "_heatWheelFactor", "_heatPanRange", "_freeHeatPan",
             "_restoreHeatView", "_drawHeatMap")
@@ -315,8 +315,8 @@ def test_the_hover_label_cannot_take_the_pointer():
 
 def test_list_rows_beside_both_maps_focus_the_map():
     src = _src()
-    assert "onclick=\"focusHeatMapRegion('users-world-map','${code}')\"" in src
-    assert "focusHeatMapRegion('tel-world-map','${x.country}',this.dataset.state)" in src
+    assert "onclick=\"focusHeatMapRegion('users-world-map',${jsArg(code)})\"" in src
+    assert "focusHeatMapRegion('tel-world-map',${jsArg(x.country)},this.dataset.state)" in src
     assert "renderHeatMap('users-world-map', byCountry, byState, 'user', 'users-country-rank')" in src
     assert "renderHeatMap('tel-world-map', telByCountry, telByState, 'device', 'tel-location')" in src
 

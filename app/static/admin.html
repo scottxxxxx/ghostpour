@@ -1662,7 +1662,7 @@ function renderDeploymentBanner(warning) {
   if (el) {
     const shortSha = (sha && sha !== 'unknown') ? sha.slice(0, 7) : null;
     const buildPart = shortSha
-      ? `<a href="https://github.com/scottxxxxx/ghostpour/commit/${sha}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;border-bottom:1px dotted var(--text-dim);">build ${shortSha}</a>`
+      ? `<a href="https://github.com/scottxxxxx/ghostpour/commit/${esc(sha)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;border-bottom:1px dotted var(--text-dim);">build ${esc(shortSha)}</a>`
       : `build ${sha === 'unknown' ? 'unidentified' : 'unreachable'}`;
     el.innerHTML = `${buildPart} <span style="opacity:0.75">on ${esc(host)}</span>`;
   }
@@ -1916,8 +1916,35 @@ function _renderChart(divId, options) {
     grid: Object.assign({borderColor: _telGrid, strokeDashArray: 0}, options.grid || {}),
     tooltip: Object.assign({theme: 'dark'}, options.tooltip || {}),
   });
+  _escChartText(merged);
   _telCharts[divId] = new ApexCharts(el, merged);
   _telCharts[divId].render();
+}
+
+// ApexCharts writes legend entries, series names and tooltip titles with
+// innerHTML. The labels here are server values (app versions and device
+// models from the unauthenticated ping, model ids, campaign names), so a
+// version string of <img src=x onerror=...> ran script from the Telemetry
+// legend (2026-12-08). Every chart goes through _renderChart, so it is
+// escaped once here: pie/donut labels and series names, which Apex puts in
+// HTML. Category labels are drawn as SVG text (escaping them would print
+// &lt; on the axis), but the tooltip title repeats them as HTML, so the
+// tooltip's x formatter escapes whatever it returns.
+function _escChartText(o) {
+  const e = v => (typeof v === 'string' ? esc(v) : v);
+  if (Array.isArray(o.labels)) o.labels = o.labels.map(e);
+  if (Array.isArray(o.series)) o.series = o.series.map(s => (s && typeof s === 'object' && 'name' in s) ? Object.assign({}, s, {name: e(s.name)}) : s);
+  // Only on a category axis: on a datetime axis the default title is a
+  // formatted date, which a formatter of our own would replace with a
+  // raw timestamp.
+  if (o.xaxis && Array.isArray(o.xaxis.categories) && o.xaxis.type !== 'datetime') {
+    const tx = (o.tooltip && o.tooltip.x) || {};
+    const inner = tx.formatter;
+    o.tooltip = Object.assign({}, o.tooltip, {x: Object.assign({}, tx, {
+      formatter: (v, ctx) => e(inner ? inner(v, ctx) : v),
+    })});
+  }
+  return o;
 }
 
 // One series wears one hue: the dark-surface blue, validated by the dataviz
@@ -2090,7 +2117,7 @@ function _anaDelta(cur, prev, days, goodWhenDown) {
 
 function _anaKpiCards(cards) {
   return cards.map(c => `<div class="card ana-kpi">` +
-    `<div class="ana-kpi-top"><div class="ana-icon" style="background:${c.color}2e;color:${c.color}">${_ANA_ICONS[c.icon]}</div>` +
+    `<div class="ana-kpi-top"><div class="ana-icon" style="background:${esc(c.color)}2e;color:${esc(c.color)}">${_ANA_ICONS[c.icon]}</div>` +
     `<div><div class="card-label">${esc(c.label)}</div><div class="card-value">${esc(c.value)}</div></div>` +
     `${c.delta}</div>${_trendSpark(c.series, c.color, c.fmtv, c.label)}</div>`).join('');
 }
@@ -2210,7 +2237,7 @@ async function _renderAnalytics(dash, days, app) {
     {total: +k.distinct_devices || 0, unit: 'devices', empty: 'No devices in this window.'});
   const take = _anaTakeaways(tel, dash);
   document.getElementById('ana-takeaways').innerHTML = take.length ? take.map(t =>
-    `<div class="ana-take"><div class="ana-icon" style="background:${t.color}26;color:${t.color}">${_ANA_ICONS[t.icon]}</div>` +
+    `<div class="ana-take"><div class="ana-icon" style="background:${esc(t.color)}26;color:${esc(t.color)}">${_ANA_ICONS[t.icon]}</div>` +
     `<div><div class="insight-title">${esc(t.title)}</div><div class="insight-body">${esc(t.body)}</div></div></div>`).join('')
     : '<div class="share-empty">Nothing to call out yet.</div>';
 }
@@ -2232,10 +2259,10 @@ function _renderStackBar(divId, rows, opts) {
   const pctOf = v => { const p = 100 * v / total; return p < 1 ? '<1' : String(Math.round(p)); };
   el.innerHTML = `<div class="share-total">${esc(total.toLocaleString())}${unit ? ' ' + esc(unit) : ''}${headline ? ' · ' + esc(headline) : ''}</div>` +
     `<div class="stack-bar" role="img" aria-label="${esc(list.map(r => `${r.label} ${pctOf(r.value)}%`).join(', '))}">` +
-    list.map(r => `<span class="stack-seg" style="flex:${r.value} 1 0;background:${r.color}" title="${esc(`${r.label}: ${r.value.toLocaleString()}, ${pctOf(r.value)}%`)}"></span>`).join('') +
+    list.map(r => `<span class="stack-seg" style="flex:${esc(r.value)} 1 0;background:${esc(r.color)}" title="${esc(`${r.label}: ${r.value.toLocaleString()}, ${pctOf(r.value)}%`)}"></span>`).join('') +
     '</div><div role="table">' +
     list.map(r => `<div class="share-row" role="row" tabindex="0" style="grid-template-columns:minmax(0,1fr) 4.5em 2.8em">` +
-      `<span class="share-label" role="cell"><span class="stack-key" style="background:${r.color}"></span>${esc(r.label)}</span>` +
+      `<span class="share-label" role="cell"><span class="stack-key" style="background:${esc(r.color)}"></span>${esc(r.label)}</span>` +
       `<span class="share-value" role="cell">${esc(r.value.toLocaleString())}</span>` +
       `<span class="share-pct" role="cell">${pctOf(r.value)}%</span></div>`).join('') + '</div>';
 }
@@ -2288,7 +2315,7 @@ function _telPopulateOpts(selectId, prefix, values, current) {
   const sel = document.getElementById(selectId);
   if (!sel) return;
   const opts = [`<option value="">${prefix}</option>`].concat(
-    (values || []).map(v => `<option value="${v}" ${v === current ? 'selected' : ''}>${v}</option>`)
+    (values || []).map(v => `<option value="${esc(v)}" ${v === current ? 'selected' : ''}>${esc(v)}</option>`)
   );
   sel.innerHTML = opts.join('');
 }
@@ -2302,7 +2329,7 @@ async function loadSubscriptions() {
     ]);
     if (!repResp.ok) {
       document.getElementById('sub-kpis').innerHTML =
-        `<div class="card" style="grid-column:span 4">Subscriptions load failed (${repResp.status})</div>`;
+        `<div class="card" style="grid-column:span 4">Subscriptions load failed (${esc(repResp.status)})</div>`;
       return;
     }
     const rep = await repResp.json();
@@ -2314,7 +2341,7 @@ async function loadSubscriptions() {
     _loadCtaPurchases();
   } catch (e) {
     document.getElementById('sub-kpis').innerHTML =
-      `<div class="card" style="grid-column:span 4">Subscriptions error: ${e.message}</div>`;
+      `<div class="card" style="grid-column:span 4">Subscriptions error: ${esc(e.message)}</div>`;
   }
 }
 
@@ -2322,7 +2349,7 @@ async function _loadUnlocks() {
   const kp = document.getElementById('unlock-kpis');
   try {
     const resp = await fetch(`${BASE}/webhooks/admin/subscriptions/unlocks?days=365`, {headers:{'X-Admin-Key':adminKey}});
-    if (!resp.ok) { kp.innerHTML = `<div class="card">Unlocks load failed (${resp.status})</div>`; return; }
+    if (!resp.ok) { kp.innerHTML = `<div class="card">Unlocks load failed (${esc(resp.status)})</div>`; return; }
     _renderUnlocks(await resp.json());
   } catch (e) { kp.innerHTML = '<div class="card">Unlocks load failed</div>'; }
 }
@@ -2335,7 +2362,7 @@ async function _loadReturnVisits() {
     const d = await resp.json();
     const pct = (v) => v == null ? '<span style="color:var(--text-dim)">n/a</span>' : `${Math.round(v * 100)}%`;
     const tb = document.querySelector('#rv-table tbody');
-    tb.innerHTML = (d.weeks || []).map(w => `<tr><td>${esc(w.week)}</td><td>${w.users}</td><td>${w.had_meeting}</td><td>${w.returned}</td><td>${w.not_returned}</td><td>${w.pending}</td><td>${pct(w.return_rate)}</td><td>${w.subscribed}</td><td>${w.paid}</td><td>${w.paid_returned}</td></tr>`).join('')
+    tb.innerHTML = (d.weeks || []).map(w => `<tr><td>${esc(w.week)}</td><td>${esc(w.users)}</td><td>${esc(w.had_meeting)}</td><td>${esc(w.returned)}</td><td>${esc(w.not_returned)}</td><td>${esc(w.pending)}</td><td>${pct(w.return_rate)}</td><td>${esc(w.subscribed)}</td><td>${esc(w.paid)}</td><td>${esc(w.paid_returned)}</td></tr>`).join('')
       || '<tr><td colspan="10" style="color:var(--text-dim)">No new Shoulder Surf users in the window</td></tr>';
     const all = d.users || [];
     const dec = all.filter(u => u.state === 'returned' || u.state === 'not_returned');
@@ -2352,7 +2379,7 @@ async function _loadCtaPurchases() {
     const d = await resp.json();
     const pct = (v) => v == null ? '<span style="color:var(--text-dim)">n/a</span>' : `${Math.round(v * 100)}%`;
     document.querySelector('#cta-table tbody').innerHTML = (d.ctas || []).map(c =>
-      `<tr><td>${esc(c.cta)}</td><td>${c.impressions}</td><td>${c.viewers}</td><td>${c.clicks}</td><td>${pct(c.tap_rate)}</td><td>${c.starts_after_tap}</td><td>${c.paid_after_tap}</td></tr>`
+      `<tr><td>${esc(c.cta)}</td><td>${esc(c.impressions)}</td><td>${esc(c.viewers)}</td><td>${esc(c.clicks)}</td><td>${pct(c.tap_rate)}</td><td>${esc(c.starts_after_tap)}</td><td>${esc(c.paid_after_tap)}</td></tr>`
     ).join('') || '<tr><td colspan="7" style="color:var(--text-dim)">No CTA events in the window</td></tr>';
     const t = d.totals || {}, g = (k) => t[k] || {starts: 0, paid: 0};
     note.textContent = `Last ${d.days} days. ${d.starts} trials or purchases started: ${g('after_tap').starts} right after a CTA tap (${g('after_tap').paid} paid), ${g('saw_gate').starts} after only seeing one (${g('saw_gate').paid} paid), ${g('no_cta').starts} with no CTA (${g('no_cta').paid} paid). Stats-excluded accounts left out.`;
@@ -2374,7 +2401,7 @@ function _renderAppleCloudUsers(d) {
     : r.user_id ? dim(r.user_id.slice(0, 8)) : dim(`signed out, device ${(r.device_id || '').slice(0, 8)}`);
   const when = (s) => (s || '').slice(0, 16).replace('T', ' ');
   document.querySelector('#apple-cloud-users-table tbody').innerHTML = (d.users || []).map(u =>
-    `<tr><td>${who(u)}</td><td>${u.meetings}</td><td>${esc(when(u.last_used))}</td><td>${u.owns_pack ? 'yes' : dim('no')}</td></tr>`
+    `<tr><td>${who(u)}</td><td>${esc(u.meetings)}</td><td>${esc(when(u.last_used))}</td><td>${u.owns_pack ? 'yes' : dim('no')}</td></tr>`
   ).join('') || '<tr><td colspan="4" style="color:var(--text-dim)">No Apple Cloud meetings in this window</td></tr>';
   document.querySelector('#apple-cloud-unused-table tbody').innerHTML = (d.bought_not_used || []).map(o =>
     `<tr><td>${who(o)}</td><td>${esc(when(o.bought_at))}</td><td>${esc(o.environment || '')}</td></tr>`
@@ -2393,19 +2420,19 @@ function _renderUnlocks(d) {
      hint: `${t.pending || 0} upgrade waiting on its pack, ${t.refund_flagged || 0} already owned`},
   ].map(c => `
     <div class="card">
-      <div class="card-label">${c.label}</div>
-      <div class="card-value">${c.value}</div>
-      <div class="card-hint">${c.hint}</div>
+      <div class="card-label">${esc(c.label)}</div>
+      <div class="card-value">${esc(c.value)}</div>
+      <div class="card-hint">${esc(c.hint)}</div>
     </div>`).join('');
   document.querySelector('#unlock-products-table tbody').innerHTML = (d.by_product || []).map(b =>
-    `<tr><td>${esc(short(b.product_id))}</td><td>${b.production}</td><td>${b.sandbox}</td><td>${b.other}</td><td>${b.refunded}</td></tr>`
+    `<tr><td>${esc(short(b.product_id))}</td><td>${esc(b.production)}</td><td>${esc(b.sandbox)}</td><td>${esc(b.other)}</td><td>${esc(b.refunded)}</td></tr>`
   ).join('') || '<tr><td colspan="5" style="color:var(--text-dim)">No unlock purchases yet</td></tr>';
   document.querySelector('#unlock-recent-table tbody').innerHTML = (d.recent || []).map(r => {
     const when = (r.purchased_at || r.recorded_at || '').slice(0, 16).replace('T', ' ');
     const status = r.revoked_at ? `refunded (${esc(r.revoke_reason || '')})` : esc(r.status);
-    const price = r.price_paid != null ? `${r.price_paid} ${esc(r.currency || '')}` : '<span style="color:var(--text-dim)">none</span>';
+    const price = r.price_paid != null ? `${esc(r.price_paid)} ${esc(r.currency || '')}` : '<span style="color:var(--text-dim)">none</span>';
     const who = r.email ? esc(r.email) : `<span style="color:var(--text-dim)">${esc((r.user_id || '').slice(0, 8))}</span>`;
-    return `<tr><td>${when}</td><td>${who}</td><td>${esc(short(r.product_id))}</td><td>${status}</td><td>${price}</td><td>${esc(r.environment || '')}</td><td>${esc(r.source || '')}</td></tr>`;
+    return `<tr><td>${esc(when)}</td><td>${who}</td><td>${esc(short(r.product_id))}</td><td>${status}</td><td>${price}</td><td>${esc(r.environment || '')}</td><td>${esc(r.source || '')}</td></tr>`;
   }).join('');
 }
 
@@ -2443,9 +2470,9 @@ function _renderSubscriptions(rep, events) {
     {label: 'Ever subscribed', value: (s.ever_subscribed || 0).toLocaleString(), hint: 'feeds offer-code eligibility'},
   ].map(c => `
     <div class="card">
-      <div class="card-label">${c.label}</div>
-      <div class="card-value">${c.value}</div>
-      ${c.hint ? `<div class="card-hint">${c.hint}</div>` : ''}
+      <div class="card-label">${esc(c.label)}</div>
+      <div class="card-value">${esc(c.value)}</div>
+      ${c.hint ? `<div class="card-hint">${esc(c.hint)}</div>` : ''}
     </div>`).join('');
 
   const months = rep.monthly || [];
@@ -2522,13 +2549,13 @@ function _renderSubscriptions(rep, events) {
   const mt = document.querySelector('#sub-monthly-table tbody');
   mt.innerHTML = months.slice().reverse().map(m => {
     const bt = Object.entries(m.active_by_tier || {}).map(([t, n]) => `${n} ${t}`).join(', ') || '—';
-    return `<tr><td>${m.month}</td><td>${m.active_total}</td><td>${bt}</td><td>${m.new_subscriptions}</td><td>${m.churns}</td><td>$${m.gross_usd.toFixed(2)}</td><td>$${m.net_usd.toFixed(2)}</td></tr>`;
+    return `<tr><td>${esc(m.month)}</td><td>${esc(m.active_total)}</td><td>${bt}</td><td>${esc(m.new_subscriptions)}</td><td>${esc(m.churns)}</td><td>$${m.gross_usd.toFixed(2)}</td><td>$${m.net_usd.toFixed(2)}</td></tr>`;
   }).join('') || '<tr><td colspan="7" style="color:var(--text-dim)">No data yet</td></tr>';
 
   _renderSubscriberTruth(rep.truth || {});
   const et = document.querySelector('#sub-events-table tbody');
   et.innerHTML = events.map(e =>
-    `<tr><td>${(e.effective_at || '').replace('T', ' ').slice(0, 16)}</td><td>${e.email || e.user_id || '—'}</td><td>${e.event_type}</td><td>${e.from_tier || '—'} → ${e.to_tier || '—'}</td><td>${e.source || ''}</td><td>${e.environment || ''}</td></tr>`
+    `<tr><td>${esc((e.effective_at || '').replace('T', ' ').slice(0, 16))}</td><td>${esc(e.email || e.user_id || '—')}</td><td>${esc(e.event_type)}</td><td>${esc(e.from_tier || '—')} → ${esc(e.to_tier || '—')}</td><td>${esc(e.source || '')}</td><td>${esc(e.environment || '')}</td></tr>`
   ).join('') || '<tr><td colspan="6" style="color:var(--text-dim)">No events yet</td></tr>';
 }
 
@@ -2555,8 +2582,8 @@ function _renderSubscriberTruth(t) {
   tb.innerHTML = rows.length ? rows.map(r => `
     <tr>
       <td>${r.is_anonymous
-        ? `<span style="color:var(--text-dim)">Anonymous</span> <span style="color:var(--text-dim);font-size:11px">${(r.user_id || '').slice(0, 8)}</span>`
-        : esc(r.email || (r.user_id || '').slice(0, 8))}${(r.linked_devices || 1) > 1 ? ` <span class="badge" title="One person, ${r.linked_devices} ${r.is_anonymous ? 'devices' : 'accounts'} (linked by a restore or sign-in)">${r.linked_devices} ${r.is_anonymous ? 'devices' : 'accounts'}</span>` : ''}</td>
+        ? `<span style="color:var(--text-dim)">Anonymous</span> <span style="color:var(--text-dim);font-size:11px">${esc((r.user_id || '').slice(0, 8))}</span>`
+        : esc(r.email || (r.user_id || '').slice(0, 8))}${(r.linked_devices || 1) > 1 ? ` <span class="badge" title="One person, ${esc(r.linked_devices)} ${r.is_anonymous ? 'devices' : 'accounts'} (linked by a restore or sign-in)">${esc(r.linked_devices)} ${r.is_anonymous ? 'devices' : 'accounts'}</span>` : ''}</td>
       <td>${esc(r.tier || '')}</td>
       <td>${r.current_tier && r.current_tier !== r.tier
         ? `<span style="color:#d29922" title="Not on the plan's tier: no paid access">${esc(r.current_tier)}</span>`
@@ -2565,8 +2592,8 @@ function _renderSubscriberTruth(t) {
       <td>${r.auto_renew === 1 ? (r.state === 'billing_retry' ? 'on <span style="color:var(--text-dim)">(retrying)</span>' : 'on') : r.auto_renew === 0 ? '<span style="color:#ff7b72">off</span>' : '?'}</td>
       <td>${offerLabel(r)}</td>
       <td>${r.price_paid == null ? '?' : (r.price_paid > 0 ? `${r.currency || ''} ${r.price_paid}` : 'free')}</td>
-      <td>${(r.expires_at || '').slice(0, 10)}</td>
-      <td>${r.environment || ''}</td>
+      <td>${esc((r.expires_at || '').slice(0, 10))}</td>
+      <td>${esc(r.environment || '')}</td>
       <td>${r.paid_ever ? 'yes' : 'no'}</td>
     </tr>`).join('') : '<tr><td colspan="10" style="color:var(--text-dim)">Nothing pulled from Apple yet. Press Refresh from Apple.</td></tr>';
   const chk = document.getElementById('sub-truth-checked');
@@ -2623,7 +2650,7 @@ async function loadLiveMeetings() {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     d = await r.json();
   } catch (e) {
-    body.innerHTML = `<div style="color:var(--red);font-size:12px">Could not load: ${e.message}</div>`;
+    body.innerHTML = `<div style="color:var(--red);font-size:12px">Could not load: ${esc(e.message)}</div>`;
     return;
   }
   const fmt = (s) => s == null ? '—' : (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
@@ -2642,7 +2669,7 @@ async function loadLiveMeetings() {
     body.innerHTML = `<table style="font-size:12px"><thead><tr>
       <th>State</th><th>Who</th><th>Device</th><th>Build</th><th>Started</th><th>Running</th><th>Last heard</th><th>Meeting</th></tr></thead><tbody>` +
       d.meetings.map(m => `<tr>
-        <td><span style="color:${color[m.state] || 'inherit'};font-weight:600">${m.state}</span></td>
+        <td><span style="color:${esc(color[m.state] || 'inherit')};font-weight:600">${esc(m.state)}</span></td>
         <td>${m.email ? esc(m.email) : '<span style="color:var(--text-dim)">anonymous</span>'}</td>
         <td>${esc(m.device_model || '—')}</td>
         <td>${esc(m.app_version || '?')}${m.app_build ? ' (' + esc(m.app_build) + ')' : ''}${m.signal !== 'heartbeat' && !m.build_heartbeats && m.running_seconds > 120 ? ' <span style="color:var(--text-dim)" title="This build has never sent a heartbeat, so no heartbeat means nothing here">no heartbeat on this build</span>' : ''}</td>
@@ -2680,7 +2707,7 @@ async function loadTelemetry() {
     });
     if (!resp.ok) {
       document.getElementById('tel-kpis').innerHTML =
-        `<div class="card" style="grid-column: span 4">Telemetry load failed (${resp.status})</div>`;
+        `<div class="card" style="grid-column: span 4">Telemetry load failed (${esc(resp.status)})</div>`;
       return;
     }
     const d = await resp.json();
@@ -2692,7 +2719,7 @@ async function loadTelemetry() {
     _loadActivity(days);
   } catch (e) {
     document.getElementById('tel-kpis').innerHTML =
-      `<div class="card" style="grid-column: span 4">Telemetry error: ${e.message}</div>`;
+      `<div class="card" style="grid-column: span 4">Telemetry error: ${esc(e.message)}</div>`;
   }
 }
 
@@ -2784,11 +2811,11 @@ function _renderCompanion(d) {
   const name = (p) => p === 'mac' ? 'Mac' : (p === 'windows' ? 'Windows' : esc(p));
   const all = d.installs_all_time || {};
   document.querySelector('#comp-platforms tbody').innerHTML = (d.by_platform || []).map(r => `
-    <tr><td>${name(r.platform)}</td><td>${r.downloads}</td><td>${r.installs}</td><td>${r.active_installs}</td>
-    <td>${r.launches}</td><td>${r.linked_accounts}</td><td>${r.sessions}</td><td>${r.session_minutes}</td>
-    <td>${all[r.platform] || 0}</td></tr>`).join('');
+    <tr><td>${name(r.platform)}</td><td>${esc(r.downloads)}</td><td>${esc(r.installs)}</td><td>${esc(r.active_installs)}</td>
+    <td>${esc(r.launches)}</td><td>${esc(r.linked_accounts)}</td><td>${esc(r.sessions)}</td><td>${esc(r.session_minutes)}</td>
+    <td>${esc(all[r.platform] || 0)}</td></tr>`).join('');
   document.querySelector('#comp-versions tbody').innerHTML = (d.versions || []).length
-    ? d.versions.map(v => `<tr><td>${name(v.platform)}</td><td>${esc(v.version)}</td><td>${esc(v.build)}</td><td>${v.installs}</td><td>${esc((v.last_seen || '').slice(0, 10))}</td></tr>`).join('')
+    ? d.versions.map(v => `<tr><td>${name(v.platform)}</td><td>${esc(v.version)}</td><td>${esc(v.build)}</td><td>${esc(v.installs)}</td><td>${esc((v.last_seen || '').slice(0, 10))}</td></tr>`).join('')
     : '<tr><td colspan="5" style="color:var(--text-dim)">No companion installs in this window yet.</td></tr>';
   const days = [...new Set((d.daily || []).map(x => x.day))].sort();
   const pick = (plat, key) => days.map(day => ((d.daily || []).find(x => x.day === day && x.platform === plat) || {})[key] || 0);
@@ -2848,14 +2875,14 @@ const _HELPTOUR_EMPTY = 'No Help or tour activity yet. iOS 1.21 starts sending i
 function _helpTourOnboardingCard(o, t) {
   const n = (v) => (v || 0).toLocaleString();
   const settings = t && t.views
-    ? `<div><div class="card-label">Settings tour</div><div class="kpi-minor"><span>Views <b>${n(t.views)}</b></span><span>Reached the end <b>${t.completion_rate}%</b></span><span>Median slides seen <b>${t.median_slides_seen == null ? 'n/a' : t.median_slides_seen}</b></span></div></div>`
+    ? `<div><div class="card-label">Settings tour</div><div class="kpi-minor"><span>Views <b>${n(t.views)}</b></span><span>Reached the end <b>${esc(t.completion_rate)}%</b></span><span>Median slides seen <b>${t.median_slides_seen == null ? 'n/a' : t.median_slides_seen}</b></span></div></div>`
     : '';
   return `
     <div class="card dash-card span-2">
       <h4>Onboarding tour${settings ? ' beside the Settings tour' : ''}</h4>
       <div class="dash-note" style="margin-bottom:10px">The first-run tour, from the onboarding event. It records Skip and the slide someone was on, not "finished": went through means the tour was shown, Skip was not tapped and the app was not left on a tour slide.</div>
       <div class="dash-grid">
-        <div><div class="card-label">Onboarding tour</div><div class="kpi-minor"><span>Shown <b>${n(o.tour_shown)}</b></span><span>Went through <b>${o.went_through_rate}%</b></span><span>Tapped Skip <b>${o.tour_skipped_rate}%</b></span></div></div>
+        <div><div class="card-label">Onboarding tour</div><div class="kpi-minor"><span>Shown <b>${n(o.tour_shown)}</b></span><span>Went through <b>${esc(o.went_through_rate)}%</b></span><span>Tapped Skip <b>${esc(o.tour_skipped_rate)}%</b></span></div></div>
         ${settings}
       </div>
       <div class="card-label">Onboarding tour: slide where people tapped Skip or left the app</div>
@@ -2909,7 +2936,7 @@ function _helpAskCards(a) {
         ${cap('Questions typed into Help that GP answered from the Help articles, on phones without Apple Intelligence.')}
         <div class="cards" style="margin-bottom:0">
           <div class="card"><div class="card-label">Questions asked</div><div class="card-value">${n(a.questions)}</div><div class="card-hint">${n(a.distinct_devices)} devices</div></div>
-          <div class="card"><div class="card-label">Covered by Help</div><div class="card-value">${a.covered_rate || 0}%</div><div class="card-hint">${n(a.covered)} of ${n(a.questions)}</div></div>
+          <div class="card"><div class="card-label">Covered by Help</div><div class="card-value">${esc(a.covered_rate || 0)}%</div><div class="card-hint">${n(a.covered)} of ${n(a.questions)}</div></div>
           <div class="card"><div class="card-label">Spend today (UTC)</div><div class="card-value">${usd(a.spend_today_usd)}</div><div class="card-hint">of the ${usd(a.daily_spend_cap_usd)} daily cap, all apps and versions</div></div>
         </div>
         ${notes.length ? `<div class="dash-note" style="margin-top:10px">${notes.join(' ')}</div>` : ''}
@@ -2967,7 +2994,7 @@ function _renderHelpTour(d) {
   const articles = (h.top_articles || []).map(a =>
     `<tr><td>${esc(a.id)}${a.fast_exit ? ' <span class="dash-note" style="color:var(--orange)">left fast</span>' : ''}</td><td>${n(a.opens)}</td><td>${n(a.distinct_devices)}</td><td>${dur(a.median_dwell_ms)}</td></tr>`).join('');
   const searches = (h.top_searches || []).map(x =>
-    `<tr>${qCell(x)}<td>${n(x.count)}</td><td>${n(x.distinct_devices)}</td><td>${x.opened_rate}%</td></tr>`).join('');
+    `<tr>${qCell(x)}<td>${n(x.count)}</td><td>${n(x.distinct_devices)}</td><td>${esc(x.opened_rate)}%</td></tr>`).join('');
   const gaps = (h.unopened_searches || []).map(x => `<tr>${qCell(x)}<td>${n(x.count)}</td></tr>`).join('');
 
   sec.innerHTML = `${takeaways}
@@ -2982,8 +3009,8 @@ function _renderHelpTour(d) {
         <h4>Reach</h4>
         ${cap(`Of the ${n(r.active_devices)} devices active in the last ${r.window_days} days, how many opened each at least once.${d.days > r.window_days ? ' Capped at ' + r.window_days + ' days because raw activity is only kept that long.' : ''}`)}
         <div class="cards" style="margin-bottom:0">
-          <div class="card"><div class="card-label">Opened Help</div><div class="card-value">${r.help_rate}%</div><div class="card-hint">${n(r.help_devices)} devices</div></div>
-          <div class="card"><div class="card-label">Watched the tour</div><div class="card-value">${r.tour_rate}%</div><div class="card-hint">${n(r.tour_devices)} devices</div></div>
+          <div class="card"><div class="card-label">Opened Help</div><div class="card-value">${esc(r.help_rate)}%</div><div class="card-hint">${n(r.help_devices)} devices</div></div>
+          <div class="card"><div class="card-label">Watched the tour</div><div class="card-value">${esc(r.tour_rate)}%</div><div class="card-hint">${n(r.tour_devices)} devices</div></div>
         </div>
       </div>
       <div class="card dash-card">
@@ -3006,10 +3033,10 @@ function _renderHelpTour(d) {
         <div class="cards" style="margin-bottom:0">
           <div class="card"><div class="card-label">Visits</div><div class="card-value">${n(h.views)}</div><div class="card-hint">${n(h.distinct_devices)} devices</div></div>
           <div class="card"><div class="card-label">Median visit</div><div class="card-value">${dur(h.median_duration_ms)}</div></div>
-          <div class="card"><div class="card-label">Opened no article</div><div class="card-value">${h.no_article_rate}%</div><div class="card-hint">${n(h.no_article_views)} visits</div></div>
-          <div class="card"><div class="card-label">Searched</div><div class="card-value">${h.searched_rate}%</div></div>
-          <div class="card"><div class="card-label">Used Ask</div><div class="card-value">${h.asked_rate}%</div></div>
-          <div class="card"><div class="card-label">Opened What's New</div><div class="card-value">${h.whats_new_opened_rate}%</div></div>
+          <div class="card"><div class="card-label">Opened no article</div><div class="card-value">${esc(h.no_article_rate)}%</div><div class="card-hint">${n(h.no_article_views)} visits</div></div>
+          <div class="card"><div class="card-label">Searched</div><div class="card-value">${esc(h.searched_rate)}%</div></div>
+          <div class="card"><div class="card-label">Used Ask</div><div class="card-value">${esc(h.asked_rate)}%</div></div>
+          <div class="card"><div class="card-label">Opened What's New</div><div class="card-value">${esc(h.whats_new_opened_rate)}%</div></div>
         </div>
       </div>
       <div class="card dash-card span-2">
@@ -3104,7 +3131,7 @@ async function _loadCases(app) {
     const resp = await fetch(`${BASE}/webhooks/admin/telemetry/cases?${params}`, {
       headers: {'X-Admin-Key': adminKey},
     });
-    if (!resp.ok) { el.innerHTML = `<div class="card">Cases load failed (${resp.status})</div>`; return; }
+    if (!resp.ok) { el.innerHTML = `<div class="card">Cases load failed (${esc(resp.status)})</div>`; return; }
     _renderCases(await resp.json());
   } catch (e) { el.innerHTML = '<div class="card">Cases load failed</div>'; }
 }
@@ -3124,7 +3151,7 @@ function _renderCases(d) {
     const env = Object.entries(p.by_environment || {}).map(([k, v]) => `${k} ${v}`).join(', ');
     const conv = u.cases ? `${Math.round(100 * (t.cases_with_matched_purchase || 0) / u.cases)}%` : 'n/a';
     return `
-      <h4 style="margin:12px 0 8px">${a.app_id} <span style="font-weight:400;color:var(--text-dim);font-size:0.8em">last ${d.days}d</span></h4>
+      <h4 style="margin:12px 0 8px">${esc(a.app_id)} <span style="font-weight:400;color:var(--text-dim);font-size:0.8em">last ${esc(d.days)}d</span></h4>
       <div class="cards">
         ${card('Users', n(u.users))}
         ${card('Cases', n(u.cases), `${n(u.turns)} turns`)}
@@ -3157,9 +3184,9 @@ function _renderOnboarding(d) {
     {label: 'Avg duration', value: fmtDur(k.avg_duration_sec)},
   ].map(c => `
     <div class="card">
-      <div class="card-label">${c.label}</div>
-      <div class="card-value">${c.value}</div>
-      ${c.hint ? `<div class="card-hint">${c.hint}</div>` : ''}
+      <div class="card-label">${esc(c.label)}</div>
+      <div class="card-value">${esc(c.value)}</div>
+      ${c.hint ? `<div class="card-hint">${esc(c.hint)}</div>` : ''}
     </div>
   `).join('');
 
@@ -3197,13 +3224,13 @@ async function loadAcquisition() {
     });
     if (!resp.ok) {
       document.getElementById('acq-kpis').innerHTML =
-        `<div class="card" style="grid-column: span 4">Acquisition load failed (${resp.status})</div>`;
+        `<div class="card" style="grid-column: span 4">Acquisition load failed (${esc(resp.status)})</div>`;
       return;
     }
     _renderAcquisition(await resp.json());
   } catch (e) {
     document.getElementById('acq-kpis').innerHTML =
-      `<div class="card" style="grid-column: span 4">Acquisition error: ${e.message}</div>`;
+      `<div class="card" style="grid-column: span 4">Acquisition error: ${esc(e.message)}</div>`;
   }
 }
 
@@ -3222,9 +3249,9 @@ function _renderAcquisition(d) {
     {label: 'Paid?', value: (k.paid_unconfirmed || 0).toLocaleString(), hint: 'paid tier, no renewal yet'},
   ].map(c => `
     <div class="card">
-      <div class="card-label">${c.label}</div>
-      <div class="card-value">${c.value}</div>
-      ${c.hint ? `<div class="card-hint">${c.hint}</div>` : ''}
+      <div class="card-label">${esc(c.label)}</div>
+      <div class="card-value">${esc(c.value)}</div>
+      ${c.hint ? `<div class="card-hint">${esc(c.hint)}</div>` : ''}
     </div>
   `).join('');
 
@@ -3232,17 +3259,17 @@ function _renderAcquisition(d) {
 
   const camps = d.campaigns || [];
   document.querySelector('#acq-campaign-table tbody').innerHTML = camps.length
-    ? camps.map(r => `<tr><td>${_acqId(r.campaign_id)}</td><td>${r.installs}</td><td>${r.linked}</td><td>${r.activated}</td><td>${r.started}</td><td>${r.trialing}</td><td>${r.paid}</td><td>${r.paid_unconfirmed}</td></tr>`).join('')
+    ? camps.map(r => `<tr><td>${_acqId(r.campaign_id)}</td><td>${esc(r.installs)}</td><td>${esc(r.linked)}</td><td>${esc(r.activated)}</td><td>${esc(r.started)}</td><td>${esc(r.trialing)}</td><td>${esc(r.paid)}</td><td>${esc(r.paid_unconfirmed)}</td></tr>`).join('')
     : '<tr><td colspan="8" style="color:var(--text-dim)">No attributed installs yet.</td></tr>';
 
   const ctry = d.countries || [];
   document.querySelector('#acq-country-table tbody').innerHTML = ctry.length
-    ? ctry.map(r => `<tr><td>${r.country_or_region || 'unknown'}</td><td>${_acqId(r.campaign_id)}</td><td>${r.installs}</td><td>${r.linked}</td><td>${r.activated}</td><td>${r.started}</td><td>${r.trialing}</td><td>${r.paid}</td><td>${r.paid_unconfirmed}</td></tr>`).join('')
+    ? ctry.map(r => `<tr><td>${esc(r.country_or_region || 'unknown')}</td><td>${_acqId(r.campaign_id)}</td><td>${esc(r.installs)}</td><td>${esc(r.linked)}</td><td>${esc(r.activated)}</td><td>${esc(r.started)}</td><td>${esc(r.trialing)}</td><td>${esc(r.paid)}</td><td>${esc(r.paid_unconfirmed)}</td></tr>`).join('')
     : '<tr><td colspan="9" style="color:var(--text-dim)">No attributed installs yet.</td></tr>';
 
   const kws = d.keywords || [];
   document.querySelector('#acq-keyword-table tbody').innerHTML = kws.length
-    ? kws.map(r => `<tr><td>${_acqId(r.keyword_id)}</td><td>${_acqId(r.campaign_id)}</td><td>${r.installs}</td><td>${r.linked}</td><td>${r.activated}</td><td>${r.started}</td><td>${r.trialing}</td><td>${r.paid}</td><td>${r.paid_unconfirmed}</td></tr>`).join('')
+    ? kws.map(r => `<tr><td>${_acqId(r.keyword_id)}</td><td>${_acqId(r.campaign_id)}</td><td>${esc(r.installs)}</td><td>${esc(r.linked)}</td><td>${esc(r.activated)}</td><td>${esc(r.started)}</td><td>${esc(r.trialing)}</td><td>${esc(r.paid)}</td><td>${esc(r.paid_unconfirmed)}</td></tr>`).join('')
     : '<tr><td colspan="9" style="color:var(--text-dim)">No keyword-level installs yet.</td></tr>';
 }
 
@@ -3263,9 +3290,9 @@ function _renderTelemetry(d, current) {
     {label: 'Avg meeting length', value: fmtDur(k.avg_duration_sec), hint: `over ${(k.meeting_stops || 0).toLocaleString()} stopped meetings`},
   ].map(c => `
     <div class="card">
-      <div class="card-label">${c.label}</div>
-      <div class="card-value">${c.value}</div>
-      ${c.hint ? `<div class="card-hint">${c.hint}</div>` : ''}
+      <div class="card-label">${esc(c.label)}</div>
+      <div class="card-value">${esc(c.value)}</div>
+      ${c.hint ? `<div class="card-hint">${esc(c.hint)}</div>` : ''}
     </div>
   `).join('');
   document.getElementById('tel-kpis-minor').innerHTML =
@@ -3325,7 +3352,6 @@ function _renderTelemetry(d, current) {
     (dq.length ? dq.map(x => `<div class="dq-row">${esc(x)}</div>`).join('') : '<div class="dq-row">Every breakdown here has full attribution.</div>');
 
   // --- Directory table: name (if known) + language, per device ---
-  const telEsc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
   // --- Location map: aggregate by_location rows per ISO2 country ---
   const telByCountry = {};
@@ -3346,9 +3372,9 @@ function _renderTelemetry(d, current) {
   const locBody = document.querySelector('#tel-location tbody');
   if (locBody) {
     // A row focuses its country on the map (its state, on the US view).
-    locBody.innerHTML = (d.by_location || []).map(x => `<tr${/^[A-Z]{2}$/.test(x.country || '') ? ` class="heat-row" data-region="${x.country}" data-state="${(x.country === 'US' && usStateCode(x.region)) || ''}" onclick="focusHeatMapRegion('tel-world-map','${x.country}',this.dataset.state)"` : ''}>
-      <td>${telEsc(x.country)}</td>
-      <td>${x.region ? telEsc(x.region) : '<span style="color:var(--text-dim)">—</span>'}</td>
+    locBody.innerHTML = (d.by_location || []).map(x => `<tr${/^[A-Z]{2}$/.test(x.country || '') ? ` class="heat-row" data-region="${x.country}" data-state="${(x.country === 'US' && usStateCode(x.region)) || ''}" onclick="focusHeatMapRegion('tel-world-map',${jsArg(x.country)},this.dataset.state)"` : ''}>
+      <td>${esc(x.country)}</td>
+      <td>${x.region ? esc(x.region) : '<span style="color:var(--text-dim)">—</span>'}</td>
       <td>${(x.devices || 0).toLocaleString()}</td>
       <td>${(x.users || 0).toLocaleString()}</td>
       <td>${(x.events || 0).toLocaleString()}</td>
@@ -3358,9 +3384,9 @@ function _renderTelemetry(d, current) {
   // composite so same-marketing-version builds are distinguishable
   const buildBody = document.querySelector('#tel-builds tbody');
   if (buildBody) {
-    const dim2 = v => v ? telEsc(v) : '<span style="color:var(--text-dim)">not sent</span>';
+    const dim2 = v => v ? esc(v) : '<span style="color:var(--text-dim)">not sent</span>';
     buildBody.innerHTML = (d.builds || []).map(b => `<tr>
-      <td>${telEsc(b.version)}</td>
+      <td>${esc(b.version)}</td>
       <td>${dim2(b.build)}</td>
       <td>${(b.devices || 0).toLocaleString()}</td>
       <td>${(b.events || 0).toLocaleString()}</td>
@@ -3444,8 +3470,8 @@ async function _loadAlerts() {
   if (addCatBox && !addCatBox.dataset.populated) {
     addCatBox.innerHTML = cats.map(c =>
       `<label style="font-size:13px;display:inline-flex;align-items:center;gap:4px">
-         <input type="checkbox" value="${c.id}" data-cat-checkbox>
-         <span title="${c.description}">${c.label}</span>
+         <input type="checkbox" value="${esc(c.id)}" data-cat-checkbox>
+         <span title="${esc(c.description)}">${esc(c.label)}</span>
        </label>`
     ).join('');
     addCatBox.dataset.populated = '1';
@@ -3455,7 +3481,7 @@ async function _loadAlerts() {
   const sel = document.getElementById('alert-test-category');
   if (sel && !sel.dataset.populated) {
     sel.innerHTML = cats.map(c =>
-      `<option value="${c.id}">${c.label}</option>`
+      `<option value="${esc(c.id)}">${esc(c.label)}</option>`
     ).join('');
     sel.dataset.populated = '1';
   }
@@ -3480,20 +3506,20 @@ function renderAlertRecipients(rows) {
   _alertCategories.forEach(c => { catLookup[c.id] = c.label; });
   tbody.innerHTML = rows.map(r => {
     const catLabels = r.categories && r.categories.length
-      ? r.categories.map(c => catLookup[c] || c).join(', ')
+      ? r.categories.map(c => esc(catLookup[c] || c)).join(', ')
       : '<em style="color:var(--text-dim)">all</em>';
     const activeBadge = r.active
       ? '<span style="color:#16a34a">Active</span>'
       : '<span style="color:var(--text-dim)">Paused</span>';
     return `<tr>
-      <td>${r.email}</td>
-      <td>${r.display_name || ''}</td>
+      <td>${esc(r.email)}</td>
+      <td>${esc(r.display_name || '')}</td>
       <td style="font-size:12px">${catLabels}</td>
       <td>${activeBadge}</td>
       <td style="font-size:12px;color:var(--text-dim)">${timeAgo(r.created_at)}</td>
       <td style="text-align:right">
-        <button onclick="toggleAlertRecipient('${r.id}', ${!r.active})" style="padding:4px 8px;margin-right:4px;font-size:12px;background:transparent;color:var(--text);border:1px solid var(--border);border-radius:4px;cursor:pointer">${r.active ? 'Pause' : 'Resume'}</button>
-        <button onclick="deleteAlertRecipient('${r.id}', '${r.email}')" style="padding:4px 8px;font-size:12px;background:transparent;color:#dc2626;border:1px solid #dc2626;border-radius:4px;cursor:pointer">Remove</button>
+        <button onclick="toggleAlertRecipient(${jsArg(r.id)}, ${!r.active})" style="padding:4px 8px;margin-right:4px;font-size:12px;background:transparent;color:var(--text);border:1px solid var(--border);border-radius:4px;cursor:pointer">${r.active ? 'Pause' : 'Resume'}</button>
+        <button onclick="deleteAlertRecipient(${jsArg(r.id)}, ${jsArg(r.email)})" style="padding:4px 8px;font-size:12px;background:transparent;color:#dc2626;border:1px solid #dc2626;border-radius:4px;cursor:pointer">Remove</button>
       </td>
     </tr>`;
   }).join('');
@@ -3516,11 +3542,11 @@ function renderAlertIncidents(rows) {
       : '<span style="color:var(--text-dim)">—</span>';
     return `<tr>
       <td>${status}</td>
-      <td>${catLookup[r.category] || r.category}</td>
-      <td style="font-family:monospace;font-size:12px">${r.subject}</td>
+      <td>${esc(catLookup[r.category] || r.category)}</td>
+      <td style="font-family:monospace;font-size:12px">${esc(r.subject)}</td>
       <td style="font-size:12px;color:var(--text-dim)">${timeAgo(r.first_seen_at)}</td>
       <td style="font-size:12px;color:var(--text-dim)">${timeAgo(r.last_seen_at)}</td>
-      <td>${r.trigger_count}</td>
+      <td>${esc(r.trigger_count)}</td>
       <td>${emailed}</td>
     </tr>`;
   }).join('');
@@ -3588,7 +3614,7 @@ async function testSendAlert() {
   });
   const j = await resp.json();
   if (!resp.ok) {
-    resultEl.innerHTML = `<span style="color:#dc2626">Failed: ${j.detail || resp.status}</span>`;
+    resultEl.innerHTML = `<span style="color:#dc2626">Failed: ${esc(j.detail || resp.status)}</span>`;
     return;
   }
   if (j.suppressed_reason === 'incident_already_open') {
@@ -3596,7 +3622,7 @@ async function testSendAlert() {
   } else if (j.suppressed_reason === 'no_recipients') {
     resultEl.innerHTML = `<span style="color:#f59e0b">No active recipients matched. Add an address (or check subscription categories).</span>`;
   } else {
-    resultEl.innerHTML = `<span style="color:#16a34a">Sent to ${j.emailed_to.length} recipient${j.emailed_to.length === 1 ? '' : 's'}: ${j.emailed_to.join(', ') || '(none)'}</span>`;
+    resultEl.innerHTML = `<span style="color:#16a34a">Sent to ${esc(j.emailed_to.length)} recipient${j.emailed_to.length === 1 ? '' : 's'}: ${esc(j.emailed_to.join(', ') || '(none)')}</span>`;
   }
   // Re-render the history table to surface the new incident row.
   loadAlerts();
@@ -3716,10 +3742,10 @@ function renderUserRows() {
   const CH = {appstore: ['App Store', '#3fb950'], testflight: ['TestFlight', '#d29922'], dev: ['Dev', '#8b949e']};
   const chBadge = u => {
     const c = CH[u.channel];
-    return c ? `<span style="color:${c[1]};font-size:0.85em">${c[0]}</span>` : dimc;
+    return c ? `<span style="color:${esc(c[1])};font-size:0.85em">${esc(c[0])}</span>` : dimc;
   };
   const appCell = u => u.app_version
-    ? `${u.app_version}${u.app_build ? ` <span style=\"color:var(--text-dim);font-size:0.85em\">(${u.app_build})</span>` : ''}`
+    ? `${u.app_version}${u.app_build ? ` <span style=\"color:var(--text-dim);font-size:0.85em\">(${esc(u.app_build)})</span>` : ''}`
     : dimc;
   utbody.innerHTML = sorted.map(u => {
     // Anonymous device rows (never signed in): telemetry-only columns,
@@ -3768,12 +3794,12 @@ function renderUserRows() {
     // independent of trial state; genuine intro trials wear TRIAL.
     const trialBadge =
       (u.subscription_offer_id
-        ? ` <span style="color:var(--accent);font-size:11px" title="offer code: ${u.subscription_offer_id}">OFFER</span>`
+        ? ` <span style="color:var(--accent);font-size:11px" title="offer code: ${esc(u.subscription_offer_id)}">OFFER</span>`
         : '')
       + (u.is_trial && !u.subscription_offer_id
         ? ' <span style="color:var(--accent);font-size:11px">TRIAL</span>'
         : '');
-    const simBadge = u.simulated_tier ? ` <span style="color:#FF9500;font-size:11px" title="Simulated as ${u.simulated_tier}">SIM:${u.simulated_tier}</span>` : '';
+    const simBadge = u.simulated_tier ? ` <span style="color:#FF9500;font-size:11px" title="Simulated as ${esc(u.simulated_tier)}">SIM:${esc(u.simulated_tier)}</span>` : '';
     const hrsUsed = u.hours_used != null ? u.hours_used.toFixed(1) : '0';
     const hrsLimit = u.hours_limit === -1 ? '&infin;' : (u.hours_limit != null ? u.hours_limit.toFixed(1) : '?');
     const pct = u.percent_used || 0;
@@ -3800,11 +3826,11 @@ function renderUserRows() {
       : '<span style="color:var(--text-dim)">No</span>';
     return `<tr>
     <td>${u.is_anonymous
-      ? `<span style="color:var(--text-dim)">Anonymous</span>${(u.linked_devices||1) > 1 ? ` <span class="badge" title="One person, ${u.linked_devices} devices (linked by a restore or sign-in)">${u.linked_devices} devices</span>` : ''}`
+      ? `<span style="color:var(--text-dim)">Anonymous</span>${(u.linked_devices||1) > 1 ? ` <span class="badge" title="One person, ${esc(u.linked_devices)} devices (linked by a restore or sign-in)">${esc(u.linked_devices)} devices</span>` : ''}`
       : u.display_name
       ? `<div>${esc(u.display_name)}</div><div class="cell-sub">${u.email?esc(u.email):'Private relay'}</div>`
-      : (u.email?esc(u.email):'<span style="color:var(--text-dim)">Private relay</span>')}${!u.is_anonymous && (u.linked_devices||1) > 1 ? ` <span class="badge" title="One person, ${u.linked_devices} accounts (an anonymous purchase merged in)">${u.linked_devices} accounts</span>` : ''}</td>
-    <td><span class="badge ${u.tier}">${tierLabel}</span>${trialBadge}${simBadge}</td>
+      : (u.email?esc(u.email):'<span style="color:var(--text-dim)">Private relay</span>')}${!u.is_anonymous && (u.linked_devices||1) > 1 ? ` <span class="badge" title="One person, ${esc(u.linked_devices)} accounts (an anonymous purchase merged in)">${esc(u.linked_devices)} accounts</span>` : ''}</td>
+    <td><span class="badge ${esc(u.tier)}">${tierLabel}</span>${trialBadge}${simBadge}</td>
     <td>${chBadge(u)}</td>
     <td>${hrsUsed} / ${hrsLimit} hrs</td>
     <td>${meetingTime(u)}</td>
@@ -3825,10 +3851,10 @@ function renderUserRows() {
     <td>${(u.telemetry_events || 0).toLocaleString()}</td>
     <td>${u.location ? esc([u.location.city, u.location.region, u.location.country].filter(Boolean).join(', ')) : '<span style="color:var(--text-dim)">—</span>'}</td>
     <td><div style="display:flex;gap:4px;align-items:center">
-      <select class="period-select" style="font-size:11px;padding:3px 6px" onchange="changeTier('${u.id}',this.value,'${u.tier}')" ${u.tier === 'admin' ? 'disabled' : ''}>
-        ${tierNames.map(t => `<option value="${t}" ${t === u.tier ? 'selected' : ''}>${t}</option>`).join('')}
+      <select class="period-select" style="font-size:11px;padding:3px 6px" onchange="changeTier(${jsArg(u.id)},this.value,${jsArg(u.tier)})" ${u.tier === 'admin' ? 'disabled' : ''}>
+        ${tierNames.map(t => `<option value="${esc(t)}" ${t === u.tier ? 'selected' : ''}>${esc(t)}</option>`).join('')}
       </select>
-      <button class="refresh-btn" onclick="showUserDetail('${u.id}','${u.email||"User"}')">Detail</button>
+      <button class="refresh-btn" onclick="showUserDetail(${jsArg(u.id)},${jsArg(u.email || 'User')})">Detail</button>
     </div></td>
   </tr>`;
   }).join('') || '<tr><td colspan="22" style="text-align:center;color:var(--text-dim)">No users yet</td></tr>';
@@ -3880,7 +3906,7 @@ function renderUserAnalytics(rows) {
         const name = (regionNames && regionNames.of(code)) || code;
         const grew = newByCountry[code] || 0;
         const act = activeByCountry[code] || 0;
-        return `<div class="heat-row" data-region="${code}" role="button" tabindex="0" title="Show ${esc(name)} on the map" onclick="focusHeatMapRegion('users-world-map','${code}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
+        return `<div class="heat-row" data-region="${esc(code)}" role="button" tabindex="0" title="Show ${esc(name)} on the map" onclick="focusHeatMapRegion('users-world-map',${jsArg(code)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
           <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
             <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</span>
             <span style="white-space:nowrap">${n} · ${act}${grew ? ` <span style=\"color:#3fb950;font-size:11px\" title=\"${grew} new this week\">&#8593;${grew}</span>` : ''}</span>
@@ -3947,7 +3973,7 @@ function renderUserAnalytics(rows) {
   const maxN = top.length ? top[0][1] : 1;
   document.getElementById('users-top-locations').innerHTML = top.map(([place, n]) => `
     <div style="display:flex;align-items:center;gap:8px;margin:7px 0">
-      <div style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${place}</div>
+      <div style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(place)}</div>
       <div style="width:90px;height:6px;background:var(--bg-card);border-radius:3px;overflow:hidden">
         <div style="width:${Math.round(n / maxN * 100)}%;height:100%;background:#58a6ff"></div></div>
       <div style="width:22px;text-align:right;color:var(--text-dim)">${n}</div>
@@ -4284,7 +4310,7 @@ function _drawHeatMap(elId, keepViewport) {
   const toggle = document.getElementById(elId + '-toggle');
   if (toggle) {
     const btn = (v, label, on) =>
-      `<button type="button" class="${on ? 'on' : ''}" onclick="setHeatMapView('${elId}','${v}')">${label}</button>`;
+      `<button type="button" class="${on ? 'on' : ''}" onclick="setHeatMapView(${jsArg(elId)},${jsArg(v)})">${label}</button>`;
     const stateCount = Object.keys(st.stateValues).length;
     toggle.innerHTML =
       `<div class="heat-tools">` +
@@ -4560,11 +4586,26 @@ function heatScale(values, lo, hi) {
   return scale;
 }
 
+// THE escape for anything a server or a client sent that lands in HTML
+// (innerHTML, an attribute value). One helper for the whole page: until
+// 2026-12-08 there were five (esc, entEsc, telEsc, _cEsc and two local
+// `escape`s), one of which left single quotes alone, and about 230 server
+// values went into innerHTML with none of them (QA D1/D2: a stored
+// metadata.scenario ran script on Overview). tests/test_admin_escaping.py
+// fails on any member access interpolated into markup without it.
 function esc(s) {
   return String(s == null ? '' : s).replace(
     /[&<>"']/g,
     c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]),
   );
+}
+// A value passed as an argument inside an inline handler (onclick="f(...)").
+// esc() alone is not enough there: the browser decodes &#39; back to a quote
+// BEFORE the handler runs, so '${esc(x)}' still lets x close the string.
+// JSON gives a valid JS string literal, and esc() keeps it inside the
+// attribute; the attribute decode then hands JS exactly that literal.
+function jsArg(v) {
+  return esc(JSON.stringify(v == null ? '' : String(v)));
 }
 function timeAgo(iso) {
   if (!iso) return 'Never';
@@ -4678,8 +4719,8 @@ function loadAppFilter(apps) {
   if (!list) return;
   list.innerHTML = _APPS.map(a => `
     <label style="display:flex;gap:7px;align-items:center;padding:4px 2px;cursor:pointer">
-      <input type="checkbox" class="app-filter-cb" value="${a.id}" onchange="onAppFilterChange()">
-      <span>${a.label}</span>
+      <input type="checkbox" class="app-filter-cb" value="${esc(a.id)}" onchange="onAppFilterChange()">
+      <span>${esc(a.label)}</span>
     </label>`).join('');
   // First population is not a filter change: login() runs the one
   // refresh() itself. Passing true here is what made every load refresh
@@ -4885,7 +4926,7 @@ async function refresh(filterChanged = false) {
     // Model table
     const mtbody = document.querySelector('#model-table tbody');
     mtbody.innerHTML = dash.by_model.map(m => `<tr>
-      <td>${m.provider}</td><td class="mono">${m.model}${m.separate_ledger ? ' <span class="dash-note" title="Jev judgments are billed in their own ledger and are not in the usage totals">own ledger</span>' : ''}</td><td>${fmt(m.requests)}</td>
+      <td>${esc(m.provider)}</td><td class="mono">${esc(m.model)}${m.separate_ledger ? ' <span class="dash-note" title="Jev judgments are billed in their own ledger and are not in the usage totals">own ledger</span>' : ''}</td><td>${fmt(m.requests)}</td>
       <td>${fmt(m.input_tokens)}</td><td>${fmt(m.output_tokens)}</td>
       <td>${fmtCost(m.cost_usd)}</td><td>${fmtMs(m.avg_latency_ms)}</td>
     </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--text-dim)">No usage data yet</td></tr>';
@@ -4911,7 +4952,7 @@ async function refresh(filterChanged = false) {
     if (scenSection) scenSection.style.display = scenRows.length ? '' : 'none';
     const stbody = document.querySelector('#scenario-table tbody');
     stbody.innerHTML = (dash.by_scenario || []).map(s => `<tr>
-      <td>${s.scenario}</td><td>${fmt(s.requests)}</td><td>${fmt(s.tokens)}</td><td>${fmtCost(s.cost_usd)}</td>
+      <td>${esc(s.scenario)}</td><td>${fmt(s.requests)}</td><td>${fmt(s.tokens)}</td><td>${fmtCost(s.cost_usd)}</td>
     </tr>`).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--text-dim)">No scenario data yet</td></tr>';
   });
 
@@ -4933,11 +4974,11 @@ async function refresh(filterChanged = false) {
     document.getElementById('alloc-alerts-wrap').style.display = '';
     document.getElementById('alloc-alerts-none').style.display = 'none';
     document.querySelector('#alloc-alerts-table tbody').innerHTML = alerts.map(a => `<tr>
-      <td>${a.email || 'Private relay'}</td>
-      <td><span class="badge ${a.tier}">${a.tier}</span></td>
+      <td>${esc(a.email || 'Private relay')}</td>
+      <td><span class="badge ${esc(a.tier)}">${esc(a.tier)}</span></td>
       <td>${fmtCost(a.monthly_used_usd)}</td>
       <td>${fmtCost(a.monthly_limit_usd)}</td>
-      <td style="color:${a.percent_used >= 100 ? 'var(--red)' : 'var(--orange)'};font-weight:600">${a.percent_used}%</td>
+      <td style="color:${a.percent_used >= 100 ? 'var(--red)' : 'var(--orange)'};font-weight:600">${esc(a.percent_used)}%</td>
     </tr>`).join('');
   } else {
     document.getElementById('alloc-alerts-wrap').style.display = 'none';
@@ -5009,7 +5050,7 @@ async function refresh(filterChanged = false) {
         custom: ({dataPointIndex}) => {
           const d = daily[dataPointIndex];
           return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
-            '<div style="color:#8b949e;margin-bottom:2px">' + d.day + '</div>' +
+            '<div style="color:#8b949e;margin-bottom:2px">' + esc(d.day) + '</div>' +
             '<div><span style="color:#58a6ff">●</span> Cost: <b>' + fmtCost(d.cost) + '</b></div>' +
             '<div><span style="color:#bc8cff">●</span> Requests: <b>' + fmt(d.requests) + '</b></div>' +
             '<div style="color:' + (d.errors > 0 ? '#f85149' : '#8b949e') + '">' +
@@ -5339,7 +5380,7 @@ async function loadLatency() {
     });
     if (!resp.ok) {
       document.getElementById('perf-kpis').innerHTML =
-        `<div class="card" style="grid-column: 1 / -1">Performance load failed (${resp.status})</div>`;
+        `<div class="card" style="grid-column: 1 / -1">Performance load failed (${esc(resp.status)})</div>`;
       return;
     }
     data = await resp.json();
@@ -5393,12 +5434,12 @@ function renderJevHealth(d) {
       ? '<span class="jev-pill dim">OFF</span>'
       : `<span class="jev-pill ok">${esc((p.mode || '').toUpperCase())}</span>`;
     const breakerPill = b.open
-      ? `<span class="jev-pill bad">BREAKER OPEN, Haiku is deciding, retry in ${b.retry_in_seconds}s</span>`
+      ? `<span class="jev-pill bad">BREAKER OPEN, Haiku is deciding, retry in ${esc(b.retry_in_seconds)}s</span>`
       : '<span class="jev-pill ok">breaker closed</span>';
     const key = p.key_configured ? '' : '<span class="jev-pill bad">no API key</span>';
     status.innerHTML = `${esc(p.model || '')}${modePill}${breakerPill}${key}`
       + ` <span title="Mode and breaker belong to the server process, so they are the same under every app filter">`
-      + `failures in a row ${b.consecutive_failures ?? 0} of ${b.threshold ?? '-'} allowed, opened ${b.opened_count_since_boot ?? 0}x since boot</span>`;
+      + `failures in a row ${esc(b.consecutive_failures ?? 0)} of ${esc(b.threshold ?? '-')} allowed, opened ${esc(b.opened_count_since_boot ?? 0)}x since boot</span>`;
   }
   const tile = (label, value, sub, cls) =>
     `<div class="card"><div class="label">${label}</div><div class="value">${value}</div>`
@@ -5443,14 +5484,14 @@ function renderJevHealth(d) {
   const marksCell = r => {
     const m = r.marks || {};
     if (!m.turns_judged) return '<td>-</td>';
-    return `<td title="${m.facts_marked} of ${m.facts_checked} facts">${(100 * m.mark_rate_per_turn).toFixed(1)}% <span class="perf-sub">${m.turns_with_a_mark} of ${m.turns_judged}</span></td>`;
+    return `<td title="${esc(m.facts_marked)} of ${esc(m.facts_checked)} facts">${(100 * m.mark_rate_per_turn).toFixed(1)}% <span class="perf-sub">${esc(m.turns_with_a_mark)} of ${esc(m.turns_judged)}</span></td>`;
   };
   const jt = document.querySelector('#jev-judgments-table');
   if (jt) {
     jt.querySelector('thead').innerHTML = '<tr><th>Judgment</th><th>Attempts</th><th>Reached Jev</th><th>Failed</th><th>Failure rate</th><th>Haiku decided</th><th>Jev p50</th><th>Jev p95</th><th>Marks per turn</th><th>Cost</th></tr>';
     jt.querySelector('tbody').innerHTML = (d.by_judgment || []).map(r =>
-      `<tr><td title="${esc(r.judgment)}">${esc(JEV_JUDGMENTS[r.judgment] || r.judgment)}</td><td>${r.attempts}</td><td>${r.asked}</td><td>${r.failed}</td>`
-      + `<td>${r.failure_rate == null ? '-' : (100 * r.failure_rate).toFixed(1) + '%'}</td><td>${r.fell_back}</td>`
+      `<tr><td title="${esc(r.judgment)}">${esc(JEV_JUDGMENTS[r.judgment] || r.judgment)}</td><td>${esc(r.attempts)}</td><td>${esc(r.asked)}</td><td>${esc(r.failed)}</td>`
+      + `<td>${r.failure_rate == null ? '-' : (100 * r.failure_rate).toFixed(1) + '%'}</td><td>${esc(r.fell_back)}</td>`
       + `<td>${fmtMs(r.jev_p50_ms)}</td><td>${fmtMs(r.jev_p95_ms)}</td>${marksCell(r)}<td>$${(r.cost_usd ?? 0).toFixed(4)}</td></tr>`
     ).join('') || '<tr><td colspan="10" class="perf-empty">Nothing recorded yet.</td></tr>';
   }
@@ -5458,9 +5499,9 @@ function renderJevHealth(d) {
   if (days) {
     days.querySelector('thead').innerHTML = '<tr><th>Day (UTC)</th><th>Attempts</th><th>Reached Jev</th><th>Failed</th><th>Failure rate</th><th>Haiku decided</th><th>Skipped (breaker)</th><th>Jev p50</th><th>Jev p95</th><th>Marks per turn</th><th>Agreed</th></tr>';
     days.querySelector('tbody').innerHTML = (d.by_day || []).slice().reverse().map(r =>
-      `<tr><td>${esc(r.date)}</td><td>${r.attempts}</td><td>${r.asked}</td><td>${r.failed}</td>`
+      `<tr><td>${esc(r.date)}</td><td>${esc(r.attempts)}</td><td>${esc(r.asked)}</td><td>${esc(r.failed)}</td>`
       + `<td>${r.failure_rate == null ? '-' : (100 * r.failure_rate).toFixed(1) + '%'}</td>`
-      + `<td>${r.fell_back}</td><td>${(r.outcomes || {}).breaker_open || 0}</td>`
+      + `<td>${esc(r.fell_back)}</td><td>${(r.outcomes || {}).breaker_open || 0}</td>`
       + `<td>${fmtMs(r.jev_p50_ms)}</td><td>${fmtMs(r.jev_p95_ms)}</td>${marksCell(r)}`
       + `<td>${r.shadow_compared ? r.shadow_agreed + ' of ' + r.shadow_compared : '-'}</td></tr>`
     ).join('') || '<tr><td colspan="11" class="perf-empty">Nothing recorded yet.</td></tr>';
@@ -5509,7 +5550,7 @@ function _perfHeroCards(d) {
      delta: delta(c.cost_per_call, p.cost_per_call, true), series: b.map(x => ({key: x.bucket, v: x.cost_per_call})), fmtv: x => '$' + x.toFixed(4) + ' a call'},
   ];
   return cards.map(k => `<div class="card ana-kpi">` +
-    `<div class="ana-kpi-top"><div class="ana-icon" style="background:${k.color}2e;color:${k.color}">${_PERF_ICONS[k.icon] || _ANA_ICONS[k.icon]}</div>` +
+    `<div class="ana-kpi-top"><div class="ana-icon" style="background:${esc(k.color)}2e;color:${esc(k.color)}">${_PERF_ICONS[k.icon] || _ANA_ICONS[k.icon]}</div>` +
     `<div><div class="card-label">${esc(k.label)}</div><div class="card-value">${esc(k.value)}</div></div>` +
     `${k.delta}</div>${_trendSpark(k.series, k.color, k.fmtv, k.label)}</div>`).join('');
 }
@@ -5569,13 +5610,13 @@ function _perfLatencyBars(divId, rows, which, opts) {
     shown.map(r => {
       const name = r[which];
       const share = Math.round(100 * r.n / total);
-      return `<div class="perf-lat-row${name === cur ? ' sel' : ''}" data-name="${esc(name)}" onclick="perfPick('${which}', this.dataset.name)" ` +
+      return `<div class="perf-lat-row${name === cur ? ' sel' : ''}" data-name="${esc(name)}" onclick="perfPick(${jsArg(which)}, this.dataset.name)" ` +
         `title="${esc(`${name}: median ${fmtMs(r.p50)}, p95 ${fmtMs(r.p95)}, ${r.n} calls (${share}%). Click to filter.`)}">` +
         `<div class="perf-lat-name"><span class="mono">${esc(name)}</span><span>${fmt(r.n)} calls · ${share < 1 ? '<1' : share}%</span></div>` +
         `<div class="perf-lat-track"><div class="perf-lat-p95" style="width:${w(r.p95 || r.p50)}%"></div><div class="perf-lat-p50" style="width:${w(r.p50)}%"></div></div>` +
         `<div class="perf-lat-val"><b>${fmtMs(r.p50)}</b><span>p95 ${fmtMs(r.p95)}</span></div></div>`;
     }).join('') +
-    (list.length > shown.length ? `<div class="share-note">${shown.length} of ${list.length} shown, all in the tables below</div>` : '');
+    (list.length > shown.length ? `<div class="share-note">${esc(shown.length)} of ${esc(list.length)} shown, all in the tables below</div>` : '');
 }
 
 function renderPerfGlance(d) {
@@ -5589,7 +5630,7 @@ function renderPerfGlance(d) {
   const take = perfTakeaways(d);
   const tk = document.getElementById('perf-takeaways');
   if (tk) tk.innerHTML = take.length ? take.map(t =>
-    `<div class="ana-take"><div class="ana-icon" style="background:${t.color}26;color:${t.color}">${_PERF_ICONS[t.icon] || _ANA_ICONS[t.icon]}</div>` +
+    `<div class="ana-take"><div class="ana-icon" style="background:${esc(t.color)}26;color:${esc(t.color)}">${_PERF_ICONS[t.icon] || _ANA_ICONS[t.icon]}</div>` +
     `<div><div class="insight-title">${esc(t.title)}</div><div class="insight-body">${esc(t.body)}</div></div></div>`).join('')
     : '<div class="share-empty">No calls in this window under these filters.</div>';
   const bd = d.breakdown || {};
@@ -5913,7 +5954,7 @@ function renderPerfMultiples(containerId, noteId, rows, field, plural, d) {
   let ymax = 0;
   shown.forEach(r => ((r.trend && r.trend.p95) || []).forEach(v => { if (v != null && v > ymax) ymax = v; }));
   if (note) {
-    note.innerHTML = `<i class="perf-key" style="border-color:${_PERF_C.p50}"></i>p50 <i class="perf-key" style="border-color:${_PERF_C.p95}"></i>p95, shared scale` +
+    note.innerHTML = `<i class="perf-key" style="border-color:${esc(_PERF_C.p50)}"></i>p50 <i class="perf-key" style="border-color:${esc(_PERF_C.p95)}"></i>p95, shared scale` +
       (withCalls.length > shown.length ? `; ${shown.length} of ${withCalls.length} ${plural} charted, all in the table` : '') +
       '; click a row to filter';
   }
@@ -5991,10 +6032,10 @@ function renderPerfTable(which) {
   const cur = document.getElementById(which === 'model' ? 'lat-model' : 'lat-call-type')?.value || '';
   const arrow = k => (st.key === k ? (st.dir > 0 ? ' ▲' : ' ▼') : '');
   table.querySelector('thead').innerHTML = '<tr>' +
-    `<th onclick="sortPerfTable('${which}', 'name')">${which === 'model' ? 'Model' : 'Query type'}${arrow('name')}</th>` +
-    _PERF_COLS.map(([k, label, , title]) => `<th onclick="sortPerfTable('${which}', '${k}')" title="${title}">${label}${arrow(k)}</th>`).join('') +
+    `<th onclick="sortPerfTable(${jsArg(which)}, 'name')">${which === 'model' ? 'Model' : 'Query type'}${arrow('name')}</th>` +
+    _PERF_COLS.map(([k, label, , title]) => `<th onclick="sortPerfTable(${jsArg(which)}, ${jsArg(k)})" title="${title}">${label}${arrow(k)}</th>`).join('') +
     '</tr>';
-  table.querySelector('tbody').innerHTML = sorted.map(r => `<tr class="pick ${r.name === cur ? 'sel' : ''}" data-name="${esc(r.name)}" onclick="perfPick('${which}', this.dataset.name)" title="Filter the tab to this ${which === 'model' ? 'model' : 'query type'}">` +
+  table.querySelector('tbody').innerHTML = sorted.map(r => `<tr class="pick ${r.name === cur ? 'sel' : ''}" data-name="${esc(r.name)}" onclick="perfPick(${jsArg(which)}, this.dataset.name)" title="Filter the tab to this ${which === 'model' ? 'model' : 'query type'}">` +
     `<td class="mono">${esc(r.name)}</td>` +
     _PERF_COLS.map(([, , cell]) => `<td>${cell(r)}</td>`).join('') +
     '</tr>').join('') ||
@@ -6060,11 +6101,11 @@ function renderTierCard(name, t) {
     const monthlyCost = t.monthly_cost_limit_usd === -1 ? 'Unlimited' : '$' + t.monthly_cost_limit_usd.toFixed(2);
 
     const providerTags = t.allowed_providers.map(p =>
-      `<span class="model-tag ${p === '*' ? 'wildcard' : ''}">${p === '*' ? 'All Providers' : p}</span>`
+      `<span class="model-tag ${p === '*' ? 'wildcard' : ''}">${p === '*' ? 'All Providers' : esc(p)}</span>`
     ).join('');
 
     const modelTags = t.allowed_models.map(m =>
-      `<span class="model-tag ${m === '*' ? 'wildcard' : ''}">${m === '*' ? 'All Models' : m}</span>`
+      `<span class="model-tag ${m === '*' ? 'wildcard' : ''}">${m === '*' ? 'All Models' : esc(m)}</span>`
     ).join('');
 
     // Feature states are read-only here (Phase 2): the entitlements
@@ -6076,7 +6117,7 @@ function renderTierCard(name, t) {
       const stateColors = {enabled: 'var(--green)', teaser: 'var(--orange)', disabled: 'var(--text-dim)'};
       return `<div style="display:flex;align-items:center;gap:8px;margin:4px 0">
         <span style="font-size:12px;min-width:100px">${fname}</span>
-        <span style="font-size:11px;font-weight:600;color:${stateColors[fstate] || 'var(--text-dim)'}">${fstate}</span>
+        <span style="font-size:11px;font-weight:600;color:${esc(stateColors[fstate] || 'var(--text-dim)')}">${esc(fstate)}</span>
       </div>`;
     }).join('') : '<div style="font-size:12px;color:var(--text-dim)">No features configured</div>')
       + '<div style="font-size:11px;color:var(--text-dim);margin-top:6px">Edit in the <a href="#" onclick="switchTab(\'entitlements\');return false" style="color:var(--accent)">Entitlements</a> tab</div>';
@@ -6093,27 +6134,27 @@ function renderTierCard(name, t) {
       simButtons = `<button class="simulate-btn" style="border-color:var(--orange);color:var(--orange)" onclick="clearSimulation()">Clear Simulation</button>`;
     } else {
       simButtons = `
-        <button class="simulate-btn" onclick="simulateTier('${name}', true)">Simulate (exhausted)</button>
-        <button class="simulate-btn" onclick="simulateTier('${name}', false)" style="margin-left:4px">Simulate</button>
+        <button class="simulate-btn" onclick="simulateTier(${jsArg(name)}, true)">Simulate (exhausted)</button>
+        <button class="simulate-btn" onclick="simulateTier(${jsArg(name)}, false)" style="margin-left:4px">Simulate</button>
       `;
     }
 
-    return `<div class="tier-card" data-tier="${name}" style="border-color:${borderColor}">
+    return `<div class="tier-card" data-tier="${esc(name)}" style="border-color:${borderColor}">
       <h4>
-        <span style="color:${color}">${t.display_name}</span>
+        <span style="color:${color}">${esc(t.display_name)}</span>
         ${isCurrentTier ? '<span class="badge subscriber">Real Tier</span>' : ''}
         ${isSimulatedTier ? '<span class="badge" style="background:rgba(210,153,34,0.15);color:var(--orange)">Simulated</span>' : ''}
       </h4>
       <div class="tier-limits">
-        <div class="limit"><div class="lbl">Default Model</div><div class="lval" style="font-size:11px;font-family:monospace">${t.default_model || 'none'}</div></div>
+        <div class="limit"><div class="lbl">Default Model</div><div class="lval" style="font-size:11px;font-family:monospace">${esc(t.default_model || 'none')}</div></div>
         <div class="limit"><div class="lbl">Monthly Limit</div><div class="lval">${monthlyCost}</div></div>
-        <div class="limit"><div class="lbl">Rate Limit</div><div class="lval">${t.requests_per_minute} RPM</div></div>
-        <div class="limit"><div class="lbl">Images/Request</div><div class="lval">${t.max_images_per_request}</div></div>
+        <div class="limit"><div class="lbl">Rate Limit</div><div class="lval">${esc(t.requests_per_minute)} RPM</div></div>
+        <div class="limit"><div class="lbl">Images/Request</div><div class="lval">${esc(t.max_images_per_request)}</div></div>
       </div>
       <div style="margin-top:10px;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:6px">
         <div class="lbl" style="margin-bottom:6px">Project Chat context cap (chars)</div>
         <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
-          <select id="pcc-locale-${name}" onchange="loadProjectChatCap('${name}')"
+          <select id="pcc-locale-${name}" onchange="loadProjectChatCap(${jsArg(name)})"
                   style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:11px">
             <option value="">Default (en, es, …)</option>
             <option value="es">Spanish only</option>
@@ -6127,7 +6168,7 @@ function renderTierCard(name, t) {
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="-1" step="1000">
           <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
-                  onclick="saveProjectChatCap('${name}')">Save</button>
+                  onclick="saveProjectChatCap(${jsArg(name)})">Save</button>
         </div>
         <div id="pcc-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px"></div>
       </div>
@@ -6139,7 +6180,7 @@ function renderTierCard(name, t) {
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
           <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
-                  onclick="saveSearchCap('${name}', 'searches_per_month')">Save</button>
+                  onclick="saveSearchCap(${jsArg(name)}, 'searches_per_month')">Save</button>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
           <span style="font-size:11px;color:var(--text-dim);width:60px">Soft cap</span>
@@ -6148,7 +6189,7 @@ function renderTierCard(name, t) {
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
           <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
-                  onclick="saveSearchCap('${name}', 'searches_soft_threshold')">Save</button>
+                  onclick="saveSearchCap(${jsArg(name)}, 'searches_soft_threshold')">Save</button>
         </div>
         <div id="src-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">0 = search disabled (Free)</div>
       </div>
@@ -6161,7 +6202,7 @@ function renderTierCard(name, t) {
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
           <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
-                  onclick="saveGenerationCap('${name}')">Save</button>
+                  onclick="saveGenerationCap(${jsArg(name)})">Save</button>
         </div>
         <div id="gen-cap-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = uncapped; at cap the user is told in chat and answered inline</div>
       </div>
@@ -6174,7 +6215,7 @@ function renderTierCard(name, t) {
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
           <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
-                  onclick="saveRecallWindow('${name}')">Save</button>
+                  onclick="saveRecallWindow(${jsArg(name)})">Save</button>
         </div>
         <div id="recall-window-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = unlimited. Independent of the memory mode cell (Entitlements matrix). Sent to CQ as metadata.max_age_days on every recall. Memory only since 2026-10-15: project chat has its own window below. Nudges read these dials, not tier names. Mirror to the repo after saving.</div>
       </div>
@@ -6187,7 +6228,7 @@ function renderTierCard(name, t) {
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
           <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
-                  onclick="saveProjectChatWindow('${name}')">Save</button>
+                  onclick="saveProjectChatWindow(${jsArg(name)})">Save</button>
         </div>
         <div id="pc-window-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = unlimited. Drops project chat meeting blocks older than this; fills {recall_window_days} in this tier's own strings (shared strings read the upgrade target's). Mirror to the repo after saving.</div>
       </div>
@@ -6200,9 +6241,9 @@ function renderTierCard(name, t) {
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
           <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
-                  onclick="saveShareCap('${name}')">Save</button>
+                  onclick="saveShareCap(${jsArg(name)})">Save</button>
         </div>
-        <div id="share-cap-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = no cap (real bundles run 0.3 to 37 MB; audio is ~14 MB per hour). Over the cap the client gets a 413 naming both numbers. Creations/day: ${t.share_creations_per_day}.</div>
+        <div id="share-cap-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = no cap (real bundles run 0.3 to 37 MB; audio is ~14 MB per hour). Over the cap the client gets a 413 naming both numbers. Creations/day: ${esc(t.share_creations_per_day)}.</div>
       </div>
       <div style="margin-top:10px;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:6px">
         <div class="lbl" style="margin-bottom:6px">Image send config (SS AI tiers; chat + generation)</div>
@@ -6213,7 +6254,7 @@ function renderTierCard(name, t) {
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="256" step="64">
           <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
-                  onclick="saveImageConfig('${name}','max_long_edge')">Save</button>
+                  onclick="saveImageConfig(${jsArg(name)},'max_long_edge')">Save</button>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
           <span style="font-size:11px;color:var(--text-dim);width:80px">JPEG quality</span>
@@ -6222,7 +6263,7 @@ function renderTierCard(name, t) {
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" max="1" step="0.05">
           <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
-                  onclick="saveImageConfig('${name}','jpeg_quality')">Save</button>
+                  onclick="saveImageConfig(${jsArg(name)},'jpeg_quality')">Save</button>
         </div>
         <div id="img-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">GP dictates; SS honors on the chat and generation send path. Model reads to 1568px.</div>
       </div>
@@ -6297,7 +6338,7 @@ async function _showUserDetail(userId, email) {
   const detailEl = document.getElementById('user-detail');
   const _loc = data.user.location;
   const _locStr = _loc ? [_loc.city, _loc.region, _loc.country].filter(Boolean).join(', ') : null;
-  document.getElementById('user-detail-title').innerHTML = `${email} (${data.user.tier}) <span class="mono" style="font-size:11px;color:var(--text-dim);margin-left:8px">${data.user.id}</span>`
+  document.getElementById('user-detail-title').innerHTML = `${esc(email)} (${esc(data.user.tier)}) <span class="mono" style="font-size:11px;color:var(--text-dim);margin-left:8px">${esc(data.user.id)}</span>`
     + (_locStr ? ` <span style="font-size:11px;color:var(--text-dim);margin-left:8px" title="Coarse location from latest telemetry (GeoIP, no city)">📍 ${esc(_locStr)}</span>` : '');
   detailEl.scrollIntoView({behavior: 'smooth', block: 'start'});
 
@@ -6320,7 +6361,7 @@ async function _showUserDetail(userId, email) {
   // returns the first match, so opening a user overwrote the Models tab
   // with that user's rows while this panel stayed empty (audit 2026-10-31).
   document.querySelector('#user-call-type-table tbody').innerHTML = data.by_call_type.map(r => `<tr>
-    <td><span class="badge ${r.call_type === 'summary' ? 'subscriber' : r.call_type === 'query' ? 'admin' : 'free'}">${r.call_type}</span></td>
+    <td><span class="badge ${r.call_type === 'summary' ? 'subscriber' : r.call_type === 'query' ? 'admin' : 'free'}">${esc(r.call_type)}</span></td>
     <td>${fmt(r.requests)}</td><td>${fmt(r.input_tokens)}</td><td>${fmt(r.output_tokens)}</td>
     <td>${fmt(r.cached_tokens)}</td><td>${fmt(r.total_images)}</td>
     <td>${fmtCost(r.cost)}</td><td>${fmtMs(r.avg_latency_ms)}</td>
@@ -6328,13 +6369,13 @@ async function _showUserDetail(userId, email) {
 
   // Prompt mode table
   document.querySelector('#prompt-mode-table tbody').innerHTML = data.by_prompt_mode.map(r => `<tr>
-    <td>${r.prompt_mode}</td><td>${fmt(r.requests)}</td><td>${fmt(r.total_tokens)}</td>
+    <td>${esc(r.prompt_mode)}</td><td>${fmt(r.requests)}</td><td>${fmt(r.total_tokens)}</td>
     <td>${fmtCost(r.cost)}</td><td>${fmtMs(r.avg_latency_ms)}</td>
   </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--text-dim)">No data</td></tr>';
 
   // User model table
   document.querySelector('#user-model-table tbody').innerHTML = data.by_model.map(r => `<tr>
-    <td>${r.provider}</td><td class="mono">${r.model}</td><td>${fmt(r.requests)}</td>
+    <td>${esc(r.provider)}</td><td class="mono">${esc(r.model)}</td><td>${fmt(r.requests)}</td>
     <td>${fmt(r.input_tokens)}</td><td>${fmt(r.output_tokens)}</td>
     <td>${fmtCost(r.cost)}</td><td>${fmtMs(r.avg_latency_ms)}</td>
   </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--text-dim)">No data</td></tr>';
@@ -6398,16 +6439,16 @@ async function loadSearchActivity(userId, days) {
     const dateStr = ts.toLocaleDateString([], {month:'short',day:'numeric'});
     const modelShort = (r.model || '').split('/').pop() || r.model || '—';
     const meetingCell = r.meeting_id
-      ? `<span class="mono" style="font-size:11px">${r.meeting_id.slice(0, 8)}…</span>`
+      ? `<span class="mono" style="font-size:11px">${esc(r.meeting_id.slice(0, 8))}…</span>`
       : '<span style="color:var(--text-dim)">—</span>';
     // Anthropic's max_uses=5 — flag any row at the ceiling so the
     // operator can investigate whether the user is regularly maxing it.
     const countCell = r.searches_count >= 5
-      ? `<span style="color:var(--orange)" title="At per-query max_uses ceiling">${r.searches_count}</span>`
-      : `${r.searches_count}`;
+      ? `<span style="color:var(--orange)" title="At per-query max_uses ceiling">${esc(r.searches_count)}</span>`
+      : `${esc(r.searches_count)}`;
     return `<tr>
       <td class="mono" style="font-size:11px">${dateStr} ${timeStr}</td>
-      <td class="mono" style="font-size:11px">${modelShort}</td>
+      <td class="mono" style="font-size:11px">${esc(modelShort)}</td>
       <td>${countCell}</td>
       <td>${fmtCost(r.search_cost_usd)}</td>
       <td>${meetingCell}</td>
@@ -6434,12 +6475,12 @@ async function loadQueryLog(userId, offset) {
     const hasDetail = q.raw_request || q.raw_response;
     return `<tr style="cursor:${hasDetail ? 'pointer' : 'default'}" onclick="${hasDetail ? `showQueryDetail(${i})` : ''}">
       <td class="mono" style="font-size:11px">${dateStr} ${timeStr}</td>
-      <td><span class="badge ${q.call_type === 'summary' ? 'subscriber' : q.call_type === 'query' ? 'admin' : 'free'}">${q.call_type || '—'}</span></td>
-      <td style="font-size:12px">${q.prompt_mode || '—'}</td>
-      <td class="mono" style="font-size:11px">${(q.model || '').split('/').pop()}</td>
+      <td><span class="badge ${q.call_type === 'summary' ? 'subscriber' : q.call_type === 'query' ? 'admin' : 'free'}">${esc(q.call_type || '—')}</span></td>
+      <td style="font-size:12px">${esc(q.prompt_mode || '—')}</td>
+      <td class="mono" style="font-size:11px">${esc((q.model || '').split('/').pop())}</td>
       <td>${fmt(q.input_tokens)}</td><td>${fmt(q.output_tokens)}</td>
       <td>${fmtCost(q.cost)}</td><td>${fmtMs(q.latency_ms)}</td>
-      <td style="color:var(--${statusCls})">${q.status}</td>
+      <td style="color:var(--${statusCls})">${esc(q.status)}</td>
       <td>${hasDetail ? '🔍' : ''}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--text-dim)">No queries found (raw data only stored for new queries)</td></tr>';
@@ -6448,9 +6489,9 @@ async function loadQueryLog(userId, offset) {
   const pagEl = document.getElementById('query-log-pagination');
   const showing = Math.min(offset + data.limit, data.total);
   pagEl.innerHTML = `
-    <span style="color:var(--text-dim);font-size:13px">Showing ${offset + 1}–${showing} of ${data.total}</span>
-    ${offset > 0 ? `<button class="refresh-btn" onclick="loadQueryLog('${userId}', ${offset - 50})">← Prev</button>` : ''}
-    ${offset + data.limit < data.total ? `<button class="refresh-btn" onclick="loadQueryLog('${userId}', ${offset + 50})">Next →</button>` : ''}
+    <span style="color:var(--text-dim);font-size:13px">Showing ${offset + 1}–${showing} of ${esc(data.total)}</span>
+    ${offset > 0 ? `<button class="refresh-btn" onclick="loadQueryLog(${jsArg(userId)}, ${offset - 50})">← Prev</button>` : ''}
+    ${offset + data.limit < data.total ? `<button class="refresh-btn" onclick="loadQueryLog(${jsArg(userId)}, ${offset + 50})">Next →</button>` : ''}
   `;
 }
 
@@ -6595,24 +6636,24 @@ async function _loadProviders() {
           <div style="font-size:15px;font-weight:600;color:${barColor}">Remaining: ${remaining}${b.limit_reset ? ` <span style="font-size:11px;font-weight:400;color:var(--text-dim)">(${resetWord})</span>` : ''}</div>
           ${resetHtml}
           ${lifetime}
-          ${b.label ? `<div style="font-size:11px;color:var(--text-dim);margin-top:4px">Key: ${b.label}</div>` : ''}
+          ${b.label ? `<div style="font-size:11px;color:var(--text-dim);margin-top:4px">Key: ${esc(b.label)}</div>` : ''}
         </div>`;
     } else if (p.status === 'ok' || p.status === 'configured') {
       balanceHtml = `<div style="margin:12px 0;font-size:12px;color:var(--text-dim)">
-        Balance not available via API. <a href="${p.console_url}" target="_blank" style="color:var(--accent)">Check console</a>
+        Balance not available via API. <a href="${esc(p.console_url)}" target="_blank" style="color:var(--accent)">Check console</a>
       </div>`;
     }
 
     return `<div class="tier-card">
       <h4 style="display:flex;justify-content:space-between;align-items:center">
-        <span>${p.display_name}</span>
+        <span>${esc(p.display_name)}</span>
         <span style="font-size:12px;color:${color};font-weight:600">${label}</span>
       </h4>
-      <div style="font-size:12px;color:var(--text-dim);font-family:monospace;margin-bottom:4px">Key: ${p.key_masked}</div>
+      <div style="font-size:12px;color:var(--text-dim);font-family:monospace;margin-bottom:4px">Key: ${esc(p.key_masked)}</div>
       ${balanceHtml}
       <div style="display:flex;gap:8px;margin-top:10px">
-        <button class="simulate-btn" onclick="promptUpdateKey('${name}','${p.display_name}')">Update Key</button>
-        <a href="${p.console_url}" target="_blank" class="simulate-btn" style="text-decoration:none;text-align:center">Console</a>
+        <button class="simulate-btn" onclick="promptUpdateKey(${jsArg(name)},${jsArg(p.display_name)})">Update Key</button>
+        <a href="${esc(p.console_url)}" target="_blank" class="simulate-btn" style="text-decoration:none;text-align:center">Console</a>
       </div>
     </div>`;
   }).join('');
@@ -6677,13 +6718,12 @@ async function _loadEmail() {
     ).join('');
 
   // Events table
-  const escape = s => (s == null ? '' : String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]));
   const evRows = events.events.map(e => `<tr>
-    <td style="white-space:nowrap" title="${escape(e.received_at)}">${timeAgo(e.received_at)}</td>
-    <td><span class="badge">${escape(e.event_type)}</span></td>
-    <td>${escape(e.recipient) || '<span style="color:var(--text-dim)">-</span>'}</td>
-    <td class="mono" style="font-size:11px">${escape(e.email_id) || '-'}</td>
-    <td>${escape(e.bounce_type) || '-'}</td>
+    <td style="white-space:nowrap" title="${esc(e.received_at)}">${timeAgo(e.received_at)}</td>
+    <td><span class="badge">${esc(e.event_type)}</span></td>
+    <td>${esc(e.recipient) || '<span style="color:var(--text-dim)">-</span>'}</td>
+    <td class="mono" style="font-size:11px">${esc(e.email_id) || '-'}</td>
+    <td>${esc(e.bounce_type) || '-'}</td>
   </tr>`).join('');
   document.querySelector('#email-events-table tbody').innerHTML =
     evRows || '<tr><td colspan="5" style="text-align:center;color:var(--text-dim)">No events match current filters</td></tr>';
@@ -6692,10 +6732,10 @@ async function _loadEmail() {
   const supRows = sup.suppression.map(s => {
     const cls = s.reason === 'spam_complaint' ? 'error' : '';
     return `<tr>
-      <td>${escape(s.recipient)}</td>
-      <td><span class="badge ${cls}">${escape(s.reason)}</span></td>
-      <td style="white-space:nowrap" title="${escape(s.suppressed_at)}">${timeAgo(s.suppressed_at)}</td>
-      <td class="mono" style="font-size:11px">${escape(s.source_event_id) || '-'}</td>
+      <td>${esc(s.recipient)}</td>
+      <td><span class="badge ${cls}">${esc(s.reason)}</span></td>
+      <td style="white-space:nowrap" title="${esc(s.suppressed_at)}">${timeAgo(s.suppressed_at)}</td>
+      <td class="mono" style="font-size:11px">${esc(s.source_event_id) || '-'}</td>
     </tr>`;
   }).join('');
   document.querySelector('#email-suppression-table tbody').innerHTML =
@@ -6720,13 +6760,13 @@ async function _loadErrors() {
   // Error table
   document.querySelector('#error-table tbody').innerHTML = data.errors.map(e => `<tr>
     <td style="white-space:nowrap">${timeAgo(e.timestamp)}</td>
-    <td>${e.user_email || '<span style="color:var(--text-dim)">Unknown</span>'}</td>
-    <td>${e.provider}</td>
-    <td class="mono" style="font-size:11px">${e.model}</td>
-    <td><span class="badge ${e.status}">${e.status}</span></td>
-    <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${(e.error_message||'').replace(/"/g,'&quot;')}">${e.error_message || '-'}</td>
+    <td>${e.user_email ? esc(e.user_email) : '<span style="color:var(--text-dim)">Unknown</span>'}</td>
+    <td>${esc(e.provider)}</td>
+    <td class="mono" style="font-size:11px">${esc(e.model)}</td>
+    <td><span class="badge ${esc(e.status)}">${esc(e.status)}</span></td>
+    <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.error_message || '')}">${esc(e.error_message || '-')}</td>
     <td>${fmtMs(e.response_time_ms)}</td>
-    <td>${e.call_type || '-'}</td>
+    <td>${esc(e.call_type || '-')}</td>
   </tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--text-dim)">No errors</td></tr>';
 }
 
@@ -7006,7 +7046,7 @@ async function loadRegistry() {
     _registry = await adminFetch('/webhooks/admin/config-registry');
   } catch (e) {
     document.getElementById('registry-table').innerHTML =
-      `<div class="card">Registry unavailable: ${e.message}</div>`;
+      `<div class="card">Registry unavailable: ${esc(e.message)}</div>`;
     return;
   }
   renderRegistry();
@@ -7023,7 +7063,7 @@ function renderRegistry() {
 
   const testers = (_registry.testers || []).filter(t => t.active);
   document.getElementById('registry-testers').innerHTML = testers.length
-    ? `Test accounts: ${testers.map(t => `<code>${(t.label || t.user_id)}</code> <span style="opacity:.6">${t.user_id.slice(0,8)}</span>`).join(', ')}. They resolve <code>tester/</code> variants first and fall through to production for everything else.`
+    ? `Test accounts: ${testers.map(t => `<code>${esc(t.label || t.user_id)}</code> <span style="opacity:.6">${esc(t.user_id.slice(0,8))}</span>`).join(', ')}. They resolve <code>tester/</code> variants first and fall through to production for everything else.`
     : 'No test accounts registered. Every account is served production config.';
 
   document.getElementById('registry-table').innerHTML = `
@@ -7037,14 +7077,14 @@ function renderRegistry() {
       </tr></thead>
       <tbody>${rows.map(c => `
         <tr style="border-top:1px solid var(--border)">
-          <td style="padding:6px 8px;vertical-align:top"><code style="color:var(--accent)">${c.config}</code>${c.server_only ? '<div style="color:var(--text-dim);font-size:11px">server only, never sent to a device</div>' : ''}</td>
-          <td style="padding:6px 8px;vertical-align:top;color:var(--text-dim)">${c.purpose || ''}</td>
-          <td style="padding:6px 8px;vertical-align:top">${c.locales.join(', ')}</td>
+          <td style="padding:6px 8px;vertical-align:top"><code style="color:var(--accent)">${esc(c.config)}</code>${c.server_only ? '<div style="color:var(--text-dim);font-size:11px">server only, never sent to a device</div>' : ''}</td>
+          <td style="padding:6px 8px;vertical-align:top;color:var(--text-dim)">${esc(c.purpose || '')}</td>
+          <td style="padding:6px 8px;vertical-align:top">${esc(c.locales.join(', '))}</td>
           <td style="padding:6px 8px;vertical-align:top">${c.under_test
             ? '<span style="color:var(--warn,#d29922)">under test</span>'
             : '<span style="opacity:.6">production</span>'}</td>
           <td style="padding:6px 8px;vertical-align:top">${(c.build_pins && c.build_pins.length)
-            ? c.build_pins.map(p => `<code>${p.replace('build-lte-','&le; ')}</code>`).join(' ')
+            ? c.build_pins.map(p => `<code>${esc(p).replace('build-lte-','&le; ')}</code>`).join(' ')
             : '<span style="opacity:.4">same for all</span>'}</td>
         </tr>`).join('')}
       </tbody>
@@ -7082,15 +7122,15 @@ async function _loadConfigs() {
       const title = drifted
         ? `version ${lc.version} differs from base ${baseVersion} — locale drift`
         : '';
-      return `<span onclick="event.stopPropagation();openConfig('${lc.slug}')" title="${title}" style="cursor:pointer;display:inline-block;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:2px 8px;font-size:11px;color:${color};transition:border-color 0.2s" onmouseover="this.style.borderColor='${color}'" onmouseout="this.style.borderColor='var(--border)'">${lang.toUpperCase()} v${lc.version}${drifted ? ' ⚠' : ''}</span>`;
+      return `<span onclick="event.stopPropagation();openConfig(${jsArg(lc.slug)})" title="${esc(title)}" style="cursor:pointer;display:inline-block;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:2px 8px;font-size:11px;color:${color};transition:border-color 0.2s" onmouseover="this.style.borderColor=${jsArg(color)}" onmouseout="this.style.borderColor='var(--border)'">${esc(lang.toUpperCase())} v${esc(lc.version)}${drifted ? ' ⚠' : ''}</span>`;
     }).join(' ');
-    const addLangBtn = `<span onclick="event.stopPropagation();addLocale('${name}')" style="cursor:pointer;display:inline-block;background:var(--bg);border:1px dashed var(--border);border-radius:4px;padding:2px 8px;font-size:11px;color:var(--text-dim);transition:border-color 0.2s" onmouseover="this.style.borderColor='var(--accent)';this.style.color='var(--accent)'" onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--text-dim)'">+ Lang</span>`;
+    const addLangBtn = `<span onclick="event.stopPropagation();addLocale(${jsArg(name)})" style="cursor:pointer;display:inline-block;background:var(--bg);border:1px dashed var(--border);border-radius:4px;padding:2px 8px;font-size:11px;color:var(--text-dim);transition:border-color 0.2s" onmouseover="this.style.borderColor='var(--accent)';this.style.color='var(--accent)'" onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--text-dim)'">+ Lang</span>`;
     return `
-    <div onclick="openConfig('${name}')" style="cursor:pointer;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px;min-width:0;overflow:hidden;transition:border-color 0.2s"
+    <div onclick="openConfig(${jsArg(name)})" style="cursor:pointer;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px;min-width:0;overflow:hidden;transition:border-color 0.2s"
          onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'">
-      <div class="mono" style="color:var(--accent);font-size:14px;margin-bottom:4px">${name}</div>
+      <div class="mono" style="color:var(--accent);font-size:14px;margin-bottom:4px">${esc(name)}</div>
       <div style="color:var(--text-dim);font-size:12px">${base ? `v${base.version} · ${(base.size/1024).toFixed(1)} KB` : 'base missing'}</div>
-      <div style="color:var(--text-dim);font-size:11px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${base ? base.keys.filter(k => k !== 'version').join(', ') : ''}</div>
+      <div style="color:var(--text-dim);font-size:11px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${base ? esc(base.keys.filter(k => k !== 'version').join(', ')) : ''}</div>
       ${locales.length || base ? `<div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap;align-items:center">
         ${base ? '<span style="font-size:11px;color:var(--text-dim)">EN</span>' : ''}
         ${localeButtons}
@@ -7202,13 +7242,13 @@ async function openSyncFromBundle() {
       fetch(`${BASE}/webhooks/admin/config/${slug}`, {headers:{'X-Admin-Key':adminKey}}),
     ]);
     if (!b.ok) {
-      bodyEl.innerHTML = `<span style="color:var(--red)">No bundled file for slug "${slug}". Locale variants don't ship in the repo bundle by default — only the base file does.</span>`;
+      bodyEl.innerHTML = `<span style="color:var(--red)">No bundled file for slug "${esc(slug)}". Locale variants don't ship in the repo bundle by default — only the base file does.</span>`;
       return;
     }
     bundle = (await b.json()).data || {};
     persistent = p.ok ? ((await p.json()).data || {}) : {};
   } catch (e) {
-    bodyEl.innerHTML = `<span style="color:var(--red)">Load failed: ${e.message}</span>`;
+    bodyEl.innerHTML = `<span style="color:var(--red)">Load failed: ${esc(e.message)}</span>`;
     return;
   }
 
@@ -7253,7 +7293,6 @@ async function openSyncFromBundle() {
     return;
   }
 
-  const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
   const truncate = (v, n=120) => { const s = JSON.stringify(v); return s.length > n ? s.slice(0, n) + '…' : s; };
 
   bodyEl.innerHTML = `<table style="width:100%;border-collapse:collapse">
@@ -7265,14 +7304,14 @@ async function openSyncFromBundle() {
     </tr></thead>
     <tbody>
       ${rows.map(r => {
-        const persistentVal = r.persistentHas ? truncate(r.persistentVal) : '<em style="color:var(--text-dim)">absent</em>';
-        const bundleVal = truncate(r.bundleVal);
+        const persistentVal = r.persistentHas ? esc(truncate(r.persistentVal)) : '<em style="color:var(--text-dim)">absent</em>';
+        const bundleVal = esc(truncate(r.bundleVal));
         const rowColor = r.same ? '' : 'background:rgba(210,153,34,0.08)';
         const checked = r.same ? '' : 'checked';
         const disabled = r.same ? 'disabled' : '';
         return `<tr style="border-bottom:1px solid var(--border);${rowColor}">
-          <td style="padding:6px 8px"><input type="checkbox" data-key="${escape(r.pointer)}" ${checked} ${disabled}></td>
-          <td style="padding:6px 8px;color:var(--accent);font-family:var(--mono, monospace);font-size:12px">${escape(r.pointer)}</td>
+          <td style="padding:6px 8px"><input type="checkbox" data-key="${esc(r.pointer)}" ${checked} ${disabled}></td>
+          <td style="padding:6px 8px;color:var(--accent);font-family:var(--mono, monospace);font-size:12px">${esc(r.pointer)}</td>
           <td style="padding:6px 8px;color:var(--text-dim);max-width:240px;overflow:hidden;text-overflow:ellipsis">${persistentVal}</td>
           <td style="padding:6px 8px;max-width:240px;overflow:hidden;text-overflow:ellipsis">${bundleVal}</td>
         </tr>`;
@@ -7389,9 +7428,6 @@ const _CAMPAIGN_STATUS_COLORS = {
   archived: {bg: 'var(--bg)',                fg: 'var(--red)',      bd: '1px solid var(--border)'},
 };
 
-function _cEsc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-}
 
 function loadCampaigns() {
   return withPanelState('tab-campaigns', loadCampaigns, _loadCampaigns);
@@ -7423,7 +7459,7 @@ async function _loadCampaigns() {
     return `
     <div style="grid-column:1/-1;margin:8px 0 2px;display:flex;align-items:center;gap:8px">
       <span style="font-size:13px;font-weight:600;color:var(--text)">${label}</span>
-      <span style="font-size:11px;color:var(--text-dim)">${idxs.length} campaign${idxs.length===1?'':'s'}</span>
+      <span style="font-size:11px;color:var(--text-dim)">${esc(idxs.length)} campaign${idxs.length===1?'':'s'}</span>
       <span style="flex:1;height:1px;background:var(--border)"></span>
     </div>
     ${idxs.map(i => renderCampaignCard(_campaigns[i], i)).join('')}`;
@@ -7440,17 +7476,17 @@ function renderCampaignCard(c, i) {
   <div onclick="editCampaign(${i})" style="cursor:pointer;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px;min-width:0;overflow:hidden;transition:border-color 0.2s"
        onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'">
     <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;margin-bottom:6px">
-      <span style="color:var(--text);font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_cEsc(c.name)}</span>
-      <span class="badge" style="background:${sc.bg};color:${sc.fg};border:${sc.bd};flex-shrink:0">${_cEsc(c.status)}</span>
+      <span style="color:var(--text);font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name)}</span>
+      <span class="badge" style="background:${esc(sc.bg)};color:${esc(sc.fg)};border:${esc(sc.bd)};flex-shrink:0">${esc(c.status)}</span>
     </div>
-    <div class="mono" style="color:var(--accent);font-size:12px;margin-bottom:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_cEsc(c.id)}</div>
+    <div class="mono" style="color:var(--accent);font-size:12px;margin-bottom:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.id)}</div>
     <div style="color:var(--text-dim);font-size:11px;display:flex;gap:10px;flex-wrap:wrap">
-      <span>priority ${c.priority ?? 0}</span>
+      <span>priority ${esc(c.priority ?? 0)}</span>
       <span>${nVariants} variant${nVariants===1?'':'s'}</span>
-      <span>${_cEsc(sched)}</span>
+      <span>${esc(sched)}</span>
     </div>
     <div style="margin-top:10px">
-      <button onclick="event.stopPropagation();showCampaignActivity('${c.id}')" style="background:var(--bg);color:var(--accent);border:1px solid var(--border);border-radius:6px;font-size:11px;padding:5px 10px;cursor:pointer">📊 Funnel &amp; activity</button>
+      <button onclick="event.stopPropagation();showCampaignActivity(${jsArg(c.id)})" style="background:var(--bg);color:var(--accent);border:1px solid var(--border);border-radius:6px;font-size:11px;padding:5px 10px;cursor:pointer">📊 Funnel &amp; activity</button>
     </div>
   </div>`;
 }
@@ -7499,17 +7535,17 @@ async function showCampaignActivity(id) {
   const dwell = ms => ms==null ? '' : (ms>=1000 ? (Math.round(ms/100)/10)+'s' : ms+'ms');
   const evColor = {impression:'var(--text-dim)',click:'var(--green)',dismiss:'var(--text)',convert:'var(--accent)'};
   const rows = evs.map(e=>{
-    const who = e.email ? _cEsc(e.email) : 'anon';
-    const tier = e.tier ? ` <span style="color:var(--text-dim);font-size:11px">${_cEsc(e.tier)}</span>` : '';
-    const dev = e.device ? _cEsc(e.device) : `<span class="mono" style="color:var(--text-dim)">${_cEsc((e.device_id||'').slice(0,8))}…</span>`;
-    const loc = e.locale ? ` <span style="color:var(--text-dim)">· ${_cEsc(e.locale)}</span>` : '';
+    const who = e.email ? esc(e.email) : 'anon';
+    const tier = e.tier ? ` <span style="color:var(--text-dim);font-size:11px">${esc(e.tier)}</span>` : '';
+    const dev = e.device ? esc(e.device) : `<span class="mono" style="color:var(--text-dim)">${esc((e.device_id||'').slice(0,8))}…</span>`;
+    const loc = e.locale ? ` <span style="color:var(--text-dim)">· ${esc(e.locale)}</span>` : '';
     return `
     <tr style="border-top:1px solid var(--border)">
-      <td style="padding:6px 8px;font-size:11px;color:var(--text-dim);white-space:nowrap" class="mono">${_cEsc((e.created_at||'').slice(0,19).replace('T',' '))}</td>
+      <td style="padding:6px 8px;font-size:11px;color:var(--text-dim);white-space:nowrap" class="mono">${esc((e.created_at||'').slice(0,19).replace('T',' '))}</td>
       <td style="padding:6px 8px;font-size:11px;white-space:nowrap">${who}${tier}</td>
       <td style="padding:6px 8px;font-size:11px;white-space:nowrap">${dev}${loc}</td>
-      <td style="padding:6px 8px;font-size:11px"><span style="color:${evColor[e.event_type]||'var(--text)'}">${_cEsc(e.event_type)}</span></td>
-      <td style="padding:6px 8px;font-size:11px;color:var(--accent)" class="mono">${e.cta_id?_cEsc(e.cta_id):''}</td>
+      <td style="padding:6px 8px;font-size:11px"><span style="color:${esc(evColor[e.event_type]||'var(--text)')}">${esc(e.event_type)}</span></td>
+      <td style="padding:6px 8px;font-size:11px;color:var(--accent)" class="mono">${e.cta_id?esc(e.cta_id):''}</td>
       <td style="padding:6px 8px;font-size:11px;color:var(--text)" title="${e.dwell_inferred ? 'inferred: impression-to-click delta (client did not send dwell)' : ''}">${e.dwell_inferred ? '~' : ''}${dwell(e.visible_ms)}</td>
     </tr>`;}).join('');
   tableEl.innerHTML = `<table style="width:100%;border-collapse:collapse">
@@ -7578,10 +7614,6 @@ function _txRender(d) {
 // Matrix from tiers.yml × features.yml; knobs resolved through the same
 // loaders enforcement uses; provenance from the drift machinery.
 // ---------------------------------------------------------------------------
-function entEsc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g,
-    c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
 // Which app the panel shows when nobody said. 2026-10-31 audit: _TAB_LOADERS
 // and switchTab both call loadEntitlements() bare, so every tab visit and
 // every global Refresh snapped #ent-app back to the server default and an
@@ -7624,32 +7656,32 @@ async function loadEntitlements(appId) {
       try { localStorage.removeItem('cz_admin_ent_app'); } catch (_) {}
       return loadEntitlements();
     }
-    box.innerHTML = `<div style="color:var(--red)">Failed to load entitlements (${r.status})</div>`;
+    box.innerHTML = `<div style="color:var(--red)">Failed to load entitlements (${esc(r.status)})</div>`;
     return;
   }
   const d = await r.json();
 
   const sel = document.getElementById('ent-app');
   sel.innerHTML = d.apps.map(a =>
-    `<option value="${entEsc(a.id)}" ${a.id === d.app.id ? 'selected' : ''}>${entEsc(a.label)}</option>`).join('');
+    `<option value="${esc(a.id)}" ${a.id === d.app.id ? 'selected' : ''}>${esc(a.label)}</option>`).join('');
 
   const stateColors = {enabled: 'var(--green)', teaser: 'var(--orange)', disabled: 'var(--text-dim)'};
-  const cell = s => `<td style="color:${stateColors[s] || 'var(--text-dim)'};font-weight:600">${entEsc(s)}</td>`;
+  const cell = s => `<td style="color:${esc(stateColors[s] || 'var(--text-dim)')};font-weight:600">${esc(s)}</td>`;
   const matrixCell = (feature, tier, cur) =>
-    `<td><select class="period-select" style="color:${stateColors[cur] || 'var(--text-dim)'};font-weight:600" onchange="saveMatrixCell('${entEsc(feature)}','${entEsc(tier)}',this.value)">`
+    `<td><select class="period-select" style="color:${esc(stateColors[cur] || 'var(--text-dim)')};font-weight:600" onchange="saveMatrixCell(${jsArg(feature)},${jsArg(tier)},this.value)">`
     + ['enabled', 'teaser', 'disabled'].map(s =>
-      `<option value="${s}" ${s === cur ? 'selected' : ''}>${s}</option>`).join('')
+      `<option value="${esc(s)}" ${s === cur ? 'selected' : ''}>${esc(s)}</option>`).join('')
     + '</select></td>';
   const overridden = Object.keys(d.provenance.tier_overrides || {});
 
   // Features × tiers matrix — cells are live (Phase 2): a change writes
   // the persistent entitlements config and is enforcement immediately.
-  let h = `<h4 style="margin:0 0 8px">Features × tiers <span id="ent-matrix-status" style="color:var(--text-dim);font-weight:400;font-size:12px">(${entEsc(d.provenance.matrix_source)})</span></h4>`;
+  let h = `<h4 style="margin:0 0 8px">Features × tiers <span id="ent-matrix-status" style="color:var(--text-dim);font-weight:400;font-size:12px">(${esc(d.provenance.matrix_source)})</span></h4>`;
   h += '<div class="table-wrap"><table><thead><tr><th>Feature</th>'
-    + d.tiers.map(t => `<th>${entEsc(t)}</th>`).join('') + '</tr></thead><tbody>';
+    + d.tiers.map(t => `<th>${esc(t)}</th>`).join('') + '</tr></thead><tbody>';
   for (const [name, f] of Object.entries(d.matrix)) {
-    h += `<tr><td><b>${entEsc(f.display_name)}</b>`
-      + `<div style="color:var(--text-dim);font-size:11px;max-width:420px">${entEsc(f.description || '')}</div>`
+    h += `<tr><td><b>${esc(f.display_name)}</b>`
+      + `<div style="color:var(--text-dim);font-size:11px;max-width:420px">${esc(f.description || '')}</div>`
       + (f.category === 'internal' ? '<span class="badge free">internal</span>' : '')
       + '</td>'
       + d.tiers.map(t => matrixCell(name, t, f.tiers[t])).join('')
@@ -7661,8 +7693,8 @@ async function loadEntitlements(appId) {
   // the same rank logic the gate enforces.
   const k = d.knobs;
   const cfgRow = (label, desc, avail) =>
-    `<tr><td><b>${entEsc(label)}</b>`
-    + `<div style="color:var(--text-dim);font-size:11px;max-width:420px">${entEsc(desc)}</div>`
+    `<tr><td><b>${esc(label)}</b>`
+    + `<div style="color:var(--text-dim);font-size:11px;max-width:420px">${esc(desc)}</div>`
     + '<span class="badge free" title="Gated by min tier + enabled in the Documents section below (not matrix cells) until the Phase 2 matrix fold. Edit it there.">config-gated · edit in Documents below</span>'
     + '</td>'
     + d.tiers.map(t => cell(avail[t] ? 'enabled' : 'disabled')).join('')
@@ -7677,17 +7709,17 @@ async function loadEntitlements(appId) {
 
   // Per-tier knobs
   const knobRow = (label, vals, fmt2) => `<tr><td>${label}</td>`
-    + d.tiers.map(t => `<td>${fmt2 ? fmt2(vals[t], t) : entEsc(vals[t] == null ? '—' : vals[t])}</td>`).join('') + '</tr>';
+    + d.tiers.map(t => `<td>${fmt2 ? fmt2(vals[t], t) : esc(vals[t] == null ? '—' : vals[t])}</td>`).join('') + '</tr>';
   h += '<h4 style="margin:22px 0 8px">Per-tier knobs <span style="color:var(--text-dim);font-weight:400;font-size:12px">(config-shaped, outside the matrix)</span></h4>';
   h += '<div class="table-wrap"><table><thead><tr><th>Knob</th>'
-    + d.tiers.map(t => `<th>${entEsc(t)}</th>`).join('') + '</tr></thead><tbody>';
+    + d.tiers.map(t => `<th>${esc(t)}</th>`).join('') + '</tr></thead><tbody>';
   h += knobRow('Project Chat max input chars', k.project_chat_max_input_chars,
     v => v == null ? '—' : (v === -1 ? 'uncapped' : Number(v).toLocaleString()));
   h += knobRow('Searches / month', Object.fromEntries(d.tiers.map(t => [t, k.search[t].searches_per_month])),
     v => v === 0 ? '<span style="color:var(--text-dim)">0 (disabled)</span>' : Number(v).toLocaleString());
   h += knobRow('Search soft threshold', Object.fromEntries(d.tiers.map(t => [t, k.search[t].searches_soft_threshold])));
   h += knobRow('Max images / request', k.max_images_per_request,
-    v => entEsc(v) + (overridden.includes('max_images_per_request')
+    v => esc(v) + (overridden.includes('max_images_per_request')
       ? ' <span class="badge rate_limited" title="apps.yml tier_overrides">app override</span>' : ''));
   h += '</tbody></table></div>';
 
@@ -7698,28 +7730,28 @@ async function loadEntitlements(appId) {
     : '<span style="color:var(--text-dim);font-weight:600">disabled</span>';
   const kv = (label, val) => `<tr><td style="width:280px">${label}</td><td>${val}</td></tr>`;
   const enabledSel = (scope, cur) =>
-    `<select class="period-select" style="color:${cur ? 'var(--green)' : 'var(--text-dim)'};font-weight:600" onchange="saveDocKnob('${scope}',{enabled:this.value==='enabled'})">`
+    `<select class="period-select" style="color:${cur ? 'var(--green)' : 'var(--text-dim)'};font-weight:600" onchange="saveDocKnob(${jsArg(scope)},{enabled:this.value==='enabled'})">`
     + `<option value="enabled" ${cur ? 'selected' : ''}>enabled</option>`
     + `<option value="disabled" ${!cur ? 'selected' : ''}>disabled</option></select>`;
   const tierSel = (scope, cur) =>
-    `<select class="period-select" onchange="saveDocKnob('${scope}',{min_tier:this.value})">`
+    `<select class="period-select" onchange="saveDocKnob(${jsArg(scope)},{min_tier:this.value})">`
     + ['free', 'plus', 'pro'].map(t =>
-      `<option value="${t}" ${t === cur ? 'selected' : ''}>${t}</option>`).join('')
+      `<option value="${esc(t)}" ${t === cur ? 'selected' : ''}>${esc(t)}</option>`).join('')
     + '</select>';
   h += '<h4 style="margin:22px 0 8px">Documents <span id="ent-doc-status" style="color:var(--text-dim);font-weight:400;font-size:12px"></span></h4><div class="table-wrap"><table><tbody>';
   h += kv('Passthrough', enabledSel('passthrough', docs.enabled)
     + ' <span style="color:var(--text-dim)">min tier:</span> '
     + tierSel('passthrough', docs.min_tier));
-  h += kv('Accepted types', `<span class="mono">${entEsc((docs.accepted_types || []).join(', '))}</span>`);
-  h += kv('Caps', `${entEsc(docs.per_file_max_mb)} MB/file · ${entEsc(docs.max_files)} files · passthrough ${entEsc((docs.passthrough || {}).max_pdf_pages)} pages / ${entEsc((docs.passthrough || {}).max_total_mb)} MB total`);
+  h += kv('Accepted types', `<span class="mono">${esc((docs.accepted_types || []).join(', '))}</span>`);
+  h += kv('Caps', `${esc(docs.per_file_max_mb)} MB/file · ${esc(docs.max_files)} files · passthrough ${esc((docs.passthrough || {}).max_pdf_pages)} pages / ${esc((docs.passthrough || {}).max_total_mb)} MB total`);
   h += kv('allowed_users (test lane)', (docs.allowed_users || []).length
-    ? `<span class="mono">${entEsc((docs.allowed_users || []).join(', '))}</span>`
+    ? `<span class="mono">${esc((docs.allowed_users || []).join(', '))}</span>`
     : '<span style="color:var(--text-dim)">empty</span>');
   h += kv('Generation', enabledSel('generation', gen.enabled)
     + ' <span style="color:var(--text-dim)">min tier:</span> '
     + tierSel('generation', gen.min_tier));
-  h += kv('Generation formats', `<span class="mono">${entEsc((gen.formats || []).join(', '))}</span> · out caps ${entEsc(gen.max_files_out)} files / ${entEsc(gen.max_file_out_mb)} MB`);
-  h += kv('Confirmation flow', onOff((gen.confirmation || {}).enabled) + ` <span style="color:var(--text-dim)">expected ~${entEsc((gen.confirmation || {}).expected_seconds)}s</span>`);
+  h += kv('Generation formats', `<span class="mono">${esc((gen.formats || []).join(', '))}</span> · out caps ${esc(gen.max_files_out)} files / ${esc(gen.max_file_out_mb)} MB`);
+  h += kv('Confirmation flow', onOff((gen.confirmation || {}).enabled) + ` <span style="color:var(--text-dim)">expected ~${esc((gen.confirmation || {}).expected_seconds)}s</span>`);
   // Below-tier upsell. The switch is locale independent and saves like
   // every other knob; the COPY is not, so it carries its own locale
   // picker and writes only that file.
@@ -7727,9 +7759,9 @@ async function loadEntitlements(appId) {
   h += kv('Below-tier upsell', enabledSel('upsell', ups.enabled));
   h += kv('Upsell copy',
     '<select id="upsell-locale" class="period-select" style="margin-bottom:6px">'
-    + ['en', 'es', 'ja', 'fr', 'pt'].map(l => `<option value="${l}">${l}</option>`).join('')
+    + ['en', 'es', 'ja', 'fr', 'pt'].map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('')
     + '</select>'
-    + `<textarea id="upsell-text" rows="3" style="width:100%;font-family:inherit;font-size:13px;padding:6px;box-sizing:border-box">${entEsc(ups.text || '')}</textarea>`
+    + `<textarea id="upsell-text" rows="3" style="width:100%;font-family:inherit;font-size:13px;padding:6px;box-sizing:border-box">${esc(ups.text || '')}</textarea>`
     + '<div style="color:var(--text-dim);font-size:12px;margin:4px 0 6px">'
     + '{tier} becomes the plan name. {artifact} becomes what they asked for, '
     + 'or a generic word when we could not tell. No em or en dashes.</div>'
@@ -7741,10 +7773,10 @@ async function loadEntitlements(appId) {
   h += '<div class="table-wrap"><table><tbody>';
   for (const [name, p] of Object.entries(d.provenance.configs)) {
     const drift = (p.drifted_pointers || []);
-    h += kv(`<span class="mono">${entEsc(name)}</span>`,
-      `<span class="mono">${entEsc(p.slug || 'not loaded')}</span> · v${entEsc(p.version)} · `
+    h += kv(`<span class="mono">${esc(name)}</span>`,
+      `<span class="mono">${esc(p.slug || 'not loaded')}</span> · v${esc(p.version)} · `
       + (drift.length
-        ? `<span style="color:var(--orange)">drift: ${drift.map(entEsc).join(', ')}</span>`
+        ? `<span style="color:var(--orange)">drift: ${drift.map(esc).join(', ')}</span>`
         : '<span style="color:var(--green)">in sync with bundle</span>'));
   }
   h += '</tbody></table></div>';
@@ -8001,7 +8033,7 @@ async function saveCampaign() {
     if (sum !== 100) errs.push(`active campaign variant weights must sum to 100 (got ${sum})`);
   }
 
-  if (errs.length) { errEl.innerHTML = errs.map(_cEsc).join('<br>'); return; }
+  if (errs.length) { errEl.innerHTML = errs.map(esc).join('<br>'); return; }
 
   const priority = parseInt(document.getElementById('cf-priority').value, 10);
   const body = {
@@ -8158,7 +8190,7 @@ function renderLiveLogDetail(hasDetail, d) {
               <pre style="background:var(--surface);padding:8px;border-radius:4px;overflow:auto;max-height:300px;font-size:11px;margin:0">${esc(reqBody)}</pre>
             </div>
             <div>
-              <div style="color:${statusColor};font-weight:600;margin-bottom:6px;font-size:11px">RESPONSE ${d.status}</div>
+              <div style="color:${statusColor};font-weight:600;margin-bottom:6px;font-size:11px">RESPONSE ${esc(d.status)}</div>
               <div style="color:var(--text-dim);font-size:11px;margin-bottom:4px">Headers</div>
               <pre style="background:var(--surface);padding:8px;border-radius:4px;overflow:auto;max-height:200px;font-size:11px;margin:0 0 8px 0">${esc(JSON.stringify(resp.headers || {}, null, 2))}</pre>
               <div style="color:var(--text-dim);font-size:11px;margin-bottom:4px">Body</div>
@@ -8190,8 +8222,8 @@ function renderLiveLogEntries(entries, expanded, details) {
           <span style="color:var(--text-dim);min-width:70px">${time}</span>
           <span style="color:var(--accent);min-width:50px;font-weight:600">${esc(e.method)}</span>
           <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.path)}${e.query ? '?' + esc(e.query) : ''}</span>
-          <span style="color:${statusColor};font-weight:600;min-width:30px">${e.status}</span>
-          <span style="color:var(--text-dim);min-width:50px;text-align:right">${e.latency_ms}ms</span>
+          <span style="color:${statusColor};font-weight:600;min-width:30px">${esc(e.status)}</span>
+          <span style="color:var(--text-dim);min-width:50px;text-align:right">${esc(e.latency_ms)}ms</span>
           <span style="color:var(--text-dim);font-size:11px;min-width:56px;text-align:right" title="bytes captured for this entry">${size}</span>
           <span style="color:var(--text-dim);font-size:11px;min-width:90px;text-align:right">${esc(e.client_ip)}</span>
         </div>
@@ -8272,8 +8304,8 @@ function renderRouting() {
   for (const [appId, app] of Object.entries(apps)) {
     html += `<div style="margin-bottom:24px;border:1px solid var(--border);border-radius:8px;overflow:hidden">`;
     html += `<div style="background:var(--bg-card);padding:12px 16px;border-bottom:1px solid var(--border)">`;
-    html += `<h4 style="margin:0;color:var(--accent)">${app.label || appId}</h4>`;
-    html += `<span style="font-size:11px;color:var(--text-dim)">App ID: ${appId} · Tiers: ${(app.tiers||[]).join(', ')}</span>`;
+    html += `<h4 style="margin:0;color:var(--accent)">${esc(app.label || appId)}</h4>`;
+    html += `<span style="font-size:11px;color:var(--text-dim)">App ID: ${esc(appId)} · Tiers: ${esc((app.tiers||[]).join(', '))}</span>`;
     html += `</div>`;
 
     // Table header
@@ -8282,7 +8314,7 @@ function renderRouting() {
     html += `<tr style="background:var(--bg-card)">`;
     html += `<th style="text-align:left;padding:8px 12px;font-size:11px;color:var(--text-dim);border-bottom:1px solid var(--border)">Query Type</th>`;
     for (const t of tiers) {
-      html += `<th style="text-align:center;padding:8px 8px;font-size:11px;color:var(--text-dim);border-bottom:1px solid var(--border)">${t}</th>`;
+      html += `<th style="text-align:center;padding:8px 8px;font-size:11px;color:var(--text-dim);border-bottom:1px solid var(--border)">${esc(t)}</th>`;
     }
     html += `</tr>`;
 
@@ -8290,12 +8322,12 @@ function renderRouting() {
     const callTypes = app.call_types || {};
     for (const [ctId, ct] of Object.entries(callTypes)) {
       html += `<tr style="border-bottom:1px solid var(--border)">`;
-      html += `<td style="padding:8px 12px;font-size:13px;font-weight:500">${ct.label || ctId}</td>`;
+      html += `<td style="padding:8px 12px;font-size:13px;font-weight:500">${esc(ct.label || ctId)}</td>`;
       const ctModels = ct.models || {};
       for (const t of tiers) {
         const current = ctModels[t] || '';
         html += `<td style="padding:4px 4px;text-align:center">`;
-        html += `<select data-app="${appId}" data-ct="${ctId}" data-tier="${t}" style="font-size:11px;padding:3px 4px;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:4px;width:100%">`;
+        html += `<select data-app="${esc(appId)}" data-ct="${esc(ctId)}" data-tier="${esc(t)}" style="font-size:11px;padding:3px 4px;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:4px;width:100%">`;
         // A live value that isn't in the catalog gets its own option first.
         // Without this the select has NO selected option, the browser shows
         // the first entry in the list, and saveRouting() reads that back —
@@ -8303,11 +8335,11 @@ function renderRouting() {
         // exactly what happened when claude-sonnet-5 went onto the SS Pro
         // lanes before it was added to `models` (2026-07-29).
         if (current && !models.some(m => m.id === current)) {
-          html += `<option value="${current}" selected>${current} (not in catalog)</option>`;
+          html += `<option value="${esc(current)}" selected>${esc(current)} (not in catalog)</option>`;
         }
         for (const m of models) {
           const sel = current === m.id ? ' selected' : '';
-          html += `<option value="${m.id}"${sel}>${m.label}</option>`;
+          html += `<option value="${esc(m.id)}"${sel}>${esc(m.label)}</option>`;
         }
         html += `</select></td>`;
       }

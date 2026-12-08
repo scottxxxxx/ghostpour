@@ -22,7 +22,7 @@ const fmtMs = v => v == null ? '-' : (v >= 1000 ? (v / 1000).toFixed(1) + 's' : 
 def _run(tail, *names):
     # The real constant, read from the page, so the test cannot drift from it.
     src = open(HTML).read()
-    js = _HARNESS + re.search(r"const PERF_TAKE_MIN = \d+;", src).group(0) + "\n" + "".join(_extract(n) + "\n" for n in ("esc",) + names) + tail
+    js = _HARNESS + re.search(r"const PERF_TAKE_MIN = \d+;", src).group(0) + "\n" + "".join(_extract(n) + "\n" for n in ("esc", "jsArg") + names) + tail
     return _node(js)
 
 
@@ -141,7 +141,7 @@ console.log(JSON.stringify({{html: node.innerHTML}}));""", "_perfLatencyBars")
     # interviewer's p50 sits at 2700 / 57200 of it.
     assert 'class="perf-lat-p95" style="width:100.0%"' in html
     assert 'class="perf-lat-p50" style="width:4.7%"' in html
-    assert "onclick=\"perfPick('call_type', this.dataset.name)\"" in html
+    assert "onclick=\"perfPick(&quot;call_type&quot;, this.dataset.name)\"" in html
     assert "2 of 3 shown" in html
 
 
@@ -170,7 +170,7 @@ const document = {getElementById: id => els[id] || null};
 const BASE = ''; const adminKey = 'k';
 let url = null;
 const fetch = async u => { url = u; return {ok: false, status: 0}; };
-""" + _extract("loadLatency") + r"""
+""" + _extract("esc") + _extract("loadLatency") + r"""
 loadLatency().then(() => console.log(JSON.stringify({url, days: els['lat-days'].value, bucket: els['lat-bucket'].value})));
 """
     out = _node(js)

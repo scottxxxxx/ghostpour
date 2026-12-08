@@ -127,6 +127,7 @@ function handleAdminAuthFailure() { events.push('authFailure'); }
 def _run_load_sequence():
     js = (
         _DOM_STUB
+        + _extract("esc") + "\n"
         + _extract("login") + "\n"
         + _extract("loadAppFilter") + "\n"
         + _extract("applyAppFilter") + "\n"
@@ -192,6 +193,7 @@ def test_the_one_refresh_runs_after_the_filter_is_painted():
 def test_a_rejected_key_never_refreshes():
     js = (
         _DOM_STUB.replace("ok: true, status: 200", "ok: false, status: 403")
+        + _extract("esc") + "\n"
         + _extract("login") + "\n"
         + _extract("loadAppFilter") + "\n"
         + _extract("applyAppFilter") + "\n"
