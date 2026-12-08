@@ -2125,6 +2125,9 @@ const _LIGHT_STEPS = {
   '#f0883e': '#f47230', '#38bdf8': '#0a8fa8', '#f472b6': '#d6457f',
   '#199e70': '#0a7d5e', '#8b949e': '#6e7781', '#94a3b8': '#6e7781', '#475569': '#94a3b8',
   '#293342': '#d5dce6', '#21262d': '#d5dce6', '#161b22': '#ffffff',
+  // the dataviz reference categorical steps, dark -> light
+  '#338ced': '#257de0', '#e76624': '#f47230', '#00a888': '#00b894', '#d28e05': '#f2a600',
+  '#e24d8b': '#ee7fac', '#0aac23': '#008a17', '#9887ef': '#6a4ce2', '#eb6263': '#ec4647',
   // the activity heatmap's green ladder, light to dark on a light card
   '#0e4429': '#9be9a8', '#006d32': '#40c463', '#26a641': '#30a14e', '#39d353': '#216e39',
 };
@@ -3081,12 +3084,15 @@ function _renderActivity(d) {
     dataLabels: {enabled: false},
     xaxis: {categories: m.days.map(x => x.slice(5))},
     yaxis: {labels: {formatter: (v) => Math.round(v)}, min: 0, forceNiceScale: true},
-    // Green is the rolling-window line: a point is everyone seen in the
+    // Aqua is the rolling-window line: a point is everyone seen in the
     // SEVEN DAYS ENDING that day, not that day's total, so it sits above
     // the daily line by design rather than by error.
-    // Orange is regular users: the green line's people who had an account
-    // before that 7-day window opened, so it always sits at or under green.
-    colors: ['#6c8cff', '#b48cff', '#3fb950', '#f0883e'],
+    // Yellow is regular users: the aqua line's people who had an account
+    // before that 7-day window opened, so it always sits at or under aqua.
+    // Colours: the dataviz reference order (blue, orange, aqua, yellow),
+    // validated in both themes; the old blue beside violet failed the
+    // colour-blind check in both (2026-12-08).
+    colors: ['#338ced', '#e76624', '#00a888', '#d28e05'],
     legend: {position: 'top'},
     tooltip: {y: {formatter: (v, o) => v == null ? 'no data'
       : (o && o.seriesIndex >= 2 ? `${Math.round(v)} in the 7 days ending here`
@@ -3750,7 +3756,7 @@ function _renderTelemetry(d, current) {
         return `${val.toLocaleString()}  (${(pct * 100).toFixed(0)}%)`;
       },
     },
-    colors: ['#58a6ff','#bc8cff','#3fb950'],
+    colors: ['#338ced', '#e76624', '#00a888'],  // reference order; blue beside violet failed CVD
   });
 }
 
@@ -5571,7 +5577,10 @@ async function refresh(filterChanged = false) {
         {name: 'Cost', type: 'column', data: daily.map(d => +(d.cost || 0).toFixed(4))},
         {name: 'Requests', type: 'line', data: daily.map(d => d.requests || 0)},
       ],
-      colors: ['#58a6ff', '#bc8cff'],
+      // Cost in the Portfolio's cost orange, requests in its blue: the same
+      // two hues mean the same two things on one page, and the pair passes
+      // the dataviz validator in both themes (blue beside violet did not).
+      colors: ['#e76624', '#338ced'],
       stroke: {width: [0, 3], curve: 'smooth'},
       plotOptions: {bar: {columnWidth: '55%', borderRadius: 3}},
       dataLabels: {enabled: false},
@@ -5598,8 +5607,8 @@ async function refresh(filterChanged = false) {
           const d = daily[dataPointIndex];
           return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
             '<div style="color:var(--text-dim);margin-bottom:2px">' + esc(d.day) + '</div>' +
-            '<div><span style="color:var(--accent)">●</span> Cost: <b>' + fmtCost(d.cost) + '</b></div>' +
-            '<div><span style="color:var(--purple)">●</span> Requests: <b>' + fmt(d.requests) + '</b></div>' +
+            '<div><span style="color:var(--pf-cost)">●</span> Cost: <b>' + fmtCost(d.cost) + '</b></div>' +
+            '<div><span style="color:var(--pf-in)">●</span> Requests: <b>' + fmt(d.requests) + '</b></div>' +
             '<div style="color:' + (d.errors > 0 ? 'var(--red)' : 'var(--text-dim)') + '">' +
               '<span>●</span> Errors: <b>' + d.errors + '</b></div>' +
           '</div>';
@@ -8126,7 +8135,7 @@ async function showCampaignActivity(id) {
     chart: {type:'bar', height:240, toolbar:{show:false}},
     series: [{name:'Clicks', data: ckeys.map(k=>cta[k])}],
     plotOptions: {bar:{horizontal:true, borderRadius:4, distributed:true}},
-    colors: ['#3fb950','#58a6ff','#bc8cff','#d29922','#ff7b72'],
+    colors: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b'],  // reference order
     xaxis: {categories: ckeys, labels:{style:{colors:_telForeground}}},
     yaxis: {labels:{style:{colors:_telForeground}}},
     legend: {show:false},
