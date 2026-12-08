@@ -6105,6 +6105,66 @@ async def _handle_stream(
                 if feature_name in hook_results:
                     await hook.after_llm(user, body, final_response, hook_results[feature_name], state, app_id=app_id)
 
+    async def _complete_turn(final_response, request_cost, searches_performed,
+                             elapsed_ms, ttft_ms):
+        """Bookkeeping for a billed stream, then the turn's terminal row.
+
+        The turn is finished even if the bookkeeping raises: the provider
+        call happened either way, and a stuck id would answer
+        `turn_in_progress` for 240s. The stored body is the JSON path's
+        shape (the ChatResponse fields, raw request and response removed,
+        exactly as the JSON path pops them), which is what a replay returns.
+        """
+        try:
+            await _record_completed(final_response, request_cost,
+                                    searches_performed, elapsed_ms, ttft_ms)
+        finally:
+            if _turn_id:
+                from app.services import chat_turns as _ct
+                try:
+                    _body = (final_response.model_dump(mode="json")
+                             if final_response is not None else {})
+                    _body.pop("raw_request_json", None)
+                    _body.pop("raw_response_json", None)
+                    from app.services.ai_tier import tier_to_ai_tier
+                    _body["ai_tier"] = _body.get("ai_tier") or tier_to_ai_tier(
+                        user.effective_tier)
+                    async for _turn_db in _get_db():
+                        await _ct.finish(_turn_db, user_id=user.id, app_id=app_id,
+                                         turn_id=_turn_id, status="done", body=_body)
+                except Exception:  # noqa: BLE001 (never leave the id in flight)
+                    logger.exception("stream_turn_finish_failed turn_id=%s", _turn_id)
+                    _ct.abandon(user.id, _turn_id)
+
+    def _price(final_response):
+        """(request_cost, searches_performed) for a completed stream, and
+        final_response.cost filled in, as the JSON path does."""
+        # Post-stream: cost calculation, recording, logging, hooks.
+        request_cost = 0.0
+        if final_response and pricing.is_loaded:
+            cost = pricing.calculate_cost(
+                provider=body.provider,
+                model=body.model,
+                usage=final_response.usage,
+                input_tokens=final_response.input_tokens,
+                output_tokens=final_response.output_tokens,
+            )
+            final_response.cost = cost
+            request_cost = cost.get("total_cost", 0.0)
+
+        # Mirror the non-streaming path: count search invocations from
+        # usage, increment the per-user counter, write an audit row.
+        # Fail-open on DB errors (search ran; user gets it free this turn).
+        try:
+            searches_performed = int(
+                (final_response.usage if final_response else {} or {}).get(
+                    "web_search_requests"
+                ) or 0
+            )
+        except (TypeError, ValueError):
+            searches_performed = 0
+        return request_cost, searches_performed
+
     async def event_stream():
         final_response = None
         # Time to first token, measured by the adapter and carried on the
@@ -6235,8 +6295,17 @@ async def _handle_stream(
             # there is no usage to price, and a guessed number would sit
             # beside real ones with nothing to tell them apart.
             _elapsed = int((time.monotonic() - start) * 1000)
-            logger.info("stream_client_disconnect user=%s elapsed_ms=%d", user.id, _elapsed)
-            _detach(_log_row(None, _elapsed, status="client_disconnect"))
+            logger.info("stream_client_disconnect user=%s elapsed_ms=%d billed=%s",
+                        user.id, _elapsed, final_response is not None)
+            if final_response is not None:
+                # The done event was already in hand (the cancel landed
+                # between it and the bookkeeping below): the call was billed
+                # and priced, so record it and finish the turn exactly as
+                # the normal road does.
+                _rc, _sp = _price(final_response)
+                _detach(_complete_turn(final_response, _rc, _sp, _elapsed, ttft_ms))
+            else:
+                _detach(_log_row(None, _elapsed, status="client_disconnect"))
             raise
 
         finally:
@@ -6251,40 +6320,22 @@ async def _handle_stream(
             # running"), and before this nothing released it afterwards:
             # every streamed turn sent with a turn_id read `in_progress`
             # until the 240s leak valve, so a retry after a stream error was
-            # answered `turn_in_progress` for four minutes. Nothing is
-            # stored, so a resend runs fresh, which is what a cancelled or
-            # failed turn should get (the same rule _run_turn_tracked uses).
-            if _turn_id:
+            # answered `turn_in_progress` for four minutes.
+            #
+            # Released here ONLY when the stream never reached the
+            # provider's done event (`final_response` still None: error,
+            # timeout, disconnect mid-stream):
+            # nothing we can price was billed, so a resend runs fresh, the
+            # same conservative rule _run_turn_tracked applies. A completed
+            # stream is FINISHED below instead, with its answer stored, so a
+            # resend replays it rather than paying for a second call (QA on
+            # #1282: abandoning here re-billed every same-id resend).
+            if _turn_id and final_response is None:
                 from app.services import chat_turns as _ct
                 _ct.abandon(user.id, _turn_id)
 
         elapsed_ms = int((time.monotonic() - start) * 1000)
-
-        # Post-stream: cost calculation, recording, logging, hooks.
-        # Use a fresh DB connection — the request-scoped one is closed by now.
-        request_cost = 0.0
-        if final_response and pricing.is_loaded:
-            cost = pricing.calculate_cost(
-                provider=body.provider,
-                model=body.model,
-                usage=final_response.usage,
-                input_tokens=final_response.input_tokens,
-                output_tokens=final_response.output_tokens,
-            )
-            final_response.cost = cost
-            request_cost = cost.get("total_cost", 0.0)
-
-        # Mirror the non-streaming path: count search invocations from
-        # usage, increment the per-user counter, write an audit row.
-        # Fail-open on DB errors (search ran; user gets it free this turn).
-        try:
-            searches_performed = int(
-                (final_response.usage if final_response else {} or {}).get(
-                    "web_search_requests"
-                ) or 0
-            )
-        except (TypeError, ValueError):
-            searches_performed = 0
+        request_cost, searches_performed = _price(final_response)
 
         # Fill in was_used so iOS can branch on whether search actually
         # ran for this stream (independent of CTA presence).
@@ -6297,7 +6348,7 @@ async def _handle_stream(
         # generator, and before this the cancel landed inside these awaits,
         # so a delivered answer could leave no usage row and no charge.
         # The shield lets this generator be cancelled while the task runs on.
-        await asyncio.shield(_detach(_record_completed(
+        await asyncio.shield(_detach(_complete_turn(
             final_response, request_cost, searches_performed, elapsed_ms, ttft_ms)))
 
         if upsell_line:

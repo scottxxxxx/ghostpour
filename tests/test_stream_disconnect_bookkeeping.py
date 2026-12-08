@@ -12,6 +12,10 @@ Three defects in `_handle_stream`, each pinned below:
   3. A streamed turn's turn_id was registered and never released: the route
      wrapper leaves a StreamingResponse's id alone, and nothing released it
      afterwards, so a same-id retry read `turn_in_progress` for up to 240s.
+     The id is now released only when nothing was billed (error, timeout,
+     mid-stream disconnect). A completed stream is FINISHED with its answer
+     stored, so a same-id resend replays it instead of paying for a second
+     call (QA on #1282 caught the first version abandoning on every road).
 
 The disconnect is driven through the real ASGI app with the ASGI 2.3
 receive/send contract uvicorn 0.34 speaks, which is what makes Starlette
@@ -144,6 +148,35 @@ def test_disconnect_after_the_answer_still_meters_and_logs_it(
     assert used, "the delivered answer's cost never reached the allowance meter"
 
 
+def _turn_status(db_path: str, turn_id: str):
+    conn = sqlite3.connect(db_path)
+    try:
+        row = conn.execute("SELECT status FROM chat_turns WHERE turn_id = ?",
+                           (turn_id,)).fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
+def test_disconnect_after_the_answer_finishes_the_turn(
+        client_with_cq, free_user, tmp_db_path):
+    """The billed answer was delivered, so its id must replay, not re-run,
+    even though the client never read `done`."""
+    from app.services import chat_turns
+
+    async def fake_stream(_body):
+        yield {"type": "text", "text": "Bob said ship it.", "done": False}
+        yield {"type": "text", "text": "", "done": True, "response": _resp("Bob said ship it.")}
+
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: fake_stream(b)):
+        _drive_and_disconnect(client_with_cq, free_user["headers"],
+                              _payload("turn-disc-done"), delay=0.3)
+        status = _wait_for(lambda: _turn_status(tmp_db_path, "turn-disc-done"))
+    assert status == "done", status
+    assert chat_turns.running_info("test-free-user", "turn-disc-done") is None
+
+
 def test_disconnect_mid_stream_leaves_a_client_disconnect_row(
         client_with_cq, free_user, tmp_db_path):
     """Defect 2. The upstream is still generating when the client leaves."""
@@ -179,8 +212,8 @@ def test_a_disconnected_stream_releases_its_turn_id(client_with_cq, free_user):
 
 
 def test_a_completed_stream_releases_its_turn_id(client_with_cq, free_user):
-    """Defect 3 on the success road: a resend of the same id is not told
-    `turn_in_progress` once the stream has ended."""
+    """Defect 3 on the success road: the id is no longer in flight once the
+    stream has ended (it is finished; the next test pins the replay)."""
     from app.services import chat_turns
 
     async def fake_stream(_body):
@@ -223,3 +256,103 @@ def test_a_failed_stream_releases_its_turn_id_so_a_retry_runs(client_with_cq, fr
                                  json=_payload("turn-err-1"))
     assert "second try" in r2.text, r2.text[:300]
     assert "turn_in_progress" not in r2.text
+
+
+def test_resend_of_a_completed_streamed_turn_does_not_bill_twice(
+        client_with_cq, free_user, tmp_db_path):
+    """qa-ux's repro for #1282, committed as found. The client lost the done
+    frame and resends the SAME turn id, per the turn contract: that must cost
+    a lookup, not a second provider call."""
+    calls = []
+
+    async def fake_stream(_b):
+        calls.append(1)
+        yield {"type": "text", "text": "answer", "done": False}
+        yield {"type": "text", "text": "", "done": True, "response": _resp("answer")}
+
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: fake_stream(b)):
+        r1 = client_with_cq.post("/v1/chat", headers=free_user["headers"],
+                                 json=_payload("qa-turn-1"))
+        r2 = client_with_cq.post("/v1/chat", headers=free_user["headers"],
+                                 json=_payload("qa-turn-1"))
+    assert '"type": "done"' in r1.text
+    assert len(calls) == 1, (
+        f"a resend of a finished, billed turn id ran the provider again ({len(calls)} calls)")
+    rows = [r for r in _rows(tmp_db_path) if r[1] == "success"]
+    assert len(rows) == 1, rows
+    replay = r2.json()
+    assert replay["replayed"] is True and replay["text"] == "answer", replay
+    assert "raw_request_json" not in replay and "raw_response_json" not in replay
+
+
+def test_a_resend_while_the_answer_is_being_recorded_is_told_in_progress(
+        client_with_cq, free_user):
+    """The window the replay test cannot see: between the provider's done
+    event and the stored turn row, the bookkeeping runs (record_cost slowed
+    to 1.5s here). A resend inside it must read `turn_in_progress`, not run
+    a second billed call. The first fix released the id in the stream's
+    `finally`, which runs BEFORE the bookkeeping, so this window re-billed;
+    the replay test stayed green because the stored row lands afterwards."""
+    from app.services.usage_tracker import UsageTracker
+
+    original = UsageTracker.record_cost
+    calls = []
+
+    async def slow_record_cost(self, *a, **k):
+        await asyncio.sleep(1.5)
+        return await original(self, *a, **k)
+
+    async def fake_stream(_b):
+        calls.append(1)
+        yield {"type": "text", "text": "answer", "done": False}
+        yield {"type": "text", "text": "", "done": True, "response": _resp("answer")}
+
+    def _scope(raw_headers):
+        return {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"},
+                "http_version": "1.1", "method": "POST", "scheme": "http",
+                "path": "/v1/chat", "raw_path": b"/v1/chat", "query_string": b"",
+                "root_path": "", "headers": raw_headers,
+                "client": ("127.0.0.1", 50000), "server": ("testserver", 80)}
+
+    async def drive():
+        hdrs = [(b"content-type", b"application/json"), (b"host", b"testserver")]
+        hdrs += [(k.lower().encode(), v.encode()) for k, v in free_user["headers"].items()]
+        raw = json.dumps(_payload("turn-window-1")).encode()
+        first_text = asyncio.Event()
+        finished = asyncio.Event()
+
+        def make(sent, on_text=None):
+            state = {"requested": False}
+
+            async def receive():
+                if not state["requested"]:
+                    state["requested"] = True
+                    return {"type": "http.request", "body": raw, "more_body": False}
+                await finished.wait()
+                return {"type": "http.disconnect"}
+
+            async def send(msg):
+                sent.append(msg)
+                if on_text and msg["type"] == "http.response.body" and b'"type": "text"' in msg.get("body", b""):
+                    on_text.set()
+            return receive, send
+
+        sent1, sent2 = [], []
+        r1, s1 = make(sent1, first_text)
+        t1 = asyncio.ensure_future(client_with_cq.app(_scope(hdrs), r1, s1))
+        await first_text.wait()
+        await asyncio.sleep(0.4)                 # done event read; bookkeeping running
+        r2, s2 = make(sent2)
+        await client_with_cq.app(_scope(hdrs), r2, s2)
+        await t1
+        finished.set()
+        return b"".join(m.get("body", b"") for m in sent2 if m["type"] == "http.response.body")
+
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: fake_stream(b)), \
+            patch.object(UsageTracker, "record_cost", slow_record_cost):
+        body2 = client_with_cq.portal.call(drive)
+
+    assert len(calls) == 1, f"a resend inside the bookkeeping window ran the provider again ({len(calls)} calls)"
+    assert b"turn_in_progress" in body2, body2[:300]
