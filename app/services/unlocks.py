@@ -119,6 +119,7 @@ async def record(
     original_transaction_id: str | None = None, environment: str | None = None,
     purchased_at: str | None = None, source: str = "verify_receipt",
     price_paid: float | None = None, currency: str | None = None,
+    store: str = "apple",
 ) -> dict:
     """Record one verified unlock transaction for `user_id`. Idempotent per
     transaction: a re-post (Restore, launch reconciliation, the webhook after
@@ -159,10 +160,10 @@ async def record(
 
     await db.execute(
         """INSERT INTO purchases (transaction_id, original_transaction_id, user_id, product_id, grants,
-               status, environment, purchased_at, recorded_at, source, price_paid, currency)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               status, environment, purchased_at, recorded_at, source, price_paid, currency, store)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (transaction_id, original_transaction_id, user_id, product_id, json.dumps(grants),
-         status, environment, purchased_at, _now(), source, price_paid, currency))
+         status, environment, purchased_at, _now(), source, price_paid, currency, store))
     if status == "refund_flagged":
         await _flag_refund(db, user_id, transaction_id, product_id)
     if status == "granted":
