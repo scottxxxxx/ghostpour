@@ -19,7 +19,9 @@ Every figure says where it came from:
   Money is NOT filtered by exclude_from_stats, matching the Subscriptions
   tab; the response says so, because which way is right is the owner's call.
 - Margin is only computed in USD, and only when the app had no money in
-  another currency, because nothing here converts currencies. When it
+  another currency, because nothing here converts currencies, and only
+  when money has ever been recorded for the app (`money_recorded`): an app
+  whose charges are not written yet is not running at a loss. When margin
   cannot be computed it is null, never a guess.
 
 Attribution of a product to an app: the app's own `entitlement_products`
@@ -169,6 +171,29 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
         async for r in cur:
             money(r[0], r[1], "app_purchases", r[2], (r[3] or 0) / 1000.0, r[4])
 
+    # Which apps have EVER had money recorded, in any window and any store
+    # the filter allows. An app with none (Tech Rehearsal on 2026-12-08:
+    # its charges were not being written) must read "money not recorded",
+    # never as a loss of its whole AI cost.
+    recorded: set[str] = set()
+    async with db.execute(
+        "SELECT DISTINCT product_id FROM subscription_events WHERE environment = ? AND price_paid > 0"
+        + s_where, (PRODUCTION, *s_params)) as cur:
+        async for r in cur:
+            if product_apps.get(r[0] or ""):
+                recorded.add(product_apps[r[0]])
+    async with db.execute(
+        "SELECT DISTINCT product_id FROM purchases WHERE environment = ? AND price_paid > 0" + p_where,
+        (PRODUCTION, *p_params)) as cur:
+        async for r in cur:
+            if product_apps.get(r[0] or ""):
+                recorded.add(product_apps[r[0]])
+    async with db.execute(
+        "SELECT DISTINCT app_id FROM app_purchases WHERE environment = ? AND price_milli > 0" + a_where,
+        (PRODUCTION, *a_params)) as cur:
+        async for r in cur:
+            recorded.add(r[0])
+
     out_apps = []
     for a in rows.values():
         a["ai_cost_usd"] = round(a["ai_cost_usd"], 4)
@@ -176,7 +201,9 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
         total = a["money_in"]["total"]
         usd_only = set(total) <= {"USD"}
         a["money_in_usd"] = round(total.get("USD", 0.0), 2)
-        a["margin_usd"] = round(a["money_in_usd"] - a["ai_cost_usd"], 2) if usd_only else None
+        a["money_recorded"] = a["app"] in recorded
+        a["margin_usd"] = (round(a["money_in_usd"] - a["ai_cost_usd"], 2)
+                           if usd_only and a["money_recorded"] else None)
         a["daily"] = [{"day": d, "cost_usd": round(v["cost_usd"], 4),
                        "money_in_usd": round(v["money_in_usd"], 2)} for d, v in a["daily"].items()]
         out_apps.append(a)
@@ -194,6 +221,9 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
         "store_filter": list(stores),
         "money_basis": "gross charges, Production, before store commission, by currency; not converted",
         "money_includes_stats_excluded": True,
+        # usage_log has no store: with a store filter, money narrows to that
+        # store and AI cost stays every store's. The page labels it.
+        "ai_cost_scope": "all_stores",
         "apps": out_apps,
         "unattributed": sorted(unattributed.values(), key=lambda u: u["product_id"] or ""),
         "totals": {

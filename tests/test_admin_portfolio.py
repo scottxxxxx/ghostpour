@@ -7,6 +7,8 @@ would change a figure if the filter were dropped.
 """
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -113,6 +115,8 @@ def test_each_app_has_its_money_and_its_cost(seeded):
     assert ss["money_in_usd"] == 14.98 and ss["margin_usd"] == 14.23
     assert tr["money_in"]["total"] == {"EUR": 14.99}
     assert tr["margin_usd"] is None, "no currency conversion, so no margin across currencies"
+    assert ss["money_recorded"] and tr["money_recorded"] and n4["money_recorded"]
+    assert body["ai_cost_scope"] == "all_stores"
     assert n4["money_in"]["app_purchases"] == {"USD": 29.99} and n4["ai_cost_usd"] == 0
     assert body["unattributed"] == [{"product_id": "com.nobody.configured", "money_in": {"USD": 2.0}}]
     assert body["money_includes_stats_excluded"] is True
@@ -143,29 +147,100 @@ from tests.test_admin_load_path import _extract, _node  # noqa: E402
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node evaluates the page's JS")
-def test_cards_share_one_scale_escape_labels_and_never_guess_a_margin():
+def _render(payload):
     js = r"""
 const els = {};
 const document = {getElementById: id => els[id] || (els[id] = {innerHTML: '', textContent: ''})};
-function storeLabel(id) { return id; }
-""" + "".join(_extract(n) + "\n" for n in ("esc", "_pfMoney", "_pfOther", "_pfSpark", "renderPortfolio")) + r"""
-const day = (d, i, c) => ({day: d, money_in_usd: i, cost_usd: c});
-renderPortfolio({days: 7, store_filter: [], unattributed: [{product_id: 'x<b>', money_in: {USD: 2}}], apps: [
-  {app: 'big', label: '<img src=x onerror=alert(1)>', calls: 5, callers: 2, ai_cost_usd: 10, ai_cost_prior_usd: 5,
-   money_in_usd: 100, margin_usd: 90, money_in: {total: {USD: 100}}, daily: [day('d1', 50, 5), day('d2', 50, 5)]},
-  {app: 'eur', label: 'Euro', calls: 1, callers: 1, ai_cost_usd: 1, ai_cost_prior_usd: 0,
-   money_in_usd: 0, margin_usd: null, money_in: {total: {EUR: 9}}, daily: []},
-  {app: 'idle', label: 'Idle', calls: 0, callers: 0, ai_cost_usd: 0, ai_cost_prior_usd: 0,
-   money_in_usd: 0, margin_usd: 0, money_in: {total: {}}, daily: []},
-]});
+function storeLabel(id) { return id === 'apple' ? 'Apple' : id; }
+""" + "".join(_extract(n) + "\n" for n in ("esc", "_pfMoney", "_pfOther", "_pfSpark", "_pfMargin", "_pfBars", "renderPortfolio")) + r"""
+renderPortfolio(""" + json.dumps(payload) + r""");
 const h = els['pf-grid'].innerHTML;
-console.log(JSON.stringify({h, foot: els['pf-foot'].innerHTML,
-  widths: [...h.matchAll(/class="(in|cost)[^"]*" style="width:([\d.]+)%"/g)].map(m => m[1] + m[2])}));
+console.log(JSON.stringify({h, sub: els['pf-sub'].textContent, foot: els['pf-foot'].innerHTML}));
 """
-    out = _node(js)
+    return _node(js)
+
+
+def _day(d, i, c):
+    return {"day": d, "money_in_usd": i, "cost_usd": c}
+
+
+_CARDS = {"days": 7, "store_filter": [], "unattributed": [{"product_id": "x<b>", "money_in": {"USD": 2}}], "apps": [
+    {"app": "big", "label": "<img src=x onerror=alert(1)>", "calls": 5, "callers": 2, "ai_cost_usd": 10,
+     "ai_cost_prior_usd": 5, "money_in_usd": 100, "margin_usd": 90, "money_recorded": True,
+     "money_in": {"total": {"USD": 100}}, "daily": [_day("2026-12-01", 50, 5), _day("2026-12-02", 50, 5)]},
+    {"app": "eur", "label": "Euro", "calls": 1, "callers": 1, "ai_cost_usd": 1, "ai_cost_prior_usd": 0,
+     "money_in_usd": 0, "margin_usd": None, "money_recorded": True, "money_in": {"total": {"EUR": 9}},
+     "daily": [_day("2026-12-01", 0, 1), _day("2026-12-02", 0, 0)]},
+    {"app": "tr", "label": "Rehearsal", "calls": 4, "callers": 1, "ai_cost_usd": 3, "ai_cost_prior_usd": 0,
+     "money_in_usd": 0, "margin_usd": None, "money_recorded": False, "money_in": {"total": {}},
+     "daily": [_day("2026-12-01", 0, 1), _day("2026-12-02", 0, 2)]},
+    {"app": "idle", "label": "Idle", "calls": 0, "callers": 0, "ai_cost_usd": 0, "ai_cost_prior_usd": 0,
+     "money_in_usd": 0, "margin_usd": None, "money_recorded": False, "money_in": {"total": {}}, "daily": []},
+    {"app": "unknown", "label": "Unknown", "calls": 2, "callers": 1, "ai_cost_usd": 0.5, "ai_cost_prior_usd": 0,
+     "money_in_usd": 0, "margin_usd": None, "money_recorded": False, "money_in": {"total": {}},
+     "daily": [_day("2026-12-01", 0, 0.5), _day("2026-12-02", 0, 0)]},
+]}
+
+
+def test_cards_share_one_scale_escape_labels_and_never_guess_a_margin():
+    out = _render(_CARDS)
     h = out["h"]
+    cards = h.split("<article")[1:]
     assert "<img" not in h and "&lt;img" in h
-    assert out["widths"] == ["in100.0", "cost10.0", "in0", "cost1.0"], "one scale across every card"
-    assert "margin n/a" in h and "EUR 9, not converted" in h
+    widths = [re.findall(r'class="(in|cost)[^"]*" style="width:([\d.]+)%"', c) for c in cards]
+    assert widths[1:] == [[("in", "100.0"), ("cost", "10.0")], [("in", "0"), ("cost", "1.0")], [("cost", "3.0")]], \
+        "one scale across every card; no money bar for an app with none recorded"
+    assert "margin n/a" in cards[2] and "EUR 9, not converted" in cards[2]
     assert 'data-app="idle"' not in h and "Idle" in out["foot"]
     assert "x&lt;b&gt;" in out["foot"] and "cost up 100% on the prior 7 days" in h
+
+
+def test_no_money_source_reads_as_not_recorded_never_a_loss():
+    tr = _render(_CARDS)["h"].split('data-app="tr"')[1].split("</article>")[0]
+    assert "money not recorded" in tr and "not recorded" in tr
+    assert "neg" not in tr and "-$" not in tr and "margin<b>" not in tr
+    assert 'class="pf-card pf-dim"' in _render(_CARDS)["h"]
+
+
+def test_whole_business_row_sums_cards_and_unknown_sits_in_the_footnote():
+    out = _render(_CARDS)
+    h = out["h"]
+    total = h.split("<article")[1]
+    assert "pf-total" in total and "Whole business" in total
+    # in 100 (the only USD money); cost 10 + 1 + 3 + 0.5 unknown; EUR present, so no margin
+    assert "$100" in total and "$14.50" in total and "margin n/a" in total and "EUR 9" in total
+    assert "2 of 3 apps with money recorded" in total
+    assert 'data-app="unknown"' not in h, "no lone unknown card"
+    assert "Calls with no app id" in out["foot"] and "$0.50" in out["foot"]
+
+
+def test_sparklines_share_a_scale_and_carry_axis_cues():
+    h = _render(_CARDS)["h"]
+    # every app card states the same top: the largest daily value of any app
+    tops = re.findall(r'data-app="[^"]+".*?scale (\$[\d.,]+)', h, re.S)
+    assert tops and set(tops) == {"$50.00"}
+    assert "Dec 1" in h and "Dec 2" in h, "first and last day under each line"
+
+
+def test_a_store_filter_labels_ai_cost_as_every_store():
+    out = _render(dict(_CARDS, store_filter=["apple"]))
+    assert "AI cost*" in out["h"] and "AI cost covers every store" in out["foot"]
+    assert "Apple money only" in out["sub"]
+    assert "AI cost*" not in _render(_CARDS)["h"]
+
+
+def test_an_app_with_no_money_ever_recorded_has_no_margin(seeded, tmp_db_path):
+    # i765 has calls but no charge was ever written for it: "money not
+    # recorded", not a loss of its whole AI cost.
+    conn = sqlite3.connect(tmp_db_path)
+    conn.execute(
+        "INSERT INTO usage_log (id, user_id, provider, model, input_tokens, output_tokens,"
+        " estimated_cost_usd, request_timestamp, response_time_ms, status, app_id)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (str(uuid.uuid4()), "p-ss", "anthropic", "m", 1, 1, 2.0,
+         datetime.now(timezone.utc).isoformat(), 10, "success", "i765"))
+    conn.commit()
+    conn.close()
+    i7 = _app(_get(seeded), "i765")
+    assert i7["ai_cost_usd"] == 2.0 and i7["money_recorded"] is False
+    assert i7["margin_usd"] is None
