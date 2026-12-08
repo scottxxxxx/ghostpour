@@ -51,6 +51,19 @@ class Settings(BaseSettings):
     subscription_reconcile_enabled: bool = False
     subscription_reconcile_interval_seconds: int = 21600  # 6h
 
+    # Google Play (app/services/stores/google_play.py). DARK by default: with
+    # no service account the verify endpoint and the RTDN push endpoint answer
+    # 503 store_disabled and touch nothing. The key is the service account's
+    # JSON key file, base64-encoded (same convention as the .p8 above); the
+    # account needs the Play Console permission to view financial data.
+    google_play_service_account_json_b64: str = ""
+    # Real-time developer notifications arrive as Pub/Sub PUSH requests that
+    # carry a Google-signed OIDC token. Both must be set or the push endpoint
+    # stays disabled even with the key above: an unauthenticated push
+    # endpoint would let anyone post a "purchase".
+    google_play_rtdn_audience: str = ""          # the push subscription's audience
+    google_play_rtdn_service_account: str = ""   # the push subscription's service account email
+
     # App Store CONNECT API key — for minting subscription offer codes.
     # DISTINCT from the App Store Server API key above: that one is an In-App
     # Purchase key (signs storekit Server API calls); minting offer codes is the
