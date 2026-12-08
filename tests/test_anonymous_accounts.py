@@ -243,14 +243,16 @@ def test_a_moved_plan_takes_its_subscription_records_and_counts_once(client, tmp
 
 
 def test_an_unverified_claim_downgrades_nobody(client, tmp_db_path):
-    """Receipt enforcement is off, so an unsigned claim is still accepted for
-    the requester. It must never strip someone else's plan."""
+    """An unsigned claim must never strip someone else's plan. Since QA D1
+    (2026-12-08) an anonymous requester's unsigned claim is refused outright,
+    whatever the receipt dial says, so nothing moves at all."""
     holder = _paid_holder(tmp_db_path)
     uid, hdr = _bearer(client)
     r = _restore(client, hdr, signed=False)
-    assert r.status_code == 200, r.text
-    assert r.json()["moved_from_other_account"] is False
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["code"] == "receipt_unverified"
     assert _row(tmp_db_path, holder)["tier"] == "plus"
+    assert _row(tmp_db_path, uid)["tier"] == "free"
 
 
 # --- E: Sign in with Apple converts or merges the anonymous account ----------------------

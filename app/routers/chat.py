@@ -740,6 +740,26 @@ async def verify_receipt(
         except Exception as e:
             logger.warning("receipt_unverified alert failed (non-fatal): %s", e)
 
+    # An anonymous account is refused an unsigned claim whatever the
+    # require_signed_transaction dial says (QA D1, 2026-12-08). It has no
+    # Apple identity behind it at all, so with the dial off, minting one
+    # with curl and naming a product id bought Pro with no purchase and no
+    # device. allowance.py's promise ("nothing until a VERIFIED purchase")
+    # is kept here, where the plan is bound. Signed-in accounts keep the
+    # dial's behavior.
+    if user.is_anonymous and not identity.verified:
+        logger.warning(
+            "verify-receipt: unsigned claim refused for anonymous user=%s product=%s",
+            user.id[:8], body.product_id)
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "receipt_unverified",
+                "message": "This purchase could not be verified with Apple.",
+                "reason": identity.reject_reason or "anonymous_needs_signed_transaction",
+            },
+        )
+
     from app.services import plan_moves
     if receipt_verification.require_signed_transaction(
             request.app.state.remote_configs, get_settings()):
@@ -1220,9 +1240,11 @@ async def sync_subscription(
     # granted by verify-receipt alone. Without this the dial closes one
     # door and leaves this one open to the same two requests.
     _rank = {"free": 0, "plus": 1, "pro": 2, "admin": 3}
+    # An anonymous account never raises its plan on this unsigned word,
+    # dial or not (QA D1, 2026-12-08: the same hole as verify-receipt's).
     if (_rank.get(expected_tier, 0) > _rank.get(user.tier, 0)
-            and receipt_verification.require_signed_transaction(
-                request.app.state.remote_configs, get_settings())):
+            and (user.is_anonymous or receipt_verification.require_signed_transaction(
+                request.app.state.remote_configs, get_settings()))):
         logger.warning(
             "sync-subscription: unverified upgrade refused user=%s from=%s to=%s",
             user.id[:8], user.tier, expected_tier)
