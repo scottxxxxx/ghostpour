@@ -64,16 +64,17 @@ def _seed(db_path):
     for i in range(20):                            # 20 calls before, 1 error: 5%
         call("a", "shouldersurf", 0.01, prior, "error" if i < 1 else "success")
     call("b", "techrehearsal", 3.00, cur)          # spike: none before
-    call("x", "n400", 50.00, cur)                  # excluded account: no spike
+    call("x", "n400", 50.00, cur, "error")         # excluded account: no spike, not in the rate
     call("a", "shouldersurf", 99.0, old)           # outside both windows
 
-    def tel(version, device, ts):
-        conn.execute("INSERT INTO telemetry_events (id, event_type, device_id, app_version, received_at)"
-                     " VALUES (?,?,?,?,?)", (str(uuid.uuid4()), "app_start", device, version, ts))
+    def tel(version, device, ts, app="shouldersurf"):
+        conn.execute("INSERT INTO telemetry_events (id, event_type, device_id, app_version, received_at, app_id)"
+                     " VALUES (?,?,?,?,?,?)", (str(uuid.uuid4()), "app_start", device, version, ts, app))
     tel("1.20", "d1", old)
     tel("1.20", "d2", cur)
     tel("1.21", "d1", cur)
     tel("1.21", "d2", cur)
+    tel("3.0", "d9", cur, "n400")                  # another app's new build
     conn.commit()
     conn.close()
 
@@ -99,19 +100,20 @@ def test_each_line_counts_its_window(seeded):
     assert items["cancellations"]["text"] == "1 subscriber turned off auto-renew, up from 0."
     assert (items["refunds"]["value"], items["refunds"]["prior"]) == (0, 1)
     assert items["refunds"]["tone"] == "neutral"
-    # 5 errors (4 plus the retry that failed) over the 23 rows that stand
-    # for a turn (21 SS, 1 TR, 1 N-400); the abandon and the envelope_retry
-    # row are in neither side, as #1313's rule says.
-    assert (items["error_rate"]["value"], items["error_rate"]["prior"]) == (0.2174, 0.05)
-    assert items["error_rate"]["text"] == "Error rate rose to 21.7% from 5.0% over 23 calls."
+    # 5 errors (4 plus the retry that failed) over the 22 rows that stand
+    # for a turn (21 SS, 1 TR); the abandon and the envelope_retry row are
+    # in neither side, as #1313's rule says, and the stats-excluded
+    # account's failed N-400 call is left out, as Overview and cost do.
+    assert (items["error_rate"]["value"], items["error_rate"]["prior"]) == (0.2273, 0.05)
+    assert items["error_rate"]["text"] == "Error rate rose to 22.7% from 5.0% over 22 calls."
     # TR $3.00 from none is the biggest spike; SS $2.00 from $0.20 is one too.
     spikes = [i for i in body["items"] if i["kind"] == "cost_spike"]
     assert [i["app"] for i in spikes] == ["techrehearsal", "shouldersurf"]
     assert "n400" not in [i["app"] for i in spikes], "the excluded account's cost is left out"
     assert spikes[0]["text"] == "Tech Rehearsal AI cost $3.00, with none the window before."
     assert spikes[1]["text"] == "ShoulderSurf AI cost $2.00, 10.0 times the $0.20 before."
-    assert items["app_versions"]["value"] == ["1.21"]
-    assert items["app_versions"]["text"] == "New app version seen: 1.21 on 2 devices."
+    assert items["app_versions"]["value"] == ["1.21", "3.0"]
+    assert items["app_versions"]["text"] == "New app versions seen: 1.21 on 2 devices, 3.0 on 1 device."
 
 
 def test_no_sentence_uses_a_dash(seeded):
@@ -124,7 +126,8 @@ def test_the_app_filter_narrows_subscriptions_and_usage(seeded):
     items, _ = _items(seeded, "?app=shouldersurf")
     assert items["subscribers"]["value"] == 1      # only a's SS plan; b's is Tech Rehearsal
     assert items["cost_spike"]["app"] == "shouldersurf"   # TR's spike is another app
-    assert items["app_versions"]["text"].endswith("(every app).")
+    assert items["app_versions"]["value"] == ["1.21"], "telemetry carries app_id, so N-400's build is left out"
+    assert items["app_versions"]["text"] == "New app version seen: 1.21 on 2 devices."
 
 
 def test_since_sets_the_window_and_a_bad_since_is_refused(seeded):

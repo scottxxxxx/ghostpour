@@ -12,7 +12,8 @@ What each line counts, and where:
 - Cancellations: `renewal_status_changed` with subtype AUTO_RENEW_DISABLED,
   that is, a subscriber turned off auto-renew (Production).
 - Refunds: `refunded` events (Production).
-- Error rate: #1313's shared rule (SQL_IS_ERROR and error_rate in
+- Error rate: stats-excluded accounts left out, as Overview and the cost
+  line do, then #1313's shared rule (SQL_IS_ERROR and error_rate in
   app/routers/webhooks.py): errors over the rows that stand for a turn's
   outcome, so client_disconnect and `_retry` rows are in neither side and
   every `*_retry_failed` is an error. Reported only when the window has at
@@ -25,8 +26,8 @@ What each line counts, and where:
   means not seen in the retained days before.
 
 With an app filter, subscription lines count only products the configs
-attribute to those apps; usage lines filter on usage_log.app_id. Telemetry
-has no app id, so the versions line is every app, and says so.
+attribute to those apps; usage lines filter on usage_log.app_id and the
+versions line on telemetry_events.app_id (a row with none is 'unknown').
 """
 from __future__ import annotations
 
@@ -108,8 +109,8 @@ async def digest(db: aiosqlite.Connection, *, now: datetime, since: datetime | N
                 f"SELECT COUNT(*), COALESCE(SUM(CASE WHEN {SQL_IS_ERROR} THEN 1 ELSE 0 END), 0), "
                 f"COALESCE(SUM(CASE WHEN {SQL_IS_ABANDONED} THEN 1 ELSE 0 END), 0), "
                 f"COALESCE(SUM(CASE WHEN {SQL_IS_RETRIED} THEN 1 ELSE 0 END), 0) "
-                "FROM usage_log WHERE request_timestamp >= ? AND request_timestamp < ?" + app_where,
-                (frm, to, *apps_filter)) as cur:
+                "FROM usage_log WHERE request_timestamp >= ? AND request_timestamp < ?"
+                + excluded + app_where, (frm, to, *apps_filter)) as cur:
             total, errors, abandoned, retried = await cur.fetchone()
         return total - abandoned - retried, error_rate(errors, total, abandoned, retried)
 
@@ -143,20 +144,25 @@ async def digest(db: aiosqlite.Connection, *, now: datetime, since: datetime | N
                               f"{v / before:.1f} times the ${before:,.2f} before." if before > 0
                               else "with none the window before.")})
 
-    # --- new app versions (telemetry has no app id: every app)
+    # --- new app versions, per app when an app filter is on
+    # (telemetry_events.app_id, indexed by idx_telemetry_app). "New" is new
+    # for those apps: another app's earlier build of the same number does
+    # not hide it.
+    tel_where = (" AND COALESCE(app_id, 'unknown') IN (" + ",".join("?" * len(apps_filter)) + ")"
+                 ) if apps_filter else ""
     async with db.execute(
             "SELECT app_version, COUNT(DISTINCT device_id) FROM telemetry_events "
-            "WHERE app_version IS NOT NULL AND received_at >= ? AND received_at < ? "
-            "AND app_version NOT IN (SELECT app_version FROM telemetry_events "
-            "WHERE app_version IS NOT NULL AND received_at < ?) GROUP BY app_version "
-            "ORDER BY app_version", (s, n, s)) as cur:
+            "WHERE app_version IS NOT NULL AND received_at >= ? AND received_at < ?" + tel_where +
+            " AND app_version NOT IN (SELECT app_version FROM telemetry_events "
+            "WHERE app_version IS NOT NULL AND received_at < ?" + tel_where + ") GROUP BY app_version "
+            "ORDER BY app_version", (s, n, *apps_filter, s, *apps_filter)) as cur:
         versions = [(r[0], r[1]) for r in await cur.fetchall()]
     if versions:
         listed = ", ".join(f"{v} on {_plural(d, 'device', 'devices')}" for v, d in versions)
         items.append({"kind": "app_versions", "value": [v for v, _ in versions], "prior": None,
                       "tone": "neutral",
                       "text": f"New app {'version' if len(versions) == 1 else 'versions'} seen: {listed}"
-                              f"{' (every app)' if apps_filter else ''}."})
+                              "."})
 
     return {"since": s, "until": n, "prior_since": p,
             "hours": round((now - start).total_seconds() / 3600, 1),
