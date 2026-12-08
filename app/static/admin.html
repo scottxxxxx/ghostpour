@@ -326,6 +326,9 @@
     background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
   .skip-link:focus { top: 8px; }
   main:focus { outline: none; }
+  /* WCAG 2.5.8: a small inline control (the Configs language pills) is at
+     least 24 px either way. */
+  span[data-kbd] { display: inline-flex; align-items: center; justify-content: center; min-height: 24px; min-width: 24px; }
   .share-row:focus-visible, .heat-row:focus-visible, [data-kbd]:focus-visible, .pf-mx-scroll:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) {
@@ -2229,9 +2232,19 @@ function _chartSummary(title, options) {
   return `${head}${range} ${parts.join('; ')}.${more}`;
 }
 function _chartTitle(el) {
-  const card = el.closest && el.closest('.card, .viz-card, .dash-card, .perf-card, section, .section');
-  const h = card && card.querySelector('h3, h4');
-  return h ? h.textContent.replace(/\s+/g, ' ').trim() : el.id;
+  // The nearest heading above the chart: its own card's, else the group's
+  // ("Daily trend" sits in a .dash-group h3 beside the card). Only the
+  // heading's own words, not the note span inside it.
+  const words = h => (Array.from(h.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim()
+    || h.textContent).replace(/\s+/g, ' ').trim();
+  for (let n = el; n && n !== document.body; n = n.parentElement) {
+    const h = n.querySelector && n.querySelector(':scope > h3, :scope > h4, :scope > .ana-head h3, :scope > .perf-card-head h4');
+    if (h) return words(h);
+    for (let p = n.previousElementSibling; p; p = p.previousElementSibling) {
+      if (/^H[2-4]$/.test(p.tagName)) return words(p);
+    }
+  }
+  return el.id;
 }
 function _renderChart(divId, options) {
   if (_telCharts[divId]) {
@@ -9235,7 +9248,12 @@ function _a11yPass(root) {
     if ((el.getAttribute('onclick') || '').includes('event.target === this')) return;
     el.setAttribute('data-kbd', '');
     if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
-    if (!el.hasAttribute('role') && !['TR', 'TH', 'TD', 'LI'].includes(el.tagName)) el.setAttribute('role', 'button');
+    // A card that holds its own controls (a config card with language
+    // pills, a campaign card with buttons) is focusable and opens on Enter,
+    // but takes no button role: a button may not contain buttons (axe
+    // nested-interactive).
+    const holds = el.querySelector && el.querySelector('a, button, input, select, textarea, [onclick]');
+    if (!holds && !el.hasAttribute('role') && !['TR', 'TH', 'TD', 'LI'].includes(el.tagName)) el.setAttribute('role', 'button');
   });
   // A scrolling box a keyboard can't reach (axe scrollable-region-focusable).
   each('.table-wrap.scroll-y', el => { if (!el.hasAttribute('tabindex')) el.tabIndex = 0; });
