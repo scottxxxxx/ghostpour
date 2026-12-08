@@ -4305,6 +4305,12 @@ function _heatPanRange(mapSize, viewSize) {
 function _freeHeatPan(m) {
   const strict = m._applyTransform;
   m._applyTransform = function () {
+    // A map in a hidden tab has no size, and the library's own resize
+    // handler still lands here: any transform computed from a zero width is
+    // scale(NaN) (QA round 3, 22 to 32 console errors per pass). Skip it;
+    // _drawDeferredHeatMaps sizes the map when its tab is shown.
+    const box = this.container;
+    if (!this._width || !this._height || (box && box.offsetWidth === 0)) return;
     if (!(this.scale > this._baseScale * 1.001)) return strict.call(this);
     const [x0, x1] = _heatPanRange(this._defaultWidth, this._width / this.scale);
     const [y0, y1] = _heatPanRange(this._defaultHeight, this._height / this.scale);
@@ -8205,7 +8211,7 @@ function toggleLiveLogRow(head) {
   const detail = head.nextElementSibling;
   const open = detail.style.display === 'none';
   detail.style.display = open ? 'block' : 'none';
-  head.setAttribute('aria-expanded', String(open));
+  if (head.setAttribute) head.setAttribute('aria-expanded', String(open));
   const id = head.parentElement.dataset.rid;
   if (open) _livelogExpanded.add(id); else _livelogExpanded.delete(id);
   // data-detail is set only on rows keyed by a real request_id; a fallback
