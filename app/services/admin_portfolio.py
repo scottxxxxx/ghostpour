@@ -22,7 +22,9 @@ Every figure says where it came from:
   another currency, because nothing here converts currencies, and only
   when money has ever been recorded for the app (`money_recorded`): an app
   whose charges are not written yet is not running at a loss. When margin
-  cannot be computed it is null, never a guess.
+  cannot be computed it is null, never a guess. `margin_floor_usd` is USD
+  money minus AI cost (all AI cost is USD), a floor that holds while other
+  currencies are present; null only when there is no USD money.
 
 Attribution of a product to an app: the app's own `entitlement_products`
 in apps.yml; then the plan products in tiers.yml and the unlock products in
@@ -263,6 +265,11 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
         a["money_recorded"] = a["app"] in recorded
         a["margin_usd"] = (round(a["money_in_usd"] - a["ai_cost_usd"], 2)
                            if usd_only and a["money_recorded"] else None)
+        # Additive (2026-12-08): every AI cost is USD, so USD money minus AI
+        # cost is a floor on the margin even when other currencies (not
+        # converted) are present. Null only when no USD money exists.
+        a["margin_floor_usd"] = (round(a["money_in_usd"] - a["ai_cost_usd"], 2)
+                                 if a["money_recorded"] and "USD" in total else None)
         a["daily"] = [{"day": d, "cost_usd": round(v["cost_usd"], 4),
                        "money_in_usd": round(v["money_in_usd"], 2)} for d, v in a["daily"].items()]
         out_apps.append(a)
@@ -394,7 +401,9 @@ async def store_matrix(db: aiosqlite.Connection, *, days: int, apps_filter: tupl
         recorded = any(c["recorded"] for c in out.values())
         money_usd = round(sum(c["money_in_usd"] for c in out.values()), 2)
         margin = round(money_usd - a["ai_cost_usd"], 2) if recorded and currencies <= {"USD"} else None
+        floor = round(money_usd - a["ai_cost_usd"], 2) if recorded and "USD" in currencies else None
         rows.append({"app": a["app"], "label": a["label"], "ai_cost_usd": a["ai_cost_usd"],
-                     "money_in_usd": money_usd, "margin_usd": margin, "money_recorded": recorded,
+                     "money_in_usd": money_usd, "margin_usd": margin, "margin_floor_usd": floor,
+                     "money_recorded": recorded,
                      "payers": sum(c["payers"] for c in out.values()), "cells": out})
     return {"stores": stores, "rows": rows, "ai_cost_scope": "per_app"}

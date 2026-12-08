@@ -64,6 +64,9 @@ def test_an_unconfigured_shouldersurf_product_is_shouldersurfs_money(seeded, tmp
     ss = _app(body, "shouldersurf")
     assert ss["money_in"]["subscriptions"] == {"USD": 9.99, "PLN": 39.0}
     assert ss["margin_usd"] is None, "PLN is not converted, so no margin"
+    assert ss["margin_floor_usd"] == 14.23, "USD money minus AI cost is still a floor"
+    row = next(r for r in body["matrix"]["rows"] if r["app"] == "shouldersurf")
+    assert row["margin_usd"] is None and row["margin_floor_usd"] == 14.23
     assert [u["product_id"] for u in body["unattributed"]] == ["com.nobody.configured"]
     cell = next(r for r in body["matrix"]["rows"] if r["app"] == "shouldersurf")["cells"]["apple"]
     assert cell["money_in"].get("PLN") == 39.0, "the matrix uses the same attribution"
@@ -151,6 +154,7 @@ def test_each_app_has_its_money_and_its_cost(seeded):
     assert ss["money_in_usd"] == 14.98 and ss["margin_usd"] == 14.23
     assert tr["money_in"]["total"] == {"EUR": 14.99}
     assert tr["margin_usd"] is None, "no currency conversion, so no margin across currencies"
+    assert ss["margin_floor_usd"] == 14.23 and tr["margin_floor_usd"] is None, "no USD money, no floor"
     assert ss["money_recorded"] and tr["money_recorded"] and n4["money_recorded"]
     assert body["ai_cost_scope"] == "all_stores"
     assert n4["money_in"]["app_purchases"] == {"USD": 29.99} and n4["ai_cost_usd"] == 0
@@ -214,10 +218,10 @@ def _render(payload):
 const els = {};
 const document = {getElementById: id => els[id] || (els[id] = {innerHTML: '', textContent: ''})};
 function storeLabel(id) { return id === 'apple' ? 'Apple' : id; }
-""" + "".join(_extract(n) + "\n" for n in ("esc", "_pfMoney", "_pfOther", "_pfSpark", "_pfMargin", "_pfBars", "_pfMatrixHtml", "renderPortfolio")) + r"""
+""" + "".join(_extract(n) + "\n" for n in ("esc", "_pfMoney", "_pfOther", "_pfSpark", "_pfCurList", "_pfMargin", "_pfBars", "_pfMatrixHtml", "renderPortfolio")) + r"""
 renderPortfolio(""" + json.dumps(payload) + r""");
 const h = els['pf-grid'].innerHTML;
-console.log(JSON.stringify({h, sub: els['pf-sub'].textContent, foot: els['pf-foot'].innerHTML}));
+console.log(JSON.stringify({h, sub: els['pf-sub'].textContent, foot: els['pf-foot'].innerHTML, mx: (els['pf-matrix'] || {}).innerHTML || ''}));
 """
     return _node(js)
 
@@ -270,7 +274,9 @@ def test_whole_business_row_sums_cards_and_unknown_sits_in_the_footnote():
     total = h.split("<article")[1]
     assert "pf-total" in total and "Whole business" in total
     # in 100 (the only USD money); cost 10 + 1 + 3 + 0.5 unknown; EUR present, so no margin
-    assert "$102" in total and "$14.50" in total and "margin n/a" in total and "EUR 9" in total
+    assert "$102" in total and "$14.50" in total and "EUR 9" in total
+    assert "margin at least<b>$87.50</b><small>EUR not converted</small>" in total, \
+        "EUR keeps the margin from being exact, so the USD floor shows"
     assert "No app: $2.00 of this" in total, "money with no app is a line in the whole business"
     assert "2 of 3 apps with money recorded" in total
     assert 'data-app="unknown"' not in h, "no lone unknown card"
@@ -339,7 +345,8 @@ def test_whole_business_margin_counts_no_app_money_but_never_mixes_currencies():
     pln = _render({"days": 7, "store_filter": [], "apps": [big],
                    "unattributed": [{"product_id": "p", "money_in": {"PLN": 39}}]})
     total = pln["h"].split("<article")[1]
-    assert "$100" in total and "$139" not in total and "margin n/a" in total
+    assert "$100" in total and "$139" not in total and "margin at least<b>$90.00</b>" in total
+    assert "pf-floor pos" in total and "PLN not converted" in total
     assert "plus PLN 39, not converted" in total and "No app: PLN 39 of this" in total
     assert pln["foot"].count("<div>") == 2, "each note on its own line"
 
@@ -348,4 +355,28 @@ def test_footnote_wraps_a_long_product_id():
     css = open("app/static/admin.html").read()
     rule = re.search(r"\.pf-quiet > div \{([^}]*)\}", css)
     assert rule and "overflow-wrap: anywhere" in rule.group(1)
+
+
+def test_margin_floor_only_without_usd_reads_na_and_the_matrix_says_at_least():
+    m = _render({"days": 7, "store_filter": [], "unattributed": [], "apps": [
+        {"app": "e", "label": "E", "calls": 1, "callers": 1, "ai_cost_usd": 5, "ai_cost_prior_usd": 0,
+         "money_in_usd": 0, "margin_usd": None, "margin_floor_usd": None, "money_recorded": True,
+         "money_in": {"total": {"EUR": 9}}, "daily": []},
+        {"app": "m", "label": "M", "calls": 1, "callers": 1, "ai_cost_usd": 8, "ai_cost_prior_usd": 0,
+         "money_in_usd": 3, "margin_usd": None, "margin_floor_usd": -5, "money_recorded": True,
+         "money_in": {"total": {"USD": 3, "PLN": 4, "EUR": 1}}, "daily": []}],
+        "matrix": {"stores": ["apple"], "rows": [
+            {"app": "m", "label": "M", "ai_cost_usd": 8, "money_in_usd": 3, "margin_usd": None,
+             "margin_floor_usd": -5, "money_recorded": True, "payers": 1,
+             "cells": {"apple": {"money_in": {"USD": 3, "PLN": 4}, "money_in_usd": 3, "payers": 1, "recorded": True}}},
+            {"app": "e", "label": "E", "ai_cost_usd": 5, "money_in_usd": 0, "margin_usd": None,
+             "margin_floor_usd": None, "money_recorded": True, "payers": 1,
+             "cells": {"apple": {"money_in": {"EUR": 9}, "money_in_usd": 0, "payers": 1, "recorded": True}}}]}})
+    cards = m["h"].split("<article")
+    e = next(c for c in cards if 'data-app="e"' in c)
+    mm = next(c for c in cards if 'data-app="m"' in c)
+    assert "margin n/a" in e, "no USD money at all: no floor"
+    assert "pf-floor neg" in mm and "-$5.00" in mm and "EUR and PLN not converted" in mm
+    assert "at least -$5.00" in m["mx"] and ">n/a<" in m["mx"]
+    assert 'class="table-wrap sticky-col pf-mx-scroll" role="region"' in m["mx"] and 'tabindex="0"' in m["mx"]
 
