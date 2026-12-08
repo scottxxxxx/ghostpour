@@ -46,16 +46,26 @@ def _isolate_environ_and_settings():
         # (about 3 s here), which tripled the run time.
         return {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
 
+    # The Settings every test should start from. Built here when the cache
+    # is empty, so that "the test left a different Settings cached" is an
+    # identity check rather than a guess from cache_info (cache_clear resets
+    # its counters, so a test that clears and rebuilds can look unchanged).
+    baseline = get_settings()
     saved = snapshot()
     yield
-    if snapshot() != saved:
+    env_changed = snapshot() != saved
+    if env_changed:
         current = os.environ.get("PYTEST_CURRENT_TEST")
         os.environ.clear()
         os.environ.update(saved)
         if current is not None:
             os.environ["PYTEST_CURRENT_TEST"] = current
-        get_settings.cache_clear()
         get_secret.cache_clear()
+    # Teardown runs AFTER monkeypatch has restored env (QA r6 on #1348), so
+    # env alone cannot say whether a Settings built from patched env is
+    # still cached. Clear whenever the cached object is not the baseline.
+    if env_changed or get_settings.cache_info().currsize == 0 or get_settings() is not baseline:
+        get_settings.cache_clear()
 
 
 # ---------------------------------------------------------------------------
