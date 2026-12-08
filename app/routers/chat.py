@@ -6189,19 +6189,48 @@ async def _handle_stream(
             if _turn_id:
                 from app.services import chat_turns as _ct
                 try:
-                    _body = (final_response.model_dump(mode="json")
-                             if final_response is not None else {})
-                    _body.pop("raw_request_json", None)
-                    _body.pop("raw_response_json", None)
-                    from app.services.ai_tier import tier_to_ai_tier
-                    _body["ai_tier"] = _body.get("ai_tier") or tier_to_ai_tier(
-                        user.effective_tier)
+                    _body = _turn_body(final_response)
                     async for _turn_db in _get_db():
                         await _ct.finish(_turn_db, user_id=user.id, app_id=app_id,
                                          turn_id=_turn_id, status="done", body=_body)
                 except Exception:  # noqa: BLE001 (never leave the id in flight)
                     logger.exception("stream_turn_finish_failed turn_id=%s", _turn_id)
                     _ct.abandon(user.id, _turn_id)
+
+    # The done event's extras a replay must carry too, under the JSON
+    # path's own key names (SS reads them in its JSON branch).
+    _REPLAY_EXTRAS = ("native_action", "search_state", "feature_state",
+                      "output_language")
+
+    def _turn_body(final_response, done_data=None, upsell=None):
+        """The stored body for a finished streamed turn: the JSON path's
+        shape. ChatResponse fields with the raw request and response removed
+        (exactly as the JSON path pops them), plus, once they exist, the done
+        event's extras and the upsell line appended to the text the way the
+        JSON path appends it."""
+        body_ = (final_response.model_dump(mode="json")
+                 if final_response is not None else {})
+        body_.pop("raw_request_json", None)
+        body_.pop("raw_response_json", None)
+        from app.services.ai_tier import tier_to_ai_tier
+        body_["ai_tier"] = body_.get("ai_tier") or tier_to_ai_tier(user.effective_tier)
+        for k in _REPLAY_EXTRAS:
+            if done_data and done_data.get(k) is not None:
+                body_[k] = done_data[k]
+        if upsell and body_.get("text"):
+            body_["text"] = body_["text"] + "\n\n" + upsell
+        return body_
+
+    async def _store_extras(final_response, done_data, upsell):
+        """Rewrite the finished turn's body with the done event's extras.
+        Best effort: the turn already replays the answer without them."""
+        try:
+            from app.services import chat_turns as _ct
+            async for _turn_db in _get_db():
+                await _ct.replace_body(_turn_db, user_id=user.id, turn_id=_turn_id,
+                                       body=_turn_body(final_response, done_data, upsell))
+        except Exception:  # noqa: BLE001
+            logger.exception("stream_turn_extras_failed turn_id=%s", _turn_id)
 
     def _price(final_response):
         """(request_cost, searches_performed) for a completed stream, and
@@ -6507,6 +6536,13 @@ async def _handle_stream(
         if effective_limit != -1:
             new_used = monthly_used + request_cost
             done_data["allocation_percent"] = min(100, new_used / effective_limit * 100)
+        if _turn_id and final_response is not None:
+            # The turn row was written when the provider finished; now that
+            # the extras exist, the replay gets them too (action chip,
+            # search CTA). Shielded like the bookkeeping, so a client that
+            # leaves right here still gets the fuller replay.
+            await asyncio.shield(_detach(_store_extras(
+                final_response, done_data, upsell_line)))
         yield f"data: {json.dumps(done_data)}\n\n"
 
     return StreamingResponse(
