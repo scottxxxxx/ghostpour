@@ -855,13 +855,10 @@ async def verify_receipt(
     # inference from the offer it describes.
     _signed_offer = identity.verified and bool(identity.money)
     if _signed_offer:
-        from app.services import app_entitlements as _ent_trial
-        # An introductory offer at price 0 is a trial even when the discount
-        # type is missing (qa-backend on #1288): Apple's offerType 1 with
-        # nothing charged cannot be a paid period.
-        is_trial = _ent_trial.is_trial(identity.money) or (
-            identity.money.get("offer_type") == 1
-            and identity.money.get("price_paid") == 0)
+        from app.services.subscriptions import is_signed_trial
+        is_trial = is_signed_trial(identity.money.get("offer_type"),
+                                   identity.money.get("offer_discount_type"),
+                                   identity.money.get("price_paid"))
         if body.is_trial is not None and bool(body.is_trial) != is_trial:
             logger.warning(
                 "verify-receipt: client is_trial=%s disagrees with Apple's signed offer "
@@ -1187,7 +1184,8 @@ async def _apple_signed_trial(db: aiosqlite.Connection, user_id: str,
     offer_type, discount, price = row[0], row[1], row[2]
     if offer_type is None and price is None:
         return None
-    return offer_type == 1 and ((discount or "").upper() == "FREE_TRIAL" or price == 0)
+    from app.services.subscriptions import is_signed_trial
+    return is_signed_trial(offer_type, discount, price)
 
 
 class SyncSubscriptionRequest(BaseModel):

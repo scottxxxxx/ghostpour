@@ -104,3 +104,33 @@ def test_an_unsigned_row_does_not_speak_for_apple(client, free_user, tmp_db_path
     _status(tmp_db_path, uid, offer_type=None, offer_discount_type=None, price_paid=None)
     assert _sync(client, free_user, True).json()["action"] == "updated"
     assert _row(tmp_db_path, uid)[1] == 1
+
+
+
+@pytest.mark.parametrize("money", [
+    {"offer_type": 1, "offer_discount_type": None, "price_paid": 0.0},          # price 0 only
+    {"offer_type": 1, "offer_discount_type": "FREE_TRIAL", "price_paid": None},  # discount only
+], ids=["price_zero_no_discount", "free_trial_no_price"])
+def test_either_half_of_the_trial_rule_keeps_the_trial(client, free_user, tmp_db_path, money):
+    """The shared rule, through sync-subscription: each half on its own is a
+    trial, so the client's is_trial=false converts nothing."""
+    uid = free_user["user_id"]
+    _trial_user(tmp_db_path, uid)
+    _status(tmp_db_path, uid, **money)
+    r = _sync(client, free_user, False)
+    assert r.status_code == 200 and r.json()["action"] == "none", r.json()
+    assert _row(tmp_db_path, uid) == ("plus", 1, 1.5)
+
+def test_both_routes_share_one_trial_rule():
+    """verify-receipt and sync-subscription read the same function, so the
+    rule can never drift between them again."""
+    import inspect
+
+    from app.routers import chat
+    from app.services.subscriptions import is_signed_trial
+    src = inspect.getsource(chat)
+    assert src.count("is_signed_trial(") == 2
+    assert is_signed_trial(1, "FREE_TRIAL", 0.0) and is_signed_trial(1, None, 0)
+    assert is_signed_trial(1, "free_trial", 9.99)
+    assert not is_signed_trial(1, "PAY_AS_YOU_GO", 4.99)
+    assert not is_signed_trial(3, "FREE_TRIAL", 0) and not is_signed_trial(None, None, None)
