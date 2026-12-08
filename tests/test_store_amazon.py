@@ -341,3 +341,11 @@ def test_auto_renew_off_keeps_the_plan_until_cancel_date(configured, client, fre
 ])
 def test_rtn_type_mapping(ntype, event):
     assert az.NOTIFICATION_TYPES.get(ntype, "other") == event
+
+
+def test_store_secrets_are_mapped_to_secret_manager():
+    """Both store credentials can come from Secret Manager, named per the
+    CZ_FOO to foo convention (docs/adding-an-app-or-store.md)."""
+    from app.config import _SECRET_MANAGER_MAPPINGS as M
+    assert M["CZ_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_B64"] == "google-play-service-account-json-b64"
+    assert M["CZ_AMAZON_RVS_SHARED_SECRET"] == "amazon-rvs-shared-secret"

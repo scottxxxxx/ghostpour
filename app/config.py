@@ -418,6 +418,11 @@ _SECRET_MANAGER_MAPPINGS: dict[str, str] = {
     # prod. Key id and team id are identifiers and live in env, like APNs.
     "CZ_SIWA_PRIVATE_KEY_B64": "siwa-private-key-b64",
     "CZ_TR_SIWA_PRIVATE_KEY_B64": "tr-siwa-private-key-b64",
+    # Store credentials (2026-12-08). Both stores stay dark until these
+    # exist; the audience, service account email, topic ARNs and sandbox
+    # flag are identifiers and live in env. docs/adding-an-app-or-store.md.
+    "CZ_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_B64": "google-play-service-account-json-b64",
+    "CZ_AMAZON_RVS_SHARED_SECRET": "amazon-rvs-shared-secret",
 }
 
 
