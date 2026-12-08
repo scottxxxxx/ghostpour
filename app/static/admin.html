@@ -3949,8 +3949,8 @@ async function testSendAlert() {
   loadAlerts();
 }
 
-function fmt(n) { return n == null ? '-' : n.toLocaleString(); }
-function fmtCost(n) { return n == null ? '-' : '$' + n.toFixed(4); }
+function fmt(n) { return n == null ? 'n/a' : n.toLocaleString(); }
+function fmtCost(n) { return n == null ? 'n/a' : '$' + n.toFixed(4); }
 
 // Observed meeting time, beside the spend-derived "Hours Billed" column.
 // The two answer different questions and disagreed by about 2x on most of
@@ -4301,7 +4301,7 @@ function renderUserAnalytics(rows) {
     </div>`).join('') || '<div style="color:var(--text-dim)">No location data yet.</div>';
 }
 
-function fmtMs(n) { return n == null ? '-' : (n > 1000 ? (n/1000).toFixed(1) + 's' : n + 'ms'); }
+function fmtMs(n) { return n == null ? 'n/a' : (n > 1000 ? (n/1000).toFixed(1) + 's' : n + 'ms'); }
 
 // HTML-escape for anything interpolated into a template. Lives at top level
 // as a hoisted declaration: it was previously a `const` INSIDE
@@ -5905,8 +5905,8 @@ function _latBucketLabel(key, bucket) {
   if (!key) return '';
   return bucket === 'hour' ? key.slice(5, 10) + ' ' + key.slice(11, 13) + 'h' : key.slice(5, 10);
 }
-function _latPct(v) { return v == null ? '-' : (v * 100).toFixed(1) + '%'; }
-function _latTps(v) { return v == null ? '-' : v.toFixed(1); }
+function _latPct(v) { return v == null ? 'n/a' : (v * 100).toFixed(1) + '%'; }
+function _latTps(v) { return v == null ? 'n/a' : v.toFixed(1); }
 
 async function loadLatency() {
   const daysEl = document.getElementById('lat-days');
@@ -5989,7 +5989,7 @@ async function loadJevHealth() {
 
 function renderJevHealth(d) {
   const p = d.process || {}, b = p.breaker || {}, s = d.summary || {}, h = d.haiku_judge || {};
-  const pct = (n, of) => (of ? (100 * n / of).toFixed(1) + '%' : '-');
+  const pct = (n, of) => (of ? (100 * n / of).toFixed(1) + '%' : 'n/a');
   const status = document.getElementById('jev-status');
   if (status) {
     const modePill = p.mode === 'off'
@@ -6001,7 +6001,7 @@ function renderJevHealth(d) {
     const key = p.key_configured ? '' : '<span class="jev-pill bad">no API key</span>';
     status.innerHTML = `${esc(p.model || '')}${modePill}${breakerPill}${key}`
       + ` <span title="Mode and breaker belong to the server process, so they are the same under every app filter">`
-      + `failures in a row ${esc(b.consecutive_failures ?? 0)} of ${esc(b.threshold ?? '-')} allowed, opened ${esc(b.opened_count_since_boot ?? 0)}x since boot</span>`;
+      + `failures in a row ${esc(b.consecutive_failures ?? 0)} of ${esc(b.threshold ?? 'n/a')} allowed, opened ${esc(b.opened_count_since_boot ?? 0)}x since boot</span>`;
   }
   const tile = (label, value, sub, cls) =>
     `<div class="card"><div class="label">${label}</div><div class="value">${value}</div>`
@@ -6010,14 +6010,14 @@ function renderJevHealth(d) {
   const kp = document.getElementById('jev-kpis');
   if (kp) kp.innerHTML = [
     tile('Attempts', (s.attempts ?? 0).toLocaleString(), `${(s.asked ?? 0).toLocaleString()} reached Jev`),
-    tile('Failure rate', s.failure_rate == null ? '-' : (100 * s.failure_rate).toFixed(1) + '%',
+    tile('Failure rate', s.failure_rate == null ? 'n/a' : (100 * s.failure_rate).toFixed(1) + '%',
          `${esc(s.failed ?? 0)} errors or timeouts`, failBad ? 'bad' : 'good'),
     tile('Haiku decided', pct(s.fell_back ?? 0, s.attempts), `${esc(s.fell_back ?? 0)} fallbacks`),
     tile('Jev p50', fmtMs(s.jev_p50_ms), `p95 ${fmtMs(s.jev_p95_ms)}`),
     tile('Haiku judge p50', fmtMs(h.p50_ms), `${esc(h.calls ?? 0)} calls, from the usage log`),
     tile('Shadow agreement', pct(s.shadow_agreed ?? 0, s.shadow_compared), `${esc(s.shadow_agreed ?? 0)} of ${esc(s.shadow_compared ?? 0)} compared`),
     tile('Jev cost', '$' + (s.cost_usd ?? 0).toFixed(4), 'input tokens only, output is free'),
-    tile('Marks per turn', (s.marks && s.marks.mark_rate_per_turn != null) ? (100 * s.marks.mark_rate_per_turn).toFixed(1) + '%' : '-',
+    tile('Marks per turn', (s.marks && s.marks.mark_rate_per_turn != null) ? (100 * s.marks.mark_rate_per_turn).toFixed(1) + '%' : 'n/a',
          s.marks && s.marks.turns_judged
            ? `${esc(s.marks.turns_with_a_mark)} of ${esc(s.marks.turns_judged)} turns; ${esc(s.marks.facts_marked)} of ${esc(s.marks.facts_checked)} facts`
            : 'no fact judgments yet'),
@@ -6045,7 +6045,7 @@ function renderJevHealth(d) {
     'judgment', 'judgments', {buckets: d.buckets || [], bucket: d.bucket || 'day'});
   const marksCell = r => {
     const m = r.marks || {};
-    if (!m.turns_judged) return '<td>-</td>';
+    if (!m.turns_judged) return '<td>n/a</td>';
     return `<td title="${esc(m.facts_marked)} of ${esc(m.facts_checked)} facts">${(100 * m.mark_rate_per_turn).toFixed(1)}% <span class="perf-sub">${esc(m.turns_with_a_mark)} of ${esc(m.turns_judged)}</span></td>`;
   };
   const jt = document.querySelector('#jev-judgments-table');
@@ -6053,7 +6053,7 @@ function renderJevHealth(d) {
     jt.querySelector('thead').innerHTML = '<tr><th>Judgment</th><th>Attempts</th><th>Reached Jev</th><th>Failed</th><th>Failure rate</th><th>Haiku decided</th><th>Jev p50</th><th>Jev p95</th><th>Marks per turn</th><th>Cost</th></tr>';
     jt.querySelector('tbody').innerHTML = (d.by_judgment || []).map(r =>
       `<tr><td title="${esc(r.judgment)}">${esc(JEV_JUDGMENTS[r.judgment] || r.judgment)}</td><td>${esc(r.attempts)}</td><td>${esc(r.asked)}</td><td>${esc(r.failed)}</td>`
-      + `<td>${r.failure_rate == null ? '-' : (100 * r.failure_rate).toFixed(1) + '%'}</td><td>${esc(r.fell_back)}</td>`
+      + `<td>${r.failure_rate == null ? 'n/a' : (100 * r.failure_rate).toFixed(1) + '%'}</td><td>${esc(r.fell_back)}</td>`
       + `<td>${fmtMs(r.jev_p50_ms)}</td><td>${fmtMs(r.jev_p95_ms)}</td>${marksCell(r)}<td>$${(r.cost_usd ?? 0).toFixed(4)}</td></tr>`
     ).join('') || '<tr><td colspan="10" class="perf-empty">Nothing recorded yet.</td></tr>';
   }
@@ -6062,10 +6062,10 @@ function renderJevHealth(d) {
     days.querySelector('thead').innerHTML = '<tr><th>Day (UTC)</th><th>Attempts</th><th>Reached Jev</th><th>Failed</th><th>Failure rate</th><th>Haiku decided</th><th>Skipped (breaker)</th><th>Jev p50</th><th>Jev p95</th><th>Marks per turn</th><th>Agreed</th></tr>';
     days.querySelector('tbody').innerHTML = (d.by_day || []).slice().reverse().map(r =>
       `<tr><td>${esc(r.date)}</td><td>${esc(r.attempts)}</td><td>${esc(r.asked)}</td><td>${esc(r.failed)}</td>`
-      + `<td>${r.failure_rate == null ? '-' : (100 * r.failure_rate).toFixed(1) + '%'}</td>`
+      + `<td>${r.failure_rate == null ? 'n/a' : (100 * r.failure_rate).toFixed(1) + '%'}</td>`
       + `<td>${esc(r.fell_back)}</td><td>${(r.outcomes || {}).breaker_open || 0}</td>`
       + `<td>${fmtMs(r.jev_p50_ms)}</td><td>${fmtMs(r.jev_p95_ms)}</td>${marksCell(r)}`
-      + `<td>${r.shadow_compared ? r.shadow_agreed + ' of ' + r.shadow_compared : '-'}</td></tr>`
+      + `<td>${r.shadow_compared ? r.shadow_agreed + ' of ' + r.shadow_compared : 'n/a'}</td></tr>`
     ).join('') || '<tr><td colspan="11" class="perf-empty">Nothing recorded yet.</td></tr>';
   }
   const fails = document.querySelector('#jev-failures-table');
@@ -6073,7 +6073,7 @@ function renderJevHealth(d) {
     fails.querySelector('thead').innerHTML = '<tr><th>When (UTC)</th><th>Judgment</th><th>Mode</th><th>Outcome</th><th>Error</th><th>Waited</th></tr>';
     fails.querySelector('tbody').innerHTML = (d.recent_failures || []).map(r =>
       `<tr><td>${esc((r.ts || '').slice(0, 19).replace('T', ' '))}</td><td>${esc(r.judgment)}</td><td>${esc(r.mode)}</td>`
-      + `<td>${esc(r.outcome)}</td><td>${esc(r.error_type || '-')}</td><td>${fmtMs(r.jev_ms)}</td></tr>`
+      + `<td>${esc(r.outcome)}</td><td>${esc(r.error_type || 'n/a')}</td><td>${fmtMs(r.jev_ms)}</td></tr>`
     ).join('') || '<tr><td colspan="6" class="perf-empty">No failures in this window.</td></tr>';
   }
 }
@@ -6096,7 +6096,7 @@ const _PERF_ICONS = {
 function _perfHeroCards(d) {
   const c = d.current || {}, p = d.previous || {}, b = d.buckets || [];
   const days = d.days;
-  const ms = v => (v == null ? '-' : fmtMs(Math.round(v)));
+  const ms = v => (v == null ? 'n/a' : fmtMs(Math.round(v)));
   // A previous window with no calls has no latency to compare against, so
   // its chip says so instead of inventing a change.
   const prevOk = p.n > 0;
@@ -6108,7 +6108,7 @@ function _perfHeroCards(d) {
      delta: delta(c.p50, p.p50, true), series: b.map(x => ({key: x.bucket, v: x.p50})), fmtv: x => 'median ' + ms(x)},
     {label: 'Slow tail (p95)', value: ms(c.p95), icon: 'tail', color: '#a78bfa',
      delta: delta(c.p95, p.p95, true), series: b.map(x => ({key: x.bucket, v: x.p95})), fmtv: x => 'p95 ' + ms(x)},
-    {label: 'Cost per call', value: c.cost_per_call == null ? '-' : '$' + c.cost_per_call.toFixed(4), icon: 'cost', color: '#fbbf24',
+    {label: 'Cost per call', value: c.cost_per_call == null ? 'n/a' : '$' + c.cost_per_call.toFixed(4), icon: 'cost', color: '#fbbf24',
      delta: delta(c.cost_per_call, p.cost_per_call, true), series: b.map(x => ({key: x.bucket, v: x.cost_per_call})), fmtv: x => '$' + x.toFixed(4) + ' a call'},
   ];
   return cards.map(k => `<div class="card ana-kpi">` +
@@ -6262,7 +6262,7 @@ function renderPerfKpis(d) {
   const c = d.current || {}, p = d.previous || {};
   const ms = v => fmtMs(v == null ? null : Math.round(v));
   const pctAbs = v => (v * 100).toFixed(1) + ' pts';
-  const tps = v => v == null ? '-' : v.toFixed(1);
+  const tps = v => v == null ? 'n/a' : v.toFixed(1);
   const hasTtft = !!d.ttft_recorded && c.ttft_p50 != null;
   const ttftValue = hasTtft
     ? `${ms(c.ttft_p50)}<span class="cov">· ${_latPct(c.ttft_coverage)} of calls</span>`
@@ -7283,9 +7283,9 @@ async function _loadEmail() {
   const evRows = events.events.map(e => `<tr>
     <td style="white-space:nowrap" title="${esc(e.received_at)}">${timeAgo(e.received_at)}</td>
     <td><span class="badge">${esc(e.event_type)}</span></td>
-    <td>${esc(e.recipient) || '<span style="color:var(--text-dim)">-</span>'}</td>
-    <td class="mono" style="font-size:11px">${esc(e.email_id) || '-'}</td>
-    <td>${esc(e.bounce_type) || '-'}</td>
+    <td>${esc(e.recipient) || '<span style="color:var(--text-dim)">n/a</span>'}</td>
+    <td class="mono" style="font-size:11px">${esc(e.email_id) || 'n/a'}</td>
+    <td>${esc(e.bounce_type) || 'n/a'}</td>
   </tr>`).join('');
   document.querySelector('#email-events-table tbody').innerHTML =
     evRows || '<tr><td colspan="5" style="text-align:center;color:var(--text-dim)">No events match current filters</td></tr>';
@@ -7297,7 +7297,7 @@ async function _loadEmail() {
       <td>${esc(s.recipient)}</td>
       <td><span class="badge ${cls}">${esc(s.reason)}</span></td>
       <td style="white-space:nowrap" title="${esc(s.suppressed_at)}">${timeAgo(s.suppressed_at)}</td>
-      <td class="mono" style="font-size:11px">${esc(s.source_event_id) || '-'}</td>
+      <td class="mono" style="font-size:11px">${esc(s.source_event_id) || 'n/a'}</td>
     </tr>`;
   }).join('');
   document.querySelector('#email-suppression-table tbody').innerHTML =
@@ -7326,9 +7326,9 @@ async function _loadErrors() {
     <td>${esc(e.provider)}</td>
     <td class="mono" style="font-size:11px">${esc(e.model)}</td>
     <td><span class="badge ${esc(e.status)}">${esc(e.status)}</span></td>
-    <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.error_message || '')}">${esc(e.error_message || '-')}</td>
+    <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.error_message || '')}">${esc(e.error_message || 'n/a')}</td>
     <td>${fmtMs(e.response_time_ms)}</td>
-    <td>${esc(e.call_type || '-')}</td>
+    <td>${esc(e.call_type || 'n/a')}</td>
   </tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--text-dim)">No errors</td></tr>';
 }
 
