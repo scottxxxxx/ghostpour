@@ -422,6 +422,12 @@ def _headline_net(by_store: dict) -> tuple[float, list[str]]:
     gross: dict[str, float] = {}
     for (store, _app), row in by_store.items():
         gross[store] = gross.get(store, 0.0) + row["mrr_recognized_usd"]
+    return _net_from_gross(gross)
+
+
+def _net_from_gross(gross: dict[str, float]) -> tuple[float, list[str]]:
+    """{store: gross} to (net, stores left out). Every money view uses this,
+    so none of them applies one store's commission to another's sales."""
     net, unknown = 0.0, []
     for store, g in gross.items():
         factor = _store_net_factor(store)
@@ -668,6 +674,20 @@ def _env_bucket(env: str | None) -> str:
     return "unknown"
 
 
+async def user_stores(db: aiosqlite.Connection) -> dict[str, str]:
+    """{user_id: store} from each user's latest subscription event. A user
+    with no event is not in the map and reads as Apple, the only store
+    before multi-store."""
+    out: dict[str, str] = {}
+    async with db.execute(
+        "SELECT user_id, store FROM subscription_events "
+        "ORDER BY effective_at ASC, recorded_at ASC") as cur:
+        async for r in cur:
+            if r["user_id"]:
+                out[r["user_id"]] = r["store"] or "apple"
+    return out
+
+
 async def summary(db: aiosqlite.Connection) -> dict:
     """Top-line counts for the Subscriptions tab header.
 
@@ -682,6 +702,8 @@ async def summary(db: aiosqlite.Connection) -> dict:
         "FROM users"
     )).fetchone()
     envs = await user_environments(db)
+    stores = await user_stores(db)
+    gross_by_store: dict[str, float] = {}
 
     by_tier: dict[str, int] = {}
     by_tier_production: dict[str, int] = {}
@@ -698,8 +720,11 @@ async def summary(db: aiosqlite.Connection) -> dict:
             gross_by_env[bucket] += TIER_PRICE_USD.get(tier, 0)
             if bucket == "production":
                 by_tier_production[tier] = by_tier_production.get(tier, 0) + 1
+                st = stores.get(r["id"], "apple")
+                gross_by_store[st] = gross_by_store.get(st, 0.0) + TIER_PRICE_USD.get(tier, 0)
 
     gross = gross_by_env["production"]
+    net, net_unknown = _net_from_gross(gross_by_store)
     ev = await (await db.execute("SELECT COUNT(*) AS n FROM subscription_events")).fetchone()
     return {
         "total_users": (row["users"] if row else 0) or 0,
@@ -710,7 +735,10 @@ async def summary(db: aiosqlite.Connection) -> dict:
         "active_by_tier": by_tier_production,
         "active_by_tier_all_envs": by_tier,
         "current_mrr_gross_usd": round(gross, 2),
-        "current_mrr_net_usd": round(gross * APPLE_NET_FACTOR, 2),
+        "current_mrr_net_usd": net,
+        # Additive: stores whose gross is in current_mrr_gross_usd but not
+        # in the net, because their commission is not configured.
+        "current_mrr_net_excludes_stores": net_unknown,
         "sandbox_mrr_gross_usd": round(gross_by_env["sandbox"], 2),
         "unknown_mrr_gross_usd": round(gross_by_env["unknown"], 2),
         "total_events": (ev["n"] if ev else 0) or 0,
@@ -731,7 +759,7 @@ async def monthly_aggregates(db: aiosqlite.Connection) -> list[dict]:
     """
     envs = await user_environments(db)
     rows = [r for r in await (await db.execute(
-        "SELECT user_id, event_type, to_tier, effective_at "
+        "SELECT user_id, event_type, to_tier, effective_at, store "
         "FROM subscription_events ORDER BY effective_at ASC, recorded_at ASC"
     )).fetchall() if envs.get(r["user_id"]) == PRODUCTION]
     if not rows:
@@ -741,6 +769,7 @@ async def monthly_aggregates(db: aiosqlite.Connection) -> list[dict]:
         return (iso or "")[:7]  # YYYY-MM
 
     state: dict[str, str | None] = {}  # user_id -> current paid tier or None
+    store_of: dict[str, str] = {}      # user_id -> store of their latest event
     first_month = month_of(rows[0]["effective_at"])
     last_month = month_of(_now_iso())
 
@@ -771,6 +800,7 @@ async def monthly_aggregates(db: aiosqlite.Connection) -> list[dict]:
             to_tier = r["to_tier"] if is_paid_tier(r["to_tier"]) else None
             now_paid = to_tier is not None
             state[uid] = to_tier
+            store_of[uid] = r["store"] or "apple"
             if now_paid and not was_paid:
                 new_subs += 1
             elif was_paid and not now_paid:
@@ -780,6 +810,12 @@ async def monthly_aggregates(db: aiosqlite.Connection) -> list[dict]:
             if is_paid_tier(t):
                 active_by_tier[t] = active_by_tier.get(t, 0) + 1
         gross = sum(TIER_PRICE_USD.get(t, 0) * n for t, n in active_by_tier.items())
+        g_store: dict[str, float] = {}
+        for uid, t in state.items():
+            if is_paid_tier(t):
+                st = store_of.get(uid, "apple")
+                g_store[st] = g_store.get(st, 0.0) + TIER_PRICE_USD.get(t, 0)
+        net, net_unknown = _net_from_gross(g_store)
         report.append({
             "month": month,
             "active_by_tier": active_by_tier,
@@ -787,7 +823,8 @@ async def monthly_aggregates(db: aiosqlite.Connection) -> list[dict]:
             "new_subscriptions": new_subs,
             "churns": churns,
             "gross_usd": round(gross, 2),
-            "net_usd": round(gross * APPLE_NET_FACTOR, 2),
+            "net_usd": net,
+            "net_excludes_stores": net_unknown,
         })
     return report
 
@@ -808,7 +845,7 @@ async def mrr_trend(db: aiosqlite.Connection) -> list[dict]:
     """
     envs = await user_environments(db)
     rows = await (await db.execute(
-        "SELECT user_id, event_type, to_tier, effective_at "
+        "SELECT user_id, event_type, to_tier, effective_at, store "
         "FROM subscription_events ORDER BY effective_at ASC, recorded_at ASC"
     )).fetchall()
     if not rows:
@@ -824,6 +861,7 @@ async def mrr_trend(db: aiosqlite.Connection) -> list[dict]:
     first = datetime.fromisoformat(day_of(rows[0]["effective_at"]))
     last = datetime.now(timezone.utc).replace(tzinfo=None)
     state: dict[str, str | None] = {}
+    store_of: dict[str, str] = {}
     trend = []
     d = first
     while day_of(d.isoformat()) <= day_of(last.isoformat()):
@@ -831,6 +869,13 @@ async def mrr_trend(db: aiosqlite.Connection) -> list[dict]:
         for r in by_day.get(day, []):
             to_tier = r["to_tier"] if is_paid_tier(r["to_tier"]) else None
             state[r["user_id"]] = to_tier
+            store_of[r["user_id"]] = r["store"] or "apple"
+        g_store: dict[str, float] = {}
+        for uid, t in state.items():
+            if is_paid_tier(t) and envs.get(uid) == PRODUCTION:
+                st = store_of.get(uid, "apple")
+                g_store[st] = g_store.get(st, 0.0) + TIER_PRICE_USD.get(t, 0)
+        net, net_unknown = _net_from_gross(g_store)
         gross = sum(TIER_PRICE_USD.get(t, 0)
                     for uid, t in state.items()
                     if is_paid_tier(t) and envs.get(uid) == PRODUCTION)
@@ -844,7 +889,8 @@ async def mrr_trend(db: aiosqlite.Connection) -> list[dict]:
                 1 for uid, t in state.items()
                 if is_paid_tier(t) and envs.get(uid) == SANDBOX),
             "mrr_gross_usd": round(gross, 2),
-            "mrr_net_usd": round(gross * APPLE_NET_FACTOR, 2),
+            "mrr_net_usd": net,
+            "mrr_net_excludes_stores": net_unknown,
             "active_paid": sum(
                 1 for uid, t in state.items()
                 if is_paid_tier(t) and envs.get(uid) == PRODUCTION),
