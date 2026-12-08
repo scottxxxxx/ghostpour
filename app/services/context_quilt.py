@@ -54,7 +54,7 @@ def _debug_dump_recall(body: dict, result: dict) -> None:
             json.dumps({"sent": body, "received": result}, ensure_ascii=False, indent=2)
         )
         for old in sorted(dump_dir.glob("recall-*.json"))[:-_RECALL_DUMP_KEEP]:
-            old.unlink()
+            old.unlink(missing_ok=True)   # a concurrent dump may have pruned it
     except Exception as e:  # noqa: BLE001
         logger.warning("cq_recall_debug_dump_failed", extra={"error": str(e)})
 

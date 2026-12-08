@@ -134,3 +134,32 @@ def test_the_recall_debug_dump_runs_off_the_event_loop(monkeypatch):
     assert seen["thread"] is not loop_thread, "the dump ran on the event loop thread"
     assert elapsed < 1.0, f"the recall waited {elapsed:.2f}s for the dump"
     assert "duration_ms" not in seen["result_keys"], "the dump must get its own copy"
+
+
+def test_a_file_another_dump_already_pruned_is_not_an_error(monkeypatch, tmp_path, caplog):
+    """QA on #1314: with dumps on worker threads, two of them can prune the
+    same old file; the second unlink found it gone and logged
+    cq_recall_debug_dump_failed. Simulated deterministically: the glob
+    returns one file that is no longer there."""
+    import logging
+    import pathlib
+
+    from app import database
+    monkeypatch.undo()          # restore the real dump the autouse fixture stubbed out
+    monkeypatch.setattr(database, "_db_path", str(tmp_path / "gp.db"), raising=False)
+    real_glob = pathlib.Path.glob
+    phantom = tmp_path / "cq_recall_debug" / "recall-00000000T000000_000000.json"
+
+    def glob_with_phantom(self, pattern):
+        found = list(real_glob(self, pattern))
+        return [phantom] + found if self.name == "cq_recall_debug" else found
+
+    monkeypatch.setattr(pathlib.Path, "glob", glob_with_phantom)
+    for i in range(cq._RECALL_DUMP_KEEP):
+        cq._debug_dump_recall({"i": i}, {"ok": True})
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=cq.logger.name):
+        cq._debug_dump_recall({"i": "last"}, {"ok": True})
+    assert not [r for r in caplog.records if "cq_recall_debug_dump_failed" in r.getMessage()], \
+        [r.getMessage() for r in caplog.records]
+    assert len(list(real_glob(tmp_path / "cq_recall_debug", "recall-*.json"))) == cq._RECALL_DUMP_KEEP
