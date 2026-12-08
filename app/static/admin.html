@@ -2558,22 +2558,28 @@ function _renderSubStoreScope(rep) {
 // rows sum to the headline cards above (#1312 tests that). Hidden when the
 // server does not send by_store.
 function _subByStoreHtml(t, picked) {
-  const rows = (t.by_store || []).filter(r => !picked.length || picked.includes(r.store));
   if (!t.by_store) return '';
+  // Rows are the UNION of tier subscriptions (by_store) and app plans
+  // (app_plans_by_store): an app that sells only its own plans, N-400 or
+  // I-765, has no by_store row and would otherwise vanish (qa-ux r5).
   const plans = {};
   (t.app_plans_by_store || []).forEach(r => { plans[`${r.store}|${r.app_id || ''}`] = r; });
+  const seen = new Set((t.by_store || []).map(r => `${r.store}|${r.app_id || ''}`));
+  const planOnly = (t.app_plans_by_store || []).filter(r => !seen.has(`${r.store}|${r.app_id || ''}`))
+    .map(r => ({store: r.store, app_id: r.app_id, planOnly: true}));
+  const rows = (t.by_store || []).concat(planOnly).filter(r => !picked.length || picked.includes(r.store));
   const app = id => appLabel(id || _DEFAULT_APP);
   const money = v => v == null ? 'n/a' : '$' + Number(v).toLocaleString();
   const body = rows.map(r => {
     const p = plans[`${r.store}|${r.app_id || ''}`];
-    const empty = !(r.subscriptions || r.paying_now || r.trialing);
+    const empty = !(r.subscriptions || r.paying_now || r.trialing || (p && p.active_production));
     return `<tr${empty ? ' style="color:var(--text-dim)"' : ''}>
       <td>${esc(storeLabel(r.store))}</td><td>${r.app_id || !empty ? esc(app(r.app_id)) : ''}</td>
       <td>${esc((r.paying_now || 0).toLocaleString())}</td><td>${esc((r.trialing || 0).toLocaleString())}</td>
       <td>${esc((r.on_offer || 0).toLocaleString())}</td><td>${esc((r.billing_retry || 0).toLocaleString())}</td>
       <td>${esc((r.lapsed || 0).toLocaleString())}</td>
-      <td>${esc(money(r.mrr_recognized_usd))}</td>
-      <td title="${r.net_factor == null ? 'Commission for this store is not configured, so no net figure' : ''}">${esc(money(r.mrr_recognized_net_usd))}</td>
+      <td${r.planOnly ? ' title="No subscription plans for this app in this store"' : ''}>${esc(r.planOnly ? '$0' : money(r.mrr_recognized_usd))}</td>
+      <td title="${r.planOnly ? '' : r.net_factor == null ? 'Commission for this store is not configured, so no net figure' : ''}">${esc(r.planOnly ? '$0' : money(r.mrr_recognized_net_usd))}</td>
       <td>${p ? esc(p.active_production.toLocaleString()) : ''}</td></tr>`;
   }).join('');
   return `<h4 style="margin:0 0 8px">By store</h4>
