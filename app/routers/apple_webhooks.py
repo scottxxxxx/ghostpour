@@ -295,6 +295,12 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
         seen = await (await db.execute(
             "SELECT state, received_at FROM apple_notification_log WHERE notification_uuid = ?",
             (uuid_,))).fetchone()
+        if seen and seen[0] == _CLAIMED and uuid_ in _PENDING_MARK:
+            # Applied and answered 200; only the 'applied' write is still
+            # pending. It IS a duplicate.
+            logger.info("Apple notification %s (%s) already applied (mark pending); ignored",
+                        uuid_, ntype)
+            return {"status": "received", "action": "duplicate"}
         if seen and seen[0] == _CLAIMED and uuid_ not in _PENDING_RELEASE:
             # Claimed and never marked applied: either another request is
             # processing it right now, or a process died (a deploy) between
@@ -341,13 +347,18 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
             logger.info("Apple notification %s (%s) already applied; ignored", uuid_, ntype)
             return {"status": "received", "action": "duplicate"}
     if otid and signed is not None:
+        # Applied rows, plus rows whose outcome committed but whose 'applied'
+        # write is still being retried (QA r6 on #1350): those guard the
+        # ordering exactly like applied ones.
+        marks = sorted(_PENDING_MARK)
+        pending_clause = (" OR notification_uuid IN (%s)" % ",".join("?" * len(marks))) if marks else ""
         newest = await (await db.execute(
             "SELECT MAX(signed_date_ms) FROM apple_notification_log "
-            "WHERE original_transaction_id = ? AND (state IS NULL OR state = 'applied') "
+            "WHERE original_transaction_id = ? AND (state IS NULL OR state = 'applied'%s) "
             "AND (moves_plan = 1 OR "
             "(moves_plan IS NULL AND notification_type IN (%s)))"
-            % ",".join("?" * len(_ORDERING_TYPES)),
-            (otid, *_ORDERING_TYPES))).fetchone()
+            % (pending_clause, ",".join("?" * len(_ORDERING_TYPES))),
+            (otid, *marks, *_ORDERING_TYPES))).fetchone()
         if newest and newest[0] is not None and signed < newest[0]:
             logger.warning(
                 "Apple notification %s for %s signed %s is older than one already "
@@ -395,21 +406,62 @@ def _claim_is_stale(received_at: str | None) -> bool:
     return (datetime.now(timezone.utc) - then).total_seconds() > _CLAIM_STALE_SECONDS
 
 
+# Claims whose outcome committed (Apple got 200) but whose 'applied' write
+# failed. Until the background retry lands they dedupe and guard the
+# ordering as if applied; otherwise the row would stay 'claimed' forever
+# after a 200 and a late older EXPIRED could take the plan (QA r6 on #1350).
+_PENDING_MARK: set[str] = set()
+
+
+async def _write_applied(db: aiosqlite.Connection, key: str) -> None:
+    await db.execute(
+        "UPDATE apple_notification_log SET state = ? WHERE notification_uuid = ?",
+        (_APPLIED, key))
+    await db.commit()
+
+
+async def _mark_later(key: str) -> None:
+    settings = get_settings()
+    db_path = settings.database_url.replace("sqlite+aiosqlite:///", "")
+    for delay in _RELEASE_RETRY_DELAYS:
+        await asyncio.sleep(delay)
+        if key not in _PENDING_MARK:
+            return
+        try:
+            db = await aiosqlite.connect(db_path)
+            try:
+                await _write_applied(db, key)
+            finally:
+                await db.close()
+        except Exception as e:
+            logger.warning("retrying 'applied' mark of Apple notification claim %s: %s", key, e)
+            continue
+        _PENDING_MARK.discard(key)
+        logger.info("marked Apple notification claim %s applied after a failed attempt", key)
+        return
+    logger.error(
+        "could not mark Apple notification claim %s applied after %d retries; it "
+        "guards the ordering in this process only until a restart", key,
+        len(_RELEASE_RETRY_DELAYS))
+
+
 async def _mark_applied(db: aiosqlite.Connection, key: str) -> None:
     """The outcome is committed: this claim is now a duplicate for any
-    redelivery. If the write fails the row stays 'claimed', so a restart
-    leaves it to be taken over rather than lost; logged loudly."""
+    redelivery and counts in the ordering. If the write fails, the claim is
+    treated as applied in this process and the write retried in the
+    background, never left 'claimed' after a 200."""
     try:
-        await db.execute(
-            "UPDATE apple_notification_log SET state = ? WHERE notification_uuid = ?",
-            (_APPLIED, key))
-        await db.commit()
+        await _write_applied(db, key)
+        _PENDING_MARK.discard(key)
+        return
     except Exception:
-        logger.exception("could not mark Apple notification claim %s applied", key)
-        try:
-            await db.rollback()
-        except Exception:
-            pass
+        logger.exception("could not mark Apple notification claim %s applied; retrying in the background", key)
+    try:
+        await db.rollback()
+    except Exception:
+        pass
+    _PENDING_MARK.add(key)
+    asyncio.create_task(_mark_later(key))
 _RELEASE_RETRY_DELAYS: tuple[float, ...] = (0.5, 2.0, 5.0, 15.0, 60.0)
 _CLAIM_LOCKS: dict[str, asyncio.Lock] = {}
 

@@ -20,9 +20,9 @@ from tests.test_assn_order_and_dedupe import _n, _post, _row, _user
 @pytest.fixture(autouse=True)
 def _clean_pending(monkeypatch):
     import app.routers.apple_webhooks as W
-    W._PENDING_RELEASE.clear()
+    W._PENDING_RELEASE.clear(); W._PENDING_MARK.clear()
     yield
-    W._PENDING_RELEASE.clear()
+    W._PENDING_RELEASE.clear(); W._PENDING_MARK.clear()
 
 
 def _hold_write_lock(db_path, seconds):

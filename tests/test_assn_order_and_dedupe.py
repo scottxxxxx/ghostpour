@@ -264,9 +264,9 @@ def test_a_downgrade_preference_does_not_block_an_older_renewal(client, tmp_db_p
 @pytest.fixture(autouse=True)
 def _no_pending_claims_between_tests():
     import app.routers.apple_webhooks as W
-    W._PENDING_RELEASE.clear()
+    W._PENDING_RELEASE.clear(); W._PENDING_MARK.clear()
     yield
-    W._PENDING_RELEASE.clear()
+    W._PENDING_RELEASE.clear(); W._PENDING_MARK.clear()
 
 
 def test_a_failed_delivery_logs_its_cause_before_the_500(client, tmp_db_path, monkeypatch, caplog):
