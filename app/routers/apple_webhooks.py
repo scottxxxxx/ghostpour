@@ -213,6 +213,16 @@ async def _renew_same_tier(
     await db.commit()
 
 
+# The notifications that move a plan. Only one of these, applied and signed
+# LATER, makes an older notification stale (qa-backend round 2 on #1287): a
+# DID_RENEW that failed once and is retried after the user turned auto-renew
+# off is still a real renewal, so a status-only notice (renewal status,
+# billing retry, price increase, test) or a renewal preference change never
+# blocks an older one.
+_ORDERING_TYPES = ("SUBSCRIBED", "DID_RENEW", "EXPIRED", "GRACE_PERIOD_EXPIRED",
+                   "REVOKE", "REFUND")
+
+
 def _signed_ms(notification: dict) -> int | None:
     try:
         v = notification.get("signedDate")
@@ -252,7 +262,9 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
     if otid and signed is not None:
         newest = await (await db.execute(
             "SELECT MAX(signed_date_ms) FROM apple_notification_log "
-            "WHERE original_transaction_id = ?", (otid,))).fetchone()
+            "WHERE original_transaction_id = ? AND notification_type IN (%s)"
+            % ",".join("?" * len(_ORDERING_TYPES)),
+            (otid, *_ORDERING_TYPES))).fetchone()
         if newest and newest[0] is not None and signed < newest[0]:
             logger.warning(
                 "Apple notification %s for %s signed %s is older than one already "

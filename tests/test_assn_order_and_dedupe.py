@@ -130,3 +130,49 @@ def test_notifications_without_uuid_or_date_are_processed_as_before(client, tmp_
     _set_used(tmp_db_path, uid, 3.0)
     assert _post(client, monkeypatch, n).json()["action"] == "renewed"
     assert _row(tmp_db_path, uid)[1] == 0.0
+
+
+def test_a_failed_renewal_retried_after_a_later_status_change_is_still_applied(
+        client, tmp_db_path, monkeypatch):
+    """qa-backend round 2 on #1287 (their test_r2_d8_edges.py): DID_RENEW
+    (signed T1) fails once, the user turns auto-renew off (signed T2 > T1),
+    Apple retries the DID_RENEW. It is a real renewal and resets usage: a
+    status-only notice never makes an older one stale."""
+    import app.routers.apple_webhooks as W
+    from fastapi.testclient import TestClient
+    otid = "8800000000000001"
+    uid = _user(tmp_db_path, "plus", otid)
+    _set_used(tmp_db_path, uid, 3.0)
+    real = W._renew_same_tier
+    calls = {"n": 0}
+
+    async def flaky(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("db locked")
+        return await real(*a, **k)
+    monkeypatch.setattr(W, "_renew_same_tier", flaky)
+    renew = _n("DID_RENEW", otid, signed_ms=1_800_000_000_000, uuid_="renew-1")
+    with TestClient(client.app, raise_server_exceptions=False) as c2:
+        monkeypatch.setattr(W, "decode_notification", lambda payload, bid: renew)
+        assert c2.post("/v1/apple-notifications", json={"signedPayload": "x.y.z"}).status_code >= 500
+    assert _row(tmp_db_path, uid)[1] == 3.0
+    r2 = _post(client, monkeypatch, _n("DID_CHANGE_RENEWAL_STATUS", otid,
+                                       subtype="AUTO_RENEW_DISABLED",
+                                       signed_ms=1_800_000_100_000, uuid_="status-1"))
+    assert r2.status_code == 200, r2.text
+    r3 = _post(client, monkeypatch, renew)
+    assert r3.json()["action"] == "renewed", r3.json()
+    assert _row(tmp_db_path, uid)[1] == 0.0
+
+
+def test_a_renewal_preference_change_does_not_block_an_older_subscribe(
+        client, tmp_db_path, monkeypatch):
+    otid = "8800000000000003"
+    uid = _user(tmp_db_path, "free", otid)
+    _post(client, monkeypatch, _n("DID_CHANGE_RENEWAL_PREF", otid, subtype="DOWNGRADE",
+                                  signed_ms=1_800_000_100_000, uuid_="pref-1"))
+    r = _post(client, monkeypatch, _n("SUBSCRIBED", otid, subtype="INITIAL_BUY",
+                                      signed_ms=1_800_000_000_000, uuid_="sub-1"))
+    assert r.json()["action"] == "upgraded", r.json()
+    assert _row(tmp_db_path, uid)[0] == "plus"
