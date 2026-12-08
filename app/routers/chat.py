@@ -707,7 +707,8 @@ async def verify_receipt(
                 product_id=identity.product_id,
                 price_milli=(int(round(_pp * 1000)) if _pp is not None else None),
                 currency=identity.money.get("currency"),
-                purchased_at=datetime.now(timezone.utc).isoformat(),
+                purchased_at=identity.purchased_at,
+                purchased_at_signed=identity.verified and bool(identity.purchased_at),
                 environment=identity.environment, app_account_token=None)
         except Exception as e:
             logger.warning("verify-receipt: plan charge record failed (app=%s): %s", _plan_app, e)

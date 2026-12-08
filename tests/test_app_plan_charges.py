@@ -72,3 +72,49 @@ def test_a_signed_verify_receipt_records_the_charge_once(client, tmp_db_path, mo
     rows = _charges(tmp_db_path)
     assert [(r["transaction_id"], r["price_milli"], r["currency"], r["environment"])
             for r in rows] == [(OTID, 9990, "USD", "Sandbox")]
+
+
+def _verify(client, hdr, monkeypatch, txn=OTID, purchase_ms=None):
+    from app.services import receipt_verification as _rv
+    payload = {"bundleId": "com.weirtech.techrehearsal", "originalTransactionId": OTID,
+               "transactionId": txn, "environment": "Sandbox", "productId": MONTHLY,
+               "expiresDate": _ms(_future()), "price": 9990, "currency": "USD"}
+    if purchase_ms is not None:
+        payload["purchaseDate"] = purchase_ms
+    monkeypatch.setattr(_rv, "verify_signed_transaction", lambda jws, bundle_ids: payload)
+    body = {"product_id": MONTHLY, "transaction_id": txn, "signed_transaction": "x.y.z"}
+    r = client.post("/v1/verify-receipt", json=body, headers=hdr)
+    assert r.status_code == 200, r.text
+
+
+def test_verify_receipt_dates_the_charge_by_apples_signed_purchase_date(
+        client, tmp_db_path, monkeypatch):
+    """QA on #1319: TR verifies at every launch, so a charge must be dated by
+    Apple's purchaseDate, never by the day the client called."""
+    _, hdr = _signed_in(tmp_db_path)
+    _verify(client, hdr, monkeypatch, purchase_ms=1_762_000_000_000)          # 2025-11-01
+    assert _q(tmp_db_path, "SELECT purchased_at FROM app_purchases")[0][
+        "purchased_at"].startswith("2025-11")
+
+
+def test_a_signed_date_fills_an_undated_row_and_nothing_else(client, tmp_db_path, monkeypatch):
+    uid, hdr = _signed_in(tmp_db_path)
+    _verify(client, hdr, monkeypatch)                                         # no purchaseDate
+    row = _q(tmp_db_path, "SELECT purchased_at, price_milli FROM app_purchases")[0]
+    assert row["purchased_at"] is None
+    _notify(client, monkeypatch, "DID_RENEW", token=uid, expires=_future(30),
+            extra={"transactionId": OTID, "price": 1, "currency": "USD",
+                   "purchaseDate": 1_762_000_000_000})
+    row = _q(tmp_db_path, "SELECT purchased_at, price_milli FROM app_purchases")[0]
+    assert row["purchased_at"].startswith("2025-11") and row["price_milli"] == 9990
+
+
+def test_re_verifying_a_refunded_transaction_never_un_revokes_it(client, tmp_db_path, monkeypatch):
+    uid, hdr = _signed_in(tmp_db_path)
+    _verify(client, hdr, monkeypatch, purchase_ms=1_762_000_000_000)
+    _notify(client, monkeypatch, "REFUND", token=uid, expires=_future(30),
+            extra={"transactionId": OTID, "price": 9990, "currency": "USD"})
+    assert _q(tmp_db_path, "SELECT revoked_at FROM app_purchases")[0]["revoked_at"]
+    _verify(client, hdr, monkeypatch, purchase_ms=1_762_000_000_000)
+    row = _q(tmp_db_path, "SELECT revoked_at, price_milli FROM app_purchases")[0]
+    assert row["revoked_at"] is not None and row["price_milli"] == 9990

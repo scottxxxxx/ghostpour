@@ -107,12 +107,21 @@ async def record_plan_charge(db: aiosqlite.Connection, *, app_id: str,
                              product_id: str | None, price_milli: int | None,
                              currency: str | None, purchased_at: str | None,
                              environment: str | None, storefront: str | None = None,
-                             app_account_token: str | None = None) -> str:
-    """One plan transaction, once. recorded | duplicate | none."""
+                             app_account_token: str | None = None,
+                             purchased_at_signed: bool = False) -> str:
+    """One plan transaction, once. recorded | duplicate | none.
+
+    `purchased_at` is kept only when the store signed it
+    (`purchased_at_signed`); otherwise the row stores NULL and the money
+    reads fall back to recorded_at until a signed date arrives. A signed
+    date for a row already on file fills a NULL purchased_at and touches
+    nothing else: never the price, never revoked_at (QA on #1319)."""
     if not transaction_id or price_milli is None:
         # No id would insert a fresh row on every retry; no price is "the
         # store did not say", which must never read as free.
         return "none"
+    if not purchased_at_signed:
+        purchased_at = None
     cur = await db.execute(
         """INSERT OR IGNORE INTO app_purchases
              (transaction_id, original_transaction_id, app_id, bundle_id, product_id,
@@ -122,8 +131,14 @@ async def record_plan_charge(db: aiosqlite.Connection, *, app_id: str,
         (str(transaction_id), original_transaction_id, app_id, bundle_id or "", product_id,
          (app_account_token or "").lower() or None, purchased_at, int(price_milli), currency,
          storefront, environment, datetime.now(timezone.utc).isoformat()))
+    recorded = bool(cur.rowcount)
+    if not recorded and purchased_at:
+        await db.execute(
+            "UPDATE app_purchases SET purchased_at = ? "
+            "WHERE transaction_id = ? AND purchased_at IS NULL",
+            (purchased_at, str(transaction_id)))
     await db.commit()
-    return "recorded" if cur.rowcount else "duplicate"
+    return "recorded" if recorded else "duplicate"
 
 
 async def revoke_plan_charge(db: aiosqlite.Connection, *, transaction_id: str | None,
@@ -175,4 +190,5 @@ async def record_plan_notification(db: aiosqlite.Connection, *, app_id: str,
         purchased_at=_ms_to_iso(transaction_info.get("purchaseDate")),
         environment=transaction_info.get("environment") or environment,
         storefront=transaction_info.get("storefront"),
-        app_account_token=transaction_info.get("appAccountToken"))
+        app_account_token=transaction_info.get("appAccountToken"),
+        purchased_at_signed=True)
