@@ -115,3 +115,17 @@ def test_the_boot_guard_keeps_going_if_a_config_step_still_raises(app_env, monke
         with TestClient(app) as c:
             assert c.app.state.remote_configs, "boot went on but served no configs"
     assert any("config_boot_failed" in r.getMessage() for r in caplog.records)
+
+
+def test_an_overlay_missing_its_version_is_not_hydrated_into_serving(dirs, caplog):
+    """QA on #1352: hydrate used to rewrite a version-less overlay to
+    version 1, and that rewritten overlay then served instead of the bundle."""
+    b, o = dirs
+    (b / "nover.json").write_text(json.dumps({"version": 3, "a": 1, "added": True}))
+    raw = json.dumps({"a": 1}).encode()
+    (o / "nover.json").write_bytes(raw)
+    with caplog.at_level(logging.ERROR, logger=cfg.logger.name):
+        loaded = _boot()
+    assert (o / "nover.json").read_bytes() == raw, "hydrate rewrote the bad overlay"
+    assert loaded["nover"] == {"version": 3, "a": 1, "added": True}
+    assert any("config_overlay_malformed slug=nover" in r.getMessage() for r in caplog.records)

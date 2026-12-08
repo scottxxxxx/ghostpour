@@ -505,10 +505,11 @@ def hydrate_overlay_additions() -> int:
             # Non-object root — out of scope; we only hydrate dict roots.
             continue
         problem = _config_problem(overlay)
-        if problem and "missing" not in problem:
-            # A version that is not an integer cannot be bumped. Leave the
-            # file exactly as it is (load_remote_configs serves the bundle
-            # in its place and says so) rather than crash boot on int().
+        if problem:
+            # A version that is missing or not an integer cannot be bumped.
+            # Leave the file exactly as it is (load_remote_configs serves the
+            # bundle in its place and says so). Hydrating a missing version
+            # would write version 1 and make the bad overlay serve again.
             logger.error("hydrate_overlay skipped slug=%s reason=%s", slug, problem)
             continue
 
