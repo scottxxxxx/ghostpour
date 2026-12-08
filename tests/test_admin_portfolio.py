@@ -139,6 +139,29 @@ def test_another_store_sees_none_of_apples_money(seeded):
     assert _app(body, "shouldersurf")["ai_cost_usd"] == 0.75
 
 
+def test_matrix_is_apps_by_stores_with_payers_and_not_recorded(seeded):
+    m = _get(seeded)["matrix"]
+    assert m["stores"][0] == "apple" and m["ai_cost_scope"] == "per_app"
+    rows = {r["app"]: r for r in m["rows"]}
+    ss = rows["shouldersurf"]["cells"]["apple"]
+    assert ss["money_in"] == {"USD": 14.98} and ss["payers"] == 1 and ss["recorded"]
+    assert rows["shouldersurf"]["margin_usd"] == 14.23 and rows["shouldersurf"]["ai_cost_usd"] == 0.75
+    assert rows["techrehearsal"]["cells"]["apple"]["money_in"] == {"EUR": 14.99}
+    assert rows["techrehearsal"]["margin_usd"] is None, "no margin across currencies"
+    assert rows["n400"]["cells"]["apple"]["payers"] == 1 and rows["n400"]["money_in_usd"] == 29.99
+    i7 = rows["i765"]
+    assert not i7["money_recorded"] and i7["margin_usd"] is None
+    assert all(not c["recorded"] for c in i7["cells"].values())
+    assert "unknown" not in rows
+
+
+def test_matrix_ignores_the_store_filter_but_follows_the_app_filter(seeded):
+    m = _get(seeded, "&store=google_play")["matrix"]
+    assert {r["app"]: r for r in m["rows"]}["shouldersurf"]["cells"]["apple"]["money_in"] == {"USD": 14.98}
+    m = _get(seeded, "&app=n400")["matrix"]
+    assert [r["app"] for r in m["rows"]] == ["n400"]
+
+
 # --- the page -------------------------------------------------------------------
 
 import shutil  # noqa: E402
@@ -152,7 +175,7 @@ def _render(payload):
 const els = {};
 const document = {getElementById: id => els[id] || (els[id] = {innerHTML: '', textContent: ''})};
 function storeLabel(id) { return id === 'apple' ? 'Apple' : id; }
-""" + "".join(_extract(n) + "\n" for n in ("esc", "_pfMoney", "_pfOther", "_pfSpark", "_pfMargin", "_pfBars", "renderPortfolio")) + r"""
+""" + "".join(_extract(n) + "\n" for n in ("esc", "_pfMoney", "_pfOther", "_pfSpark", "_pfMargin", "_pfBars", "_pfMatrixHtml", "renderPortfolio")) + r"""
 renderPortfolio(""" + json.dumps(payload) + r""");
 const h = els['pf-grid'].innerHTML;
 console.log(JSON.stringify({h, sub: els['pf-sub'].textContent, foot: els['pf-foot'].innerHTML}));
@@ -244,3 +267,25 @@ def test_an_app_with_no_money_ever_recorded_has_no_margin(seeded, tmp_db_path):
     i7 = _app(_get(seeded), "i765")
     assert i7["ai_cost_usd"] == 2.0 and i7["money_recorded"] is False
     assert i7["margin_usd"] is None
+
+
+def test_matrix_page_says_not_recorded_and_keeps_cost_per_app():
+    m = {"stores": ["apple", "google_play"], "ai_cost_scope": "per_app", "rows": [
+        {"app": "ss", "label": "<b>SS</b>", "ai_cost_usd": 0.75, "money_in_usd": 14.98, "margin_usd": 14.23,
+         "money_recorded": True, "payers": 1, "cells": {
+             "apple": {"money_in": {"USD": 14.98}, "money_in_usd": 14.98, "payers": 1, "recorded": True},
+             "google_play": {"money_in": {}, "money_in_usd": 0, "payers": 0, "recorded": False}}},
+        {"app": "tr", "label": "TR", "ai_cost_usd": 3, "money_in_usd": 0, "margin_usd": None,
+         "money_recorded": False, "payers": 0, "cells": {
+             "apple": {"money_in": {}, "money_in_usd": 0, "payers": 0, "recorded": False},
+             "google_play": {"money_in": {}, "money_in_usd": 0, "payers": 0, "recorded": False}}}]}
+    js = r"""
+let _STORES = [{id: 'apple', label: 'App Store'}, {id: 'google_play', label: 'Google Play'}];
+""" + "".join(_extract(n) + "\n" for n in ("esc", "storeLabel", "_pfMoney", "_pfOther", "_pfMatrixHtml")) + \
+        "console.log(JSON.stringify(_pfMatrixHtml(" + json.dumps(m) + ")));"
+    h = _node(js)
+    ss, tr = h.split("<tbody>")[1].split("</tr>")[:2]
+    assert "&lt;b&gt;SS" in ss and "$14.98" in ss and "1 payer<" in ss
+    assert ss.count("not recorded") == 1 and "$14.23" in ss
+    assert tr.count("not recorded") == 2 and "n/a" in tr and "-$" not in tr and 'class="pf-dim"' in tr
+    assert "Google Play" in h and ">AI cost<" in h

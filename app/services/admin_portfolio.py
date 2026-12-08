@@ -231,3 +231,106 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
             "money_in": totals_money,
         },
     }
+
+
+async def _store_expr(db: aiosqlite.Connection, table: str) -> str:
+    from app.services.admin_stores import DEFAULT_STORE, has_store_column
+    return f"COALESCE(store, '{DEFAULT_STORE}')" if await has_store_column(db, table) else f"'{DEFAULT_STORE}'"
+
+
+async def store_matrix(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[str, ...],
+                       reg: dict, product_apps: dict[str, str], store_ids: list[str],
+                       app_rows: list[dict]) -> dict:
+    """Apps by stores for one window (2026-12-08): each cell is the money in
+    from that store for that app (gross, Production, by currency, the same
+    three sources and rules as the cards), its payers, and whether money
+    was EVER recorded for that app in that store. A cell with none reads
+    "not recorded" on the page, never $0 of loss.
+
+    Payers: distinct accounts with a charge in the window; a paid-app
+    purchase carries no account, so each original transaction is one payer.
+
+    AI cost is per app, never per cell: usage_log has no store, and
+    splitting it across stores would be a guess. The row carries the app's
+    AI cost and margin (from `app_rows`, the cards' own figures)."""
+    since = window_start(datetime.now(timezone.utc), days).isoformat()
+    cells: dict[tuple[str, str], dict] = {}
+
+    def cell(app_id: str, store: str) -> dict:
+        return cells.setdefault((app_id, store), {"money_in": {}, "payers": set(), "recorded": False})
+
+    def keep(app_id: str | None) -> bool:
+        return bool(app_id) and (not apps_filter or app_id in apps_filter)
+
+    se = await _store_expr(db, "subscription_events")
+    async with db.execute(
+            f"SELECT product_id, currency, MAX(price_paid), {se}, user_id FROM subscription_events "
+            "WHERE environment = ? AND price_paid > 0 AND effective_at >= ? "
+            "GROUP BY COALESCE(transaction_id, id), currency, product_id", (PRODUCTION, since)) as cur:
+        async for r in cur:
+            app_id = product_apps.get(r[0] or "")
+            if keep(app_id):
+                c = cell(app_id, r[3])
+                _add(c["money_in"], r[1], r[2] or 0.0)
+                c["payers"].add("u:" + str(r[4]))
+    pe = await _store_expr(db, "purchases")
+    async with db.execute(
+            f"SELECT product_id, currency, price_paid, {pe}, user_id FROM purchases "
+            "WHERE environment = ? AND revoked_at IS NULL AND price_paid > 0 "
+            "AND COALESCE(purchased_at, recorded_at) >= ?", (PRODUCTION, since)) as cur:
+        async for r in cur:
+            app_id = product_apps.get(r[0] or "")
+            if keep(app_id):
+                c = cell(app_id, r[3])
+                _add(c["money_in"], r[1], r[2] or 0.0)
+                c["payers"].add("u:" + str(r[4]))
+    ae = await _store_expr(db, "app_purchases")
+    async with db.execute(
+            f"SELECT app_id, currency, price_milli, {ae}, COALESCE(original_transaction_id, transaction_id) "
+            "FROM app_purchases WHERE environment = ? AND revoked_at IS NULL AND price_milli > 0 "
+            "AND COALESCE(purchased_at, recorded_at) >= ?", (PRODUCTION, since)) as cur:
+        async for r in cur:
+            if keep(r[0]):
+                c = cell(r[0], r[3])
+                _add(c["money_in"], r[1], (r[2] or 0) / 1000.0)
+                c["payers"].add("t:" + str(r[4]))
+
+    # ever recorded, per (app, store), any window
+    for sql, by_product in (
+            (f"SELECT DISTINCT product_id, {se} FROM subscription_events WHERE environment = ? AND price_paid > 0", True),
+            (f"SELECT DISTINCT product_id, {pe} FROM purchases WHERE environment = ? AND price_paid > 0", True),
+            (f"SELECT DISTINCT app_id, {ae} FROM app_purchases WHERE environment = ? AND price_milli > 0", False)):
+        async with db.execute(sql, (PRODUCTION,)) as cur:
+            async for r in cur:
+                app_id = product_apps.get(r[0] or "") if by_product else r[0]
+                if keep(app_id):
+                    cell(app_id, r[1])["recorded"] = True
+
+    stores = list(store_ids)
+    for (_, s) in cells:
+        if s not in stores:
+            stores.append(s)
+    rows = []
+    for a in app_rows:
+        if a["app"] == "unknown":
+            continue
+        out = {}
+        for s in stores:
+            c = cells.get((a["app"], s))
+            if c is None:
+                out[s] = {"money_in": {}, "money_in_usd": 0.0, "payers": 0, "recorded": False}
+            else:
+                out[s] = {"money_in": {k: round(v, 2) for k, v in c["money_in"].items()},
+                          "money_in_usd": round(c["money_in"].get("USD", 0.0), 2),
+                          "payers": len(c["payers"]), "recorded": c["recorded"]}
+        # Row margin over EVERY store's money (the page's store filter does not
+        # narrow a matrix whose columns are the stores), USD only, and only
+        # when money was ever recorded for the app somewhere.
+        currencies = {k for c in out.values() for k in c["money_in"]}
+        recorded = any(c["recorded"] for c in out.values())
+        money_usd = round(sum(c["money_in_usd"] for c in out.values()), 2)
+        margin = round(money_usd - a["ai_cost_usd"], 2) if recorded and currencies <= {"USD"} else None
+        rows.append({"app": a["app"], "label": a["label"], "ai_cost_usd": a["ai_cost_usd"],
+                     "money_in_usd": money_usd, "margin_usd": margin, "money_recorded": recorded,
+                     "payers": sum(c["payers"] for c in out.values()), "cells": out})
+    return {"stores": stores, "rows": rows, "ai_cost_scope": "per_app"}

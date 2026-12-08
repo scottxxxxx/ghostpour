@@ -6376,9 +6376,17 @@ async def admin_portfolio(
     for t in request.app.state.tier_config.tiers.values():
         tier_products.update(v for v in t.all_product_ids.values() if v)
     product_apps = product_app_map(reg, default_app, tier_products, set(_unlocks.products()))
-    return await portfolio(db, days=days, apps_filter=_apps_from_filter(app),
+    from app.services.admin_portfolio import store_matrix
+    from app.services.admin_stores import registry_stores
+    body = await portfolio(db, days=days, apps_filter=_apps_from_filter(app),
                            stores=parse_store_filter(store), reg=reg,
                            default_app=default_app, product_apps=product_apps)
+    # Additive (2026-12-08): apps by stores. Its columns ARE the stores, so
+    # the store filter does not narrow it; the app filter does.
+    body["matrix"] = await store_matrix(
+        db, days=days, apps_filter=_apps_from_filter(app), reg=reg, product_apps=product_apps,
+        store_ids=[s["id"] for s in registry_stores(reg) if s["apps"]], app_rows=body["apps"])
+    return body
 
 
 @router.get("/admin/digest")

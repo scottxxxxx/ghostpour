@@ -329,6 +329,13 @@
   .digest-list li.good { border-left-color: var(--green); }
   .digest-list li.bad { border-left-color: var(--red); }
   .digest-list li.digest-quiet { color: var(--text-dim); }
+  .pf-matrix { margin-top: 16px; }
+  .pf-matrix table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .pf-matrix th, .pf-matrix td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .pf-matrix th:first-child, .pf-matrix td:first-child { text-align: left; }
+  .pf-matrix td .pf-payers { display: block; font-size: 11px; color: var(--text-dim); }
+  .pf-matrix td.pf-nr { color: var(--text-dim); font-style: italic; }
+  .pf-matrix tr.pf-dim td { color: var(--text-dim); }
   .pf-total { grid-column: 1 / -1; }
   .pf-total .pf-name { font-size: 17px; }
   .pf-total-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: end; }
@@ -745,6 +752,7 @@
       <div class="pf-legend" aria-hidden="true"><span><i style="background:var(--pf-in)"></i>Money in (gross, USD)</span><span><i style="background:var(--pf-cost)"></i>AI cost</span></div>
       <div class="pf-grid" id="pf-grid"><div class="share-empty">Loading...</div></div>
       <div class="pf-quiet" id="pf-foot"></div>
+      <div class="pf-matrix" id="pf-matrix"></div>
     </section>
     <div class="ana" id="ana">
       <div class="ana-head"><h3>Usage Analytics</h3><span id="ana-sub"></span></div>
@@ -5047,6 +5055,27 @@ function _pfBars(inUsd, cost, pct, recorded, costLabel) {
     : `<div class="pf-row"><span>Money in</span><div class="pf-none">not recorded</div><b>n/a</b></div>`;
   return inRow + `<div class="pf-row"><span>${costLabel}</span><div class="pf-track"><i class="cost${cost > 0 ? '' : ' zero'}" style="width:${pct(cost)}%"></i></div><b>${_pfMoney(cost)}</b></div>`;
 }
+// Apps by stores (2026-12-08). A cell is that store's money in for that app
+// and its payers; "not recorded" when no charge was ever written for the
+// pair, never $0 of loss. AI cost and margin are per app (usage_log has no
+// store), so they sit in their own columns after the stores.
+function _pfMatrixHtml(m) {
+  if (!m || !m.rows || !m.rows.length) return '';
+  const head = m.stores.map(id => `<th scope="col">${esc(storeLabel(id))}</th>`).join('');
+  const cell = c => {
+    if (!c.recorded && !Object.keys(c.money_in || {}).length) return '<td class="pf-nr">not recorded</td>';
+    const other = _pfOther(c.money_in);
+    const usd = c.money_in && c.money_in.USD != null ? _pfMoney(c.money_in.USD) : (other ? '' : _pfMoney(0));
+    return `<td>${usd}${usd && other ? ' + ' : ''}${other}<span class="pf-payers">${esc(c.payers.toLocaleString())} ${c.payers === 1 ? 'payer' : 'payers'}</span></td>`;
+  };
+  const body = m.rows.map(r => `<tr${r.money_recorded ? '' : ' class="pf-dim"'}>
+      <th scope="row">${esc(r.label)}</th>${m.stores.map(id => cell(r.cells[id] || {money_in: {}, payers: 0})).join('')}
+      <td>${_pfMoney(r.ai_cost_usd)}</td>
+      <td>${r.margin_usd == null ? `<span title="${r.money_recorded ? 'Money in more than one currency' : 'No charge ever recorded for this app'}">n/a</span>` : _pfMoney(r.margin_usd)}</td></tr>`).join('');
+  return `<div class="ana-head"><h3 id="pf-matrix-title">By app and store</h3><span class="dash-note">money in and payers per store; AI cost has no store, so it and the margin are per app</span></div>
+    <div class="table-wrap"><table aria-labelledby="pf-matrix-title"><thead><tr><th scope="col">App</th>${head}<th scope="col">AI cost</th><th scope="col">Margin</th></tr></thead>
+    <tbody>${body}</tbody></table></div>`;
+}
 function renderPortfolio(p) {
   const grid = document.getElementById('pf-grid');
   const days = p.days;
@@ -5109,6 +5138,8 @@ function renderPortfolio(p) {
     `Money with no app: ${Object.entries(u.money_in).map(([c, v]) => `${esc(c)} ${esc(v)}`).join(', ')} from ${esc(u.product_id)} (add it to the app's entitlement_products to place it).`));
   notes.push('Money in is gross store charges in Production, before commission, and includes stats-excluded accounts; AI cost leaves them out, as Overview does.');
   document.getElementById('pf-foot').innerHTML = notes.join(' ');
+  const mx = document.getElementById('pf-matrix');
+  if (mx) mx.innerHTML = _pfMatrixHtml(p.matrix);
 }
 // "What changed" (2026-12-08): GET /admin/digest compares a window ending
 // now with the one before it. "Since last visit" uses the time this page was
