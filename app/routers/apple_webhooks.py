@@ -540,8 +540,14 @@ async def apple_notifications(
     # Keep the per-subscription status row current on EVERY notification
     # that names a transaction, whatever branch below does with the tier.
     try:
+        # REFUND is Apple status 5 (revoked), as REVOKE is (QA D6,
+        # 2026-12-08): without it a refund left the row on 1 through the
+        # COALESCE, and the dashboard counted a refunded subscriber as
+        # paying and in MRR until someone pressed "refresh from Apple".
+        # Types that say nothing about status stay None and keep the stored
+        # value (DID_CHANGE_RENEWAL_STATUS, DID_CHANGE_RENEWAL_PREF).
         _status = {"SUBSCRIBED": 1, "DID_RENEW": 1, "DID_CHANGE_RENEWAL_STATUS": None,
-                   "EXPIRED": 2, "GRACE_PERIOD_EXPIRED": 2, "REVOKE": 5,
+                   "EXPIRED": 2, "GRACE_PERIOD_EXPIRED": 2, "REVOKE": 5, "REFUND": 5,
                    "DID_FAIL_TO_RENEW": 3}.get(notification_type)
         if original_transaction_id:
             await subs.upsert_subscription_status(
