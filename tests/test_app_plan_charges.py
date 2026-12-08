@@ -118,3 +118,16 @@ def test_re_verifying_a_refunded_transaction_never_un_revokes_it(client, tmp_db_
     _verify(client, hdr, monkeypatch, purchase_ms=1_762_000_000_000)
     row = _q(tmp_db_path, "SELECT revoked_at, price_milli FROM app_purchases")[0]
     assert row["revoked_at"] is not None and row["price_milli"] == 9990
+
+
+def test_case_stats_counts_a_charge_with_no_signed_date_yet(client, tmp_db_path, monkeypatch):
+    """QA on #1319: a NULL purchased_at row is counted by recorded_at, as
+    Portfolio does, instead of dropping out of ?app=techrehearsal."""
+    _, hdr = _signed_in(tmp_db_path)
+    _verify(client, hdr, monkeypatch)                                         # no purchaseDate
+    assert _q(tmp_db_path, "SELECT purchased_at FROM app_purchases") == [{"purchased_at": None}]
+    r = client.get("/webhooks/admin/telemetry/cases?days=30&app=techrehearsal",
+                   headers={"X-Admin-Key": "test-admin-key"})
+    assert r.status_code == 200, r.text
+    block = r.json()["apps"][0]
+    assert block["app_id"] == "techrehearsal" and block["purchases"]["count"] == 1

@@ -5009,7 +5009,10 @@ async def telemetry_cases(
     for app_id in apps:
         rows = await (await db.execute(case_stats.CASE_ROWS_SQL, (app_id, since))).fetchall()
         cur = await db.execute(
-            "SELECT * FROM app_purchases WHERE app_id = ? AND purchased_at >= ?", (app_id, since))
+            # A charge with no signed date yet is dated by when GP recorded
+            # it, the same rule the Portfolio uses (QA on #1319).
+            "SELECT * FROM app_purchases WHERE app_id = ? "
+            "AND COALESCE(purchased_at, recorded_at) >= ?", (app_id, since))
         purchases = [dict(r) for r in await cur.fetchall()]
         out.append({"app_id": app_id, **case_stats.summarize(
             [(r[0], r[1], r[2]) for r in rows], purchases)})
