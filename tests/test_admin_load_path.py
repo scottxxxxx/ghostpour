@@ -90,6 +90,7 @@ const BASE = '';
 let adminKey = '';
 let _APPS = [];
 let _DEFAULT_APP = 'shouldersurf';
+function _drawDeferredHeatMaps() {}
 const events = [];
 const fetched = [];
 const els = {};
@@ -286,6 +287,7 @@ const document = {
 let _tabFresh = { dashboard: true };
 let _dashInFlight = false;
 function refresh() { calls.push('refresh'); }
+function _drawDeferredHeatMaps() {}
 const location = { hash: '' };
 const history = { replaceState(_s, _t, url) { location.hash = url; } };
 """
