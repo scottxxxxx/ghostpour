@@ -198,7 +198,7 @@ async def google_auth(
     from app.services import google_auth as _google, provider_sign_in
     client_ids = provider_sign_in.client_ids_or_403(request, "google")
     try:
-        claims = _google.verify_id_token(body.id_token, client_ids)
+        claims = await _google.averify_id_token(body.id_token, client_ids)
     except Exception as e:  # noqa: BLE001: any failure is a refused token
         raise HTTPException(status_code=401, detail={
             "code": "invalid_google_token", "message": type(e).__name__})

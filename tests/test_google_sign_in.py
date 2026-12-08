@@ -5,9 +5,12 @@ import sqlite3
 import time
 import uuid
 
+import json
+
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from jwt.algorithms import RSAAlgorithm
 
 from app.services import google_auth
 
@@ -16,16 +19,20 @@ N400 = {"X-App-ID": "n400"}
 _KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
-class _Key:
-    key = _KEY.public_key()
+_JWK = json.loads(RSAAlgorithm.to_jwk(_KEY.public_key()))
+_JWK.update(kid="google-real", use="sig", alg="RS256")
+JWKS = json.dumps({"keys": [_JWK]}).encode()
 
 
-class _FakeJWKS:
-    calls = 0
+class _Resp:
+    def __enter__(self):
+        return self
 
-    def get_signing_key_from_jwt(self, token):
-        _FakeJWKS.calls += 1
-        return _Key()
+    def __exit__(self, *a):
+        return False
+
+    def read(self, *a):
+        return JWKS
 
 
 def _token(**over):
@@ -35,7 +42,7 @@ def _token(**over):
               "iat": now, "exp": now + 600}
     claims.update(over)
     claims = {k: v for k, v in claims.items() if v is not None}
-    return jwt.encode(claims, _KEY, algorithm="RS256")
+    return jwt.encode(claims, _KEY, algorithm="RS256", headers={"kid": "google-real"})
 
 
 @pytest.fixture
@@ -49,7 +56,8 @@ def google_on(monkeypatch):
         reg["apps"]["n400"]["sign_in"] = {"google": {"client_ids": [CLIENT]}}
         return reg
     monkeypatch.setattr(config_router, "load_apps", patched)
-    monkeypatch.setattr(google_auth, "_client", lambda: _FakeJWKS())
+    google_auth._jwks.reset()
+    monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout=None: _Resp())
 
 
 def _q(db, sql, params=()):
@@ -64,9 +72,10 @@ def _q(db, sql, params=()):
 def test_inert_with_no_client_ids(client, tmp_db_path, monkeypatch):
     """As shipped, no app lists a client id: 403 before the token is read,
     and no key fetch is attempted."""
-    def boom():
+    def boom(*a, **k):
         raise AssertionError("JWKS fetched while dark")
-    monkeypatch.setattr(google_auth, "_client", boom)
+    google_auth._jwks.reset()
+    monkeypatch.setattr("urllib.request.urlopen", boom)
     for app in ("shouldersurf", "n400", "i765", "techrehearsal"):
         r = client.post("/auth/google", json={"id_token": _token()}, headers={"X-App-ID": app})
         assert r.status_code == 403 and r.json()["detail"]["code"] == "sign_in_not_offered", app
@@ -111,7 +120,7 @@ def test_a_token_signed_by_another_key_is_refused(client, tmp_db_path, google_on
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = int(time.time())
     tok = jwt.encode({"iss": "accounts.google.com", "aud": CLIENT, "sub": "9", "iat": now,
-                      "exp": now + 600}, other, algorithm="RS256")
+                      "exp": now + 600}, other, algorithm="RS256", headers={"kid": "google-real"})
     assert client.post("/auth/google", json={"id_token": tok}, headers=N400).status_code == 401
 
 
@@ -146,3 +155,25 @@ def test_an_anonymous_account_converts_in_place(client, tmp_db_path, google_on):
     assert r.json()["merge"] == "converted" and r.json()["user"]["id"] == a["user"]["id"]
     assert _q(tmp_db_path, "SELECT apple_sub, auth_provider FROM users WHERE id = ?",
               (a["user"]["id"],)) == [{"apple_sub": "google:1100220033", "auth_provider": "google"}]
+
+
+def test_four_unknown_kids_fetch_once_off_the_loop(client, tmp_db_path, google_on, monkeypatch):
+    """QA r5 on #1328: forged RS256 tokens with made-up kids cost at most one
+    key fetch a minute, never on the event loop."""
+    import asyncio
+    seen = []
+
+    def fake_urlopen(url, timeout=None):
+        try:
+            asyncio.get_running_loop()
+            seen.append(("on_loop", timeout))
+        except RuntimeError:
+            seen.append(("off_loop", timeout))
+        return _Resp()
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    now = int(time.time())
+    for i in range(4):
+        tok = jwt.encode({"iss": "accounts.google.com", "aud": CLIENT, "sub": "9", "iat": now,
+                          "exp": now + 600}, _KEY, algorithm="RS256", headers={"kid": f"made-up-{i}"})
+        assert client.post("/auth/google", json={"id_token": tok}, headers=N400).status_code == 401
+    assert seen == [("off_loop", 5)]
