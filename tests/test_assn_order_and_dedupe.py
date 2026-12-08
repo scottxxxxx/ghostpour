@@ -176,3 +176,59 @@ def test_a_renewal_preference_change_does_not_block_an_older_subscribe(
                                       signed_ms=1_800_000_000_000, uuid_="sub-1"))
     assert r.json()["action"] == "upgraded", r.json()
     assert _row(tmp_db_path, uid)[0] == "plus"
+
+
+def _flaky_renew(monkeypatch):
+    import app.routers.apple_webhooks as W
+    real = W._renew_same_tier
+    calls = {"n": 0}
+
+    async def flaky(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("db locked")
+        return await real(*a, **k)
+    monkeypatch.setattr(W, "_renew_same_tier", flaky)
+
+
+def _post_expecting_5xx(client, monkeypatch, n):
+    import app.routers.apple_webhooks as W
+    from fastapi.testclient import TestClient
+    with TestClient(client.app, raise_server_exceptions=False) as c2:
+        monkeypatch.setattr(W, "decode_notification", lambda payload, bid: n)
+        assert c2.post("/v1/apple-notifications", json={"signedPayload": "x.y.z"}).status_code >= 500
+
+
+def test_a_plus_renewal_retried_after_a_pro_upgrade_keeps_pro(client, tmp_db_path, monkeypatch):
+    """qa-backend round 2 (test_r2_d8_edges.py), the 2026-12-03 shape: a Plus
+    DID_RENEW fails once, the subscriber upgrades to Pro (applied now since
+    #1277), Apple retries the Plus DID_RENEW. It must not put them back on Plus."""
+    otid = "8800000000000004"
+    uid = _user(tmp_db_path, "plus", otid)
+    _flaky_renew(monkeypatch)
+    renew = _n("DID_RENEW", otid, signed_ms=1_800_000_000_000, uuid_="renew-p")
+    _post_expecting_5xx(client, monkeypatch, renew)
+    up = _n("DID_CHANGE_RENEWAL_PREF", otid, subtype="UPGRADE",
+            signed_ms=1_800_000_100_000, uuid_="pref-up")
+    up["data"]["signedTransactionInfo"]["productId"] = "com.weirtech.shouldersurf.sub.pro.monthly"
+    _post(client, monkeypatch, up)
+    assert _row(tmp_db_path, uid)[0] == "pro"
+    r = _post(client, monkeypatch, renew)
+    assert r.json()["action"] == "ignored", r.json()
+    assert _row(tmp_db_path, uid)[0] == "pro"
+
+
+def test_a_downgrade_preference_does_not_block_an_older_renewal(client, tmp_db_path, monkeypatch):
+    """A DOWNGRADE waits for the next renewal, so the retried renewal applies."""
+    otid = "8800000000000005"
+    uid = _user(tmp_db_path, "pro", otid)
+    _set_used(tmp_db_path, uid, 3.0)
+    _flaky_renew(monkeypatch)
+    renew = _n("DID_RENEW", otid, signed_ms=1_800_000_000_000, uuid_="renew-d")
+    renew["data"]["signedTransactionInfo"]["productId"] = "com.weirtech.shouldersurf.sub.pro.monthly"
+    _post_expecting_5xx(client, monkeypatch, renew)
+    _post(client, monkeypatch, _n("DID_CHANGE_RENEWAL_PREF", otid, subtype="DOWNGRADE",
+                                  signed_ms=1_800_000_100_000, uuid_="pref-down"))
+    r = _post(client, monkeypatch, renew)
+    assert r.json()["action"] == "renewed", r.json()
+    assert _row(tmp_db_path, uid) == ("pro", 0.0)
