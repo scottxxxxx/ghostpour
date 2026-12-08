@@ -51,3 +51,23 @@ def test_an_httpx_request_url_never_reaches_a_record(caplog):
         with httpx.Client(transport=transport) as c:
             c.get(RVS)
     assert not [r for r in caplog.records if SECRET in r.getMessage()]
+
+
+def test_uvicorn_access_lines_keep_their_shape_and_lose_the_token():
+    """uvicorn's AccessFormatter unpacks record.args as a 5-tuple. A redaction
+    that flattened args to None made that line a logging error and lost it;
+    the /unsubscribe?token= link must log, redacted."""
+    import io
+    import logging.config
+    from uvicorn.config import LOGGING_CONFIG
+    logging.config.dictConfig(LOGGING_CONFIG)
+    log_hygiene.install()
+    access = logging.getLogger("uvicorn.access")
+    buf = io.StringIO()
+    access.handlers[0].stream = buf
+    access.info('%s - "%s %s HTTP/%s" %d', "1.2.3.4:5", "GET",
+                "/unsubscribe?token=SECRET-UNSUB-TOKEN", "1.1", 200)
+    out = buf.getvalue()
+    assert "/unsubscribe?token=[REDACTED]" in out, out
+    assert "SECRET-UNSUB-TOKEN" not in out
+    assert "200" in out
