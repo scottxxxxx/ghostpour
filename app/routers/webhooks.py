@@ -1559,7 +1559,7 @@ async def dashboard(
         """SELECT
             COUNT(*) as total_requests,
             SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) as successful,
-            SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) as errors,
+            SUM(CASE WHEN """ + SQL_IS_ERROR + """ THEN 1 ELSE 0 END) as errors,
             SUM(CASE WHEN status = 'rate_limited' THEN 1 ELSE 0 END) as rate_limited,
             COALESCE(SUM(input_tokens), 0) as total_input_tokens,
             COALESCE(SUM(output_tokens), 0) as total_output_tokens,
@@ -1567,7 +1567,8 @@ async def dashboard(
             ROUND(AVG(response_time_ms), 0) as avg_latency_ms,
             MAX(response_time_ms) as max_latency_ms,
             MIN(response_time_ms) as min_latency_ms,
-            COUNT(DISTINCT user_id) as window_users
+            COUNT(DISTINCT user_id) as window_users,
+            SUM(CASE WHEN """ + SQL_IS_ABANDONED + """ THEN 1 ELSE 0 END) as abandoned
            FROM usage_log
            WHERE request_timestamp >= date('now', ?)""" + app_clause,
         (f"-{days} days", *app_params),
@@ -1586,6 +1587,10 @@ async def dashboard(
         "avg_latency_ms": int(row[7]) if row[7] else 0,
         "max_latency_ms": row[8],
         "min_latency_ms": row[9],
+        # Additive (2026-12-08): see ABANDONED_STATUS. `errors` above now
+        # uses the shared definition (it counted only status='error').
+        "abandoned": row[11] or 0,
+        "error_rate": error_rate(row[2] or 0, row[0] or 0, row[11] or 0),
     }
     window_users = row[10]
 
@@ -1835,7 +1840,8 @@ async def dashboard(
             date(request_timestamp) as day,
             COUNT(*) as requests,
             COALESCE(SUM(estimated_cost_usd), 0) as cost,
-            SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) as errors,
+            SUM(CASE WHEN """ + SQL_IS_ERROR + """ THEN 1 ELSE 0 END) as errors,
+            SUM(CASE WHEN """ + SQL_IS_ABANDONED + """ THEN 1 ELSE 0 END) as abandoned,
             COUNT(DISTINCT user_id) as users
            FROM usage_log
            WHERE request_timestamp >= date('now', ?)""" + app_clause + """
@@ -1845,7 +1851,7 @@ async def dashboard(
     )
     daily_usage = [
         {"day": r["day"], "requests": r["requests"], "cost": round(r["cost"], 4), "errors": r["errors"],
-         "users": r["users"]}
+         "abandoned": r["abandoned"] or 0, "users": r["users"]}
         for r in await cursor.fetchall()
     ]
 
@@ -1906,6 +1912,24 @@ async def dashboard(
 # here is served with its coverage and nothing approximates the NULLs.
 # ---------------------------------------------------------------------------
 
+# ONE definition of "error" for every admin surface (2026-12-08; Overview,
+# the Errors tab and Performance had three). An error is any usage row that
+# is neither a success nor an abandon: errors, timeouts, rate limits and
+# discarded envelope retries all count. `client_disconnect` (the user left a
+# stream before it finished) is NOT an error of ours or the provider's; it is
+# reported on its own as `abandoned`. Every error RATE is errors over the
+# rows that reached an outcome, i.e. all rows minus abandons.
+ABANDONED_STATUS = "client_disconnect"
+SQL_IS_ERROR = "status NOT IN ('success', 'client_disconnect')"
+SQL_IS_ABANDONED = "status = 'client_disconnect'"
+
+
+def error_rate(errors: int, total: int, abandoned: int = 0) -> float | None:
+    """errors over the rows that reached an outcome (total minus abandons)."""
+    ran = total - abandoned
+    return round(errors / ran, 4) if ran > 0 else None
+
+
 def _nearest_rank(sorted_values: list, p: int):
     """Nearest-rank percentile: the value at rank ceil(p/100 * n), 1-based.
 
@@ -1926,9 +1950,10 @@ def _latency_stats(rows: list) -> dict:
 
     Latency numbers (n, p50, p95, p99, mean, max) come from SUCCESS rows
     only; an error row's response_time_ms is the time to fail, which is
-    not the number an operator means by latency. error_rate is
-    non-success rows over ALL rows in the group, so a bucket that is
-    entirely errors reports n=0 with error_rate=1.0 rather than vanishing.
+    not the number an operator means by latency. error_rate is error rows
+    (see ABANDONED_STATUS: abandons are not errors) over the rows that
+    reached an outcome, so a bucket that is entirely errors reports n=0
+    with error_rate=1.0 rather than vanishing.
     """
     # ONE pass over the rows (2026-12-08). This runs once per bucket and
     # per breakdown group, about 1,200 times on a 90-day view, and the
@@ -1941,6 +1966,7 @@ def _latency_stats(rows: list) -> dict:
     # S-F4 stayed green), so this is defensive rather than proven needed.
     total = len(rows)
     ok_n = 0
+    abandoned = 0
     lat: list = []
     out_tokens = cached = in_tokens = 0
     costs: list = []
@@ -1950,6 +1976,8 @@ def _latency_stats(rows: list) -> dict:
     gen_tokens = 0
     for r in rows:
         if r["status"] != "success":
+            if r["status"] == ABANDONED_STATUS:
+                abandoned += 1
             continue
         ok_n += 1
         rt = r["response_time_ms"]
@@ -1994,13 +2022,14 @@ def _latency_stats(rows: list) -> dict:
     return {
         "n": n,
         "total": total,
-        "errors": total - ok_n,
+        "errors": total - ok_n - abandoned,
+        "abandoned": abandoned,
         "p50": _nearest_rank(lat, 50),
         "p95": _nearest_rank(lat, 95),
         "p99": _nearest_rank(lat, 99),
         "mean": round(total_ms / n) if n else None,
         "max": lat[-1] if n else None,
-        "error_rate": round((total - ok_n) / total, 4) if total else None,
+        "error_rate": error_rate(total - ok_n - abandoned, total, abandoned),
         # TOTAL-time throughput: output tokens over the whole wall clock of
         # the call, including whatever the model spent before the first
         # token, over EVERY success row. generation_tokens_per_second below
@@ -2525,7 +2554,7 @@ async def error_log(
             l.request_timestamp, l.call_type, l.prompt_mode
            FROM usage_log l
            LEFT JOIN users u ON l.user_id = u.id
-           WHERE l.status != 'success'
+           WHERE l.""" + SQL_IS_ERROR + """
              AND l.request_timestamp >= date('now', ?)""" + app_clause_l + """
            ORDER BY l.request_timestamp DESC
            LIMIT ?""",
@@ -2551,7 +2580,7 @@ async def error_log(
     cursor = await db.execute(
         """SELECT status, COUNT(*) as count
            FROM usage_log
-           WHERE status != 'success'
+           WHERE """ + SQL_IS_ERROR + """
              AND request_timestamp >= date('now', ?)""" + app_clause + """
            GROUP BY status
            ORDER BY count DESC""",
@@ -2563,7 +2592,7 @@ async def error_log(
     cursor = await db.execute(
         """SELECT provider, COUNT(*) as count
            FROM usage_log
-           WHERE status != 'success'
+           WHERE """ + SQL_IS_ERROR + """
              AND request_timestamp >= date('now', ?)""" + app_clause + """
            GROUP BY provider
            ORDER BY count DESC""",
@@ -2571,11 +2600,21 @@ async def error_log(
     )
     by_provider = {r["provider"]: r["count"] for r in await cursor.fetchall()}
 
+    # Abandons, on their own (see ABANDONED_STATUS): not in the list above.
+    cursor = await db.execute(
+        """SELECT COUNT(*) FROM usage_log
+           WHERE """ + SQL_IS_ABANDONED + """
+             AND request_timestamp >= date('now', ?)""" + app_clause,
+        (f"-{days} days", *app_params),
+    )
+    abandoned = (await cursor.fetchone())[0] or 0
+
     return {
         "errors": errors,
         "total": len(errors),
         "by_status": by_status,
         "by_provider": by_provider,
+        "abandoned": abandoned,
     }
 
 
