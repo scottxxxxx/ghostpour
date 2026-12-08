@@ -254,7 +254,7 @@ def _expected(today: datetime) -> dict:
                   "total_output_tokens": 3467, "total_tokens": 17737,
                   "total_cost_usd": 0.238, "avg_latency_ms": 520,
                   "max_latency_ms": 991, "min_latency_ms": 100,
-                  "abandoned": 0, "error_rate": 0.1333},
+                  "abandoned": 0, "retried": 0, "error_rate": 0.1333},
         "by_model": [
             {"provider": "anthropic", "model": "claude-haiku-4-5", "requests": 26,
              "input_tokens": 6000, "output_tokens": 1521, "cost_usd": 0.108,
@@ -302,12 +302,12 @@ def _expected(today: datetime) -> dict:
         # excluded account (30 days and 5 users share a factor), so the
         # exclusion subquery is what keeps it out.
         "daily_usage": [
-            {"day": day(6), "requests": 10, "cost": 0.041, "errors": 2, "abandoned": 0, "users": 1},
-            {"day": day(5), "requests": 10, "cost": 0.038, "errors": 1, "abandoned": 0, "users": 1},
-            {"day": day(3), "requests": 10, "cost": 0.039, "errors": 1, "abandoned": 0, "users": 1},
-            {"day": day(2), "requests": 10, "cost": 0.043, "errors": 2, "abandoned": 0, "users": 1},
-            {"day": day(1), "requests": 10, "cost": 0.04, "errors": 1, "abandoned": 0, "users": 1},
-            {"day": day(0), "requests": 10, "cost": 0.037, "errors": 1, "abandoned": 0, "users": 1},
+            {"day": day(6), "requests": 10, "cost": 0.041, "errors": 2, "abandoned": 0, "retried": 0, "users": 1},
+            {"day": day(5), "requests": 10, "cost": 0.038, "errors": 1, "abandoned": 0, "retried": 0, "users": 1},
+            {"day": day(3), "requests": 10, "cost": 0.039, "errors": 1, "abandoned": 0, "retried": 0, "users": 1},
+            {"day": day(2), "requests": 10, "cost": 0.043, "errors": 2, "abandoned": 0, "retried": 0, "users": 1},
+            {"day": day(1), "requests": 10, "cost": 0.04, "errors": 1, "abandoned": 0, "retried": 0, "users": 1},
+            {"day": day(0), "requests": 10, "cost": 0.037, "errors": 1, "abandoned": 0, "retried": 0, "users": 1},
         ],
         # Added 2026-11-07 for the Overview KPI cards, worked by hand from
         # the seed: a day's rows all belong to user (day % 5), so each day

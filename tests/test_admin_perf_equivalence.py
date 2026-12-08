@@ -53,7 +53,7 @@ def _oracle_latency_stats(rows: list) -> dict:
         # `abandoned` and the abandon-aware error count arrived with the
         # shared error definition (2026-12-08); these rows never carry
         # client_disconnect, so the oracle's values are the old ones.
-        "n": n, "total": total, "errors": total - len(ok), "abandoned": 0,
+        "n": n, "total": total, "errors": total - len(ok), "abandoned": 0, "retried": 0,
         "p50": _nearest_rank(lat, 50), "p95": _nearest_rank(lat, 95),
         "p99": _nearest_rank(lat, 99),
         "mean": round(total_ms / n) if n else None,
