@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse
 
 from app.database import get_db
 from app.services import marketing_opt_in as marketing
+from app.services.client_ip import client_ip
 
 router = APIRouter()
 
@@ -80,18 +81,6 @@ _ERROR_HTML = """<!doctype html>
 _UNSUBSCRIBE_RATE_LIMIT_RPM = 30
 
 
-def _client_ip(request: Request) -> str:
-    """Best-effort client IP. NPM sets X-Forwarded-For; fall back to
-    direct peer. We don't trust XFF for security decisions, only as a
-    rate-limit key."""
-    xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        return xff.split(",")[0].strip()
-    if request.client:
-        return request.client.host
-    return "unknown"
-
-
 @router.get("/unsubscribe", include_in_schema=False)
 async def unsubscribe(
     request: Request,
@@ -104,7 +93,7 @@ async def unsubscribe(
     # tokens to cause DB load or CPU on HMAC verification. 30/min/IP
     # is generous for a human clicking an unsubscribe link.
     rate_limiter = request.app.state.rate_limiter
-    rate_key = f"unsubscribe:{_client_ip(request)}"
+    rate_key = f"unsubscribe:{client_ip(request) or 'unknown'}"
     allowed, retry_after = rate_limiter.check(rate_key, _UNSUBSCRIBE_RATE_LIMIT_RPM)
     if not allowed:
         return HTMLResponse(

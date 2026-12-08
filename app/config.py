@@ -252,6 +252,10 @@ class Settings(BaseSettings):
     # Prod overrides via CZ_CQ_RECALL_TIMEOUT_MS in .env.prod — keep the
     # two in agreement (raised there in the same change).
     cq_recall_timeout_ms: int = 1500
+    # How many proxies sit in front of GP (NPM only, 2026-12-08). The client
+    # IP is X-Real-IP, else this many X-Forwarded-For entries from the right.
+    # 0 trusts no forwarding header. See app/services/client_ip.py.
+    trusted_proxy_hops: int = 1
     # Below this many chars of MATERIAL (summary/analysis lanes only, never
     # chat), do not inject a recall block at all. The incident turn had 608
     # chars of transcript against a 2261-char context block, so the context

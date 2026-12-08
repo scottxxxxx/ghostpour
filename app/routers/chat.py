@@ -1994,25 +1994,25 @@ async def _chat_impl(
     if app_id in COUNTRY_ONLY_APPS:
         # Country only, from the connection. Region and city are cleared too,
         # so nothing a client sends under those keys can ride along.
-        from app.routers.telemetry import _client_ip
+        from app.services.client_ip import client_ip
         from app.services import geoip
         if body.metadata is None:
             body.metadata = {}
-        body.metadata["geo_country"] = (geoip.lookup(_client_ip(request)) or {}).get("country")
+        body.metadata["geo_country"] = (geoip.lookup(client_ip(request)) or {}).get("country")
         body.metadata.pop("geo_region", None)
         body.metadata.pop("geo_city", None)
     elif app_id in PLACE_APPS:
-        from app.routers.telemetry import _client_ip
+        from app.services.client_ip import client_ip
         from app.services import geoip
         if body.metadata is None:
             body.metadata = {}
-        _geo = geoip.lookup(_client_ip(request)) or {}
+        _geo = geoip.lookup(client_ip(request)) or {}
         body.metadata["geo_country"] = _geo.get("country")
         body.metadata["geo_region"] = _geo.get("region")
         body.metadata["geo_city"] = _geo.get("city")
         # The per-IP allowance key (Scott, 2026-10-19), hashed, IPv6 by /64.
         from app.services.anonymous_budget import network_key
-        body.metadata["ip_key"] = network_key(_client_ip(request))
+        body.metadata["ip_key"] = network_key(client_ip(request))
 
     # PRE-FLIGHT STOPWATCH. Everything between here and the first SSE byte is
     # silence on the user's phone.

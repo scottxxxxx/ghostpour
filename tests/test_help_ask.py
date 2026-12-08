@@ -365,13 +365,14 @@ def test_a_device_gets_thirty_a_day(client, model):
 
 
 def test_an_ip_gets_thirty_an_hour_across_devices(client, model):
-    ip = {"X-Forwarded-For": "203.0.113.9, 10.0.0.1"}
+    ip = {"X-Forwarded-For": "10.0.0.1, 203.0.113.9"}
     for i in range(30):
         assert _post(client, _body(), ip).status_code == 200, i
     _rate_limited(_post(client, _body(), ip), "ip_hour", 3500, 3600)
     assert model.await_count == 30
-    # The first address in the chain is the client: another one is free.
-    assert _post(client, _body(), {"X-Forwarded-For": "203.0.113.10, 10.0.0.1"}).status_code == 200
+    # The LAST address in the chain is the client (NPM appends the peer; the
+    # first entry is whatever the caller wrote, QA round 5): another one is free.
+    assert _post(client, _body(), {"X-Forwarded-For": "10.0.0.1, 203.0.113.10"}).status_code == 200
 
 
 def test_a_refused_request_takes_no_slot_anywhere(client, model):

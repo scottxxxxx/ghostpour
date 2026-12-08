@@ -62,7 +62,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app.database import get_db
-from app.routers.telemetry import _SLUG_PATTERN, _UUID_RE, _client_ip, _ip_hash
+from app.routers.telemetry import _SLUG_PATTERN, _UUID_RE, _ip_hash
+from app.services.client_ip import client_ip
 from app.services import help_ask, help_kb
 
 logger = logging.getLogger("ghostpour.help_ask")
@@ -267,7 +268,7 @@ async def help_ask_route(request: Request,
                      {"kb_hash": body.kb_hash})
 
     _check_rate_limits(app_state.rate_limiter, cfg, body.device_id,
-                       _ip_hash(_client_ip(request)))
+                       _ip_hash(client_ip(request)))
 
     pricing = getattr(app_state, "pricing", None)
     prices = help_ask.token_prices(pricing, remote_configs, cfg.provider, cfg.model)

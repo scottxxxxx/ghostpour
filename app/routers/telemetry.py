@@ -40,6 +40,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.database import get_db
+from app.services.client_ip import client_ip
 
 logger = logging.getLogger(__name__)
 
@@ -377,20 +378,6 @@ class PingEvent(BaseModel):
         return self
 
 
-def _client_ip(request: Request) -> str:
-    """Best-effort client IP. Honors X-Forwarded-For (proxy chain) then
-    falls back to the socket peer. Returns empty string when neither
-    yields a value (e.g., test client without scope.client).
-    """
-    fwd = request.headers.get("x-forwarded-for", "")
-    if fwd:
-        # First entry is the original client (proxy chain appends).
-        return fwd.split(",")[0].strip()
-    if request.client and request.client.host:
-        return request.client.host
-    return ""
-
-
 def _ip_hash(ip: str) -> str:
     if not ip:
         return ""
@@ -422,7 +409,7 @@ async def ping(
     # Per-IP rate limit. Hashed IP is the bucket key so the in-memory
     # limiter and the persisted column use the same identifier.
     rate_limiter = request.app.state.rate_limiter
-    ip = _client_ip(request)
+    ip = client_ip(request)
     ip_h = _ip_hash(ip)
     if ip_h:
         allowed, retry_after = rate_limiter.check(f"ping:{ip_h}", _PING_RPM_PER_IP)

@@ -24,7 +24,8 @@ from fastapi.responses import JSONResponse
 from app.database import get_db
 from app.dependencies import get_current_user_optional
 from app.models.user import UserRecord
-from app.routers.telemetry import _client_ip, _ip_hash
+from app.routers.telemetry import _ip_hash
+from app.services.client_ip import client_ip
 from app.services.email_send import send_email
 
 logger = logging.getLogger("ghostpour.support")
@@ -78,7 +79,7 @@ async def support_message(
             return _err("invalid_email")
     meta = {k: str(body.get(k))[:200] for k in _META if body.get(k) is not None}
 
-    key = f"user:{user.id}" if user else f"ip:{_ip_hash(_client_ip(request)) or 'unknown'}"
+    key = f"user:{user.id}" if user else f"ip:{_ip_hash(client_ip(request)) or 'unknown'}"
     if not _allowed(key):
         return _err("rate_limited", 429)
 
