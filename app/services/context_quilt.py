@@ -872,37 +872,44 @@ async def quilt_dossier(user_id: str, project_id: str | None,
     if not settings.cq_base_url:
         return None
     try:
-        client = _get_client()
-        resp = await client.get(
-            f"/v1/quilt/{user_id}",
-            # project_id is a FILTER, not the boundary (CQ, 2026-08-15):
-            # omitting it returns the user-scoped sync and group_by=origin
-            # still yields the meetings array. That is what lets a chat
-            # turn with no project still compute recurrence, at the cost
-            # of pulling every project at once, so the cap matters MORE
-            # there rather than less.
-            params={**({"project_id": project_id} if project_id else {}),
-                    "group_by": "origin",
-                    # Omitted entirely when None: CQ defaults to no cap,
-                    # and sending one is what makes them truncate.
-                    **({"limit": limit} if limit is not None else {}),
-                    # Plus recall window (CQ #297, second commit): same
-                    # predicate as /v1/recall, applied before the count so
-                    # total_available is the windowed population. Absent =
-                    # untouched; 0 is a 422 on their side, never a sentinel.
-                    **({"max_age_days": max_age_days}
-                       if isinstance(max_age_days, int) and not isinstance(max_age_days, bool)
-                       and max_age_days >= 1 else {})},
-            headers=await _get_auth_headers(app_id),
-            timeout=httpx.Timeout(settings.cq_dossier_timeout_ms / 1000.0),
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        logger.info(
-            "cq_dossier_ok project=%s meetings=%d flat_facts=%d actions=%d",
-            project_id, len(data.get("meetings") or []),
-            len(data.get("facts") or []), len(data.get("action_items") or []),
-        )
+        # A WALL CLOCK over the token mint and the GET together, the way
+        # #1283 bounded recall (QA r6, 2026-12-08). httpx's timeout is per
+        # operation, so a stalled mint (its own 5 s client default) sat
+        # OUTSIDE the dossier budget: with CQ stalled the rundown turn held
+        # 10 s before it even began its recall fallback. Same 5 s dial, now
+        # the whole hold.
+        async with asyncio.timeout(settings.cq_dossier_timeout_ms / 1000.0):
+            client = _get_client()
+            resp = await client.get(
+                f"/v1/quilt/{user_id}",
+                # project_id is a FILTER, not the boundary (CQ, 2026-08-15):
+                # omitting it returns the user-scoped sync and group_by=origin
+                # still yields the meetings array. That is what lets a chat
+                # turn with no project still compute recurrence, at the cost
+                # of pulling every project at once, so the cap matters MORE
+                # there rather than less.
+                params={**({"project_id": project_id} if project_id else {}),
+                        "group_by": "origin",
+                        # Omitted entirely when None: CQ defaults to no cap,
+                        # and sending one is what makes them truncate.
+                        **({"limit": limit} if limit is not None else {}),
+                        # Plus recall window (CQ #297, second commit): same
+                        # predicate as /v1/recall, applied before the count so
+                        # total_available is the windowed population. Absent =
+                        # untouched; 0 is a 422 on their side, never a sentinel.
+                        **({"max_age_days": max_age_days}
+                           if isinstance(max_age_days, int) and not isinstance(max_age_days, bool)
+                           and max_age_days >= 1 else {})},
+                headers=await _get_auth_headers(app_id),
+                timeout=httpx.Timeout(settings.cq_dossier_timeout_ms / 1000.0),
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            logger.info(
+                "cq_dossier_ok project=%s meetings=%d flat_facts=%d actions=%d",
+                project_id, len(data.get("meetings") or []),
+                len(data.get("facts") or []), len(data.get("action_items") or []),
+            )
         return data
     except Exception as e:
         logger.warning("cq_dossier_failed project=%s: %s %s — falling back to recall",
