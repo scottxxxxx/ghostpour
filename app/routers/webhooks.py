@@ -4369,26 +4369,34 @@ async def telemetry_rich(
         for r in raw_devices
     ]
 
-    # --- Distinct devices by os_version -----------------------------------
+    # --- Devices by os_version and by iOS major ---------------------------
+    # One device, one version: each device counts under the version its
+    # LATEST event in the window reported (a non-null one when it sent any).
+    # Counting distinct devices per version put a device that updated
+    # 26.0 to 26.1 mid-window under both, so the columns summed past the
+    # device total (the Overview card read 69% + 63% + 56%, 2026-12-08).
+    # Now each list sums to distinct_devices.
+    latest_os = f"""
+        SELECT device_id, os_version FROM (
+            SELECT device_id, os_version,
+                   ROW_NUMBER() OVER (PARTITION BY device_id
+                                      ORDER BY os_version IS NULL, received_at DESC, rowid DESC) AS rn
+            FROM telemetry_events
+            WHERE {where}
+        ) WHERE rn = 1
+    """
     os_versions = await _all(f"""
         SELECT COALESCE(os_version, 'unknown') AS os_version,
-               COUNT(DISTINCT device_id) AS devices
-        FROM telemetry_events
-        WHERE {where}
-        GROUP BY os_version
+               COUNT(*) AS devices
+        FROM ({latest_os})
+        GROUP BY 1
         ORDER BY devices DESC
     """)
-
-    # --- Distinct devices by iOS major version -----------------------------
-    # The dashboard groups minor versions under their major. Summing the
-    # minor rows would count a device that updated 26.0.1 to 26.1 twice, so
-    # each major gets its own distinct count.
     os_majors = await _all(f"""
         SELECT CASE WHEN os_version IS NULL THEN 'unknown'
                     ELSE substr(os_version, 1, instr(os_version || '.', '.') - 1) END AS major,
-               COUNT(DISTINCT device_id) AS devices
-        FROM telemetry_events
-        WHERE {where}
+               COUNT(*) AS devices
+        FROM ({latest_os})
         GROUP BY major
         ORDER BY devices DESC
     """)
