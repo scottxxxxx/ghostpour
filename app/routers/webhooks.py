@@ -1380,6 +1380,22 @@ async def admin_apps(request: Request, x_admin_key: str = Header(...)):
     return {"default_app": reg.get("default_app"), "apps": apps}
 
 
+# The dashboard's period select offers "Today" and "Last 7 / 30 / 90 days".
+# Every windowed query starts at a midnight UTC, and until 2026-12-08 that
+# midnight was `date('now', '-N days')`: N full days BEFORE today plus today,
+# so "Today" showed yesterday and today, and "Last 7 days" drew eight bars
+# (QA round 1, D3). An N-day window is today and the N - 1 dates before it.
+def _since_days(days: int) -> str:
+    """SQLite date() modifier for the first midnight of an N-date window."""
+    return f"-{max(int(days), 1) - 1} days"
+
+
+def _window_start(now: datetime, days: int) -> datetime:
+    """The same first midnight as `_since_days`, for Python-side buckets."""
+    start = now - timedelta(days=max(int(days), 1) - 1)
+    return start.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 def _apps_from_filter(app: str | None) -> tuple[str, ...]:
     """Parse the dashboard's app filter into a tuple of app ids.
 
@@ -1585,7 +1601,7 @@ async def dashboard(
             COUNT(DISTINCT user_id) as window_users
            FROM usage_log
            WHERE request_timestamp >= date('now', ?)""" + app_clause,
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     row = await cursor.fetchone()
     usage_summary = {
@@ -1624,11 +1640,11 @@ async def dashboard(
            WHERE """ + by_model_where + """
            GROUP BY provider, model
            ORDER BY requests DESC""",
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     by_model_rows = await cursor.fetchall()
     by_model_ttft = await _ttft_percentiles_by(
-        db, ("provider", "model"), by_model_where, (f"-{days} days", *app_params),
+        db, ("provider", "model"), by_model_where, (_since_days(days), *app_params),
     )
     by_model = [
         {
@@ -1654,7 +1670,7 @@ async def dashboard(
                   ROUND(AVG(jev_ms), 0)
              FROM typesafe_calls
             WHERE created_at >= date('now', ?)""" + _app_sql(apps_filter),
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     jev = await cursor.fetchone()
     if jev and jev[0]:
@@ -1693,12 +1709,12 @@ async def dashboard(
            WHERE """ + by_call_type_where + """
            GROUP BY call_type
            ORDER BY requests DESC""",
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     by_call_type_rows = await cursor.fetchall()
     by_call_type_ttft = await _ttft_percentiles_by(
         db, ("COALESCE(call_type, '(untyped)')",), by_call_type_where,
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     by_call_type = [
         {
@@ -1727,7 +1743,7 @@ async def dashboard(
            AND user_id NOT IN (SELECT id FROM users WHERE tier = 'automation')
            GROUP BY scenario
            ORDER BY requests DESC""",
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     by_scenario = [
         {
@@ -1752,7 +1768,7 @@ async def dashboard(
            GROUP BY u.id
            ORDER BY total_tokens DESC
            LIMIT 10""",
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     top_users = [
         {
@@ -1789,7 +1805,7 @@ async def dashboard(
         """SELECT response_time_ms FROM usage_log
            WHERE request_timestamp >= date('now', ?) AND status = 'success'""" + app_clause + """
            ORDER BY response_time_ms""",
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     latencies = [r[0] for r in await cursor.fetchall() if r[0] is not None]
     percentiles = {}
@@ -1836,7 +1852,7 @@ async def dashboard(
             COALESCE(SUM(output_tokens), 0) as total_output
            FROM usage_log
            WHERE request_timestamp >= date('now', ?) AND status = 'success'""" + app_clause,
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     cache_row = await cursor.fetchone()
     total_cached = cache_row["total_cached"]
@@ -1856,7 +1872,7 @@ async def dashboard(
            WHERE request_timestamp >= date('now', ?)""" + app_clause + """
            GROUP BY date(request_timestamp)
            ORDER BY day""",
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     daily_usage = [
         {"day": r["day"], "requests": r["requests"], "cost": round(r["cost"], 4), "errors": r["errors"],
@@ -1873,7 +1889,7 @@ async def dashboard(
         cursor = await db.execute(
             """SELECT COALESCE(SUM(estimated_cost_usd), 0), COUNT(DISTINCT user_id) FROM usage_log
                WHERE request_timestamp >= date('now', ?) AND request_timestamp < date('now', ?)""" + app_clause,
-            (f"-{2 * days} days", f"-{days} days", *app_params),
+            (_since_days(2 * days), _since_days(days), *app_params),
         )
         r = await cursor.fetchone()
         prior_window = {"cost_usd": round(r[0], 4), "users": r[1]}
@@ -2080,12 +2096,13 @@ def _bucket_range(bucket: str, days: int, now: datetime) -> list[str]:
     """Every bucket start from the window's first to now, so a quiet hour
     shows as a gap on the chart instead of being squeezed out of the axis.
 
-    Starts at midnight UTC `days` ago for BOTH bucket sizes, because that is
-    where the SQL window starts (`date('now', '-N days')` is a date, not a
+    Starts at the window's first midnight UTC (`_window_start`, today and
+    the `days - 1` dates before it) for BOTH bucket sizes, because that is
+    where the SQL window starts (`_since_days` gives a date, not a
     timestamp); an hourly range that began at now-minus-N-days would leave
     the rows of that first partial day with no generated bucket.
     """
-    start = (now - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = _window_start(now, days)
     step = timedelta(hours=1) if bucket == "hour" else timedelta(days=1)
     keys = []
     cur = start
@@ -2133,7 +2150,7 @@ async def latency_trends(
     # `date('now', ?)`, compared as ISO strings because request_timestamp
     # is written by usage_tracker as datetime.now(timezone.utc).isoformat().
     now = datetime.now(timezone.utc)
-    cur_start = (now - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
+    cur_start = _window_start(now, days)
     prev_start = cur_start - timedelta(days=days)
     cursor = await db.execute(
         """SELECT request_timestamp, model, call_type, status, response_time_ms,
@@ -2276,7 +2293,7 @@ async def typesafe_health(
     apps_filter = _apps_from_filter(app)
     app_clause = _app_sql(apps_filter)
     now = datetime.now(timezone.utc)
-    start = (now - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = _window_start(now, days)
     cursor = await db.execute(
         """SELECT created_at, judgment, mode, outcome, error_type, fell_back,
                   jev_ms, fallback_ms, input_tokens, cost_usd, confidence, agreed,
@@ -2433,7 +2450,7 @@ async def request_types(
             GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
             ORDER BY requests DESC
             LIMIT 300""",
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     by_request_type = [
         {
@@ -2484,7 +2501,7 @@ async def usage_by_place(
     _verify_admin(request, x_admin_key)
     apps_filter = _apps_from_filter(app)
     app_clause = _app_sql(apps_filter, "l.app_id")
-    since = (f"-{days} days",)
+    since = (_since_days(days),)
 
     async def group(cols: list[str], where: str) -> list[dict]:
         sel = ", ".join(f"l.{c}" for c in cols)
@@ -2544,7 +2561,7 @@ async def error_log(
              AND l.request_timestamp >= date('now', ?)""" + app_clause_l + """
            ORDER BY l.request_timestamp DESC
            LIMIT ?""",
-        (f"-{days} days", *app_params, limit),
+        (_since_days(days), *app_params, limit),
     )
     errors = [
         {
@@ -2570,7 +2587,7 @@ async def error_log(
              AND request_timestamp >= date('now', ?)""" + app_clause + """
            GROUP BY status
            ORDER BY count DESC""",
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     by_status = {r["status"]: r["count"] for r in await cursor.fetchall()}
 
@@ -2582,7 +2599,7 @@ async def error_log(
              AND request_timestamp >= date('now', ?)""" + app_clause + """
            GROUP BY provider
            ORDER BY count DESC""",
-        (f"-{days} days", *app_params),
+        (_since_days(days), *app_params),
     )
     by_provider = {r["provider"]: r["count"] for r in await cursor.fetchall()}
 
@@ -3043,7 +3060,7 @@ async def user_detail(
            FROM usage_log
            WHERE user_id = ? AND request_timestamp >= date('now', ?)
              AND status = 'success'""" + app_clause,
-        (user_id, f"-{days} days", *app_params),
+        (user_id, _since_days(days), *app_params),
     )
     month_row = await cursor.fetchone()
 
@@ -3079,7 +3096,7 @@ async def user_detail(
            GROUP BY CASE WHEN call_type = 'analysis' AND prompt_mode = 'SummaryConsolidation'
                  THEN 'consolidation' ELSE call_type END
            ORDER BY requests DESC""",
-        (user_id, f"-{days} days", *app_params),
+        (user_id, _since_days(days), *app_params),
     )
     by_call_type = [
         {
@@ -3108,7 +3125,7 @@ async def user_detail(
              AND status = 'success'""" + app_clause + """
            GROUP BY prompt_mode
            ORDER BY requests DESC""",
-        (user_id, f"-{days} days", *app_params),
+        (user_id, _since_days(days), *app_params),
     )
     by_prompt_mode = [
         {
@@ -3135,7 +3152,7 @@ async def user_detail(
              AND status = 'success'""" + app_clause + """
            GROUP BY provider, model
            ORDER BY requests DESC""",
-        (user_id, f"-{days} days", *app_params),
+        (user_id, _since_days(days), *app_params),
     )
     by_model = [
         {
@@ -3162,7 +3179,7 @@ async def user_detail(
              AND status = 'success'""" + app_clause + """
            GROUP BY date(request_timestamp)
            ORDER BY day""",
-        (user_id, f"-{days} days", *app_params),
+        (user_id, _since_days(days), *app_params),
     )
     daily_trend = [
         {"day": r["day"], "requests": r["requests"], "tokens": r["tokens"], "cost": round(r["cost"], 4)}
@@ -3258,7 +3275,7 @@ async def user_search_usage(
            WHERE user_id = ? AND request_timestamp >= date('now', ?)
            ORDER BY request_timestamp DESC
            LIMIT ?""",
-        (user_id, f"-{days} days", limit),
+        (user_id, _since_days(days), limit),
     )
     rows = await cursor.fetchall()
     history = [
@@ -3283,7 +3300,7 @@ async def user_search_usage(
                   COUNT(*) AS total_requests
            FROM search_usage
            WHERE user_id = ? AND request_timestamp >= date('now', ?)""",
-        (user_id, f"-{days} days"),
+        (user_id, _since_days(days)),
     )
     agg = await cursor.fetchone()
 
@@ -3569,7 +3586,7 @@ def _list_users_sql(apps_filter: tuple[str, ...], days: int) -> tuple[str, tuple
         LEFT JOIN sub_environment s ON s.user_id = u.id{app_user_filter}
         ORDER BY u.created_at DESC"""
     params = (
-        f"-{days} days",   # usage_rollup: in_window
+        _since_days(days),   # usage_rollup: in_window
         *apps_filter,      # usage_rollup: WHERE l.app_id IN (...)
         *apps_filter,      # outer WHERE: telemetry EXISTS
     )
@@ -3647,7 +3664,7 @@ async def list_users(
                   AND event_type IN ('meeting_start', 'meeting_stop')
                   AND received_at >= datetime('now', ?)
                 GROUP BY user_id""",
-            (*ids, f"-{days} days"),
+            (*ids, _since_days(days)),
         )).fetchall():
             meeting_stats[m["user_id"]] = {
                 "hours": round((m["secs"] or 0) / 3600, 2),
@@ -3681,7 +3698,7 @@ async def list_users(
               AND event_type IN ('meeting_start', 'meeting_stop')
               AND received_at >= datetime('now', ?)
             GROUP BY device_id""",
-        (f"-{days} days",),
+        (_since_days(days),),
     )).fetchall():
         device_meetings[m["device_id"]] = _meeting_row(m)
 
@@ -4106,7 +4123,7 @@ async def telemetry_summary(
            FROM telemetry_daily_rollups
            WHERE day >= date('now', ?)
            ORDER BY day ASC, metric ASC""",
-        (f"-{days} days",),
+        (_since_days(days),),
     )
 
     by_day: dict[str, dict[str, float]] = {}
@@ -4139,7 +4156,7 @@ async def telemetry_summary(
            FROM telemetry_devices
            WHERE date(first_seen_at) >= date('now', ?)
            GROUP BY day ORDER BY day ASC""",
-        (f"-{days} days",),
+        (_since_days(days),),
     )
     series["new_devices"] = [
         {"day": r["day"], "value": r["c"]} for r in await cursor.fetchall()
@@ -4153,7 +4170,7 @@ async def telemetry_summary(
            FROM users
            WHERE date(created_at) >= date('now', ?)
            GROUP BY day ORDER BY day ASC""",
-        (f"-{days} days",),
+        (_since_days(days),),
     )
     series["new_accounts"] = [
         {"day": r["day"], "value": r["c"]} for r in await cursor.fetchall()
@@ -4183,7 +4200,7 @@ async def telemetry_summary(
         + _not_excluded("e.user_id") + """
                   ) AS c
            FROM days d ORDER BY d.day ASC""",
-        (f"-{days} days",),
+        (_since_days(days),),
     )
     series["active_users_7d"] = [
         {"day": r["day"], "value": r["c"]} for r in await cursor.fetchall()
@@ -4209,7 +4226,7 @@ async def telemetry_summary(
         + _not_excluded("e.user_id") + """
                   ) AS c
            FROM days d ORDER BY d.day ASC""",
-        (f"-{days} days",),
+        (_since_days(days),),
     )
     series["regular_users_7d"] = [
         {"day": r["day"], "value": r["c"]} for r in await cursor.fetchall()
@@ -4284,7 +4301,7 @@ async def telemetry_rich(
 
     # Build a reusable WHERE clause + bound parameters.
     clauses = ["received_at >= datetime('now', ?)"]
-    params: list[object] = [f"-{days} days"]
+    params: list[object] = [_since_days(days)]
     if _apps_from_filter(app):
         _apps = _apps_from_filter(app)
         clauses.append(f"app_id IN ({', '.join('?' * len(_apps))})")
@@ -4349,7 +4366,7 @@ async def telemetry_rich(
                    COUNT(DISTINCT device_id) AS distinct_devices
             FROM telemetry_events
             WHERE {where} AND received_at < datetime('now', ?)
-        """, (f"-{2 * days} days", *params[1:], f"-{days} days"))
+        """, (_since_days(2 * days), *params[1:], _since_days(days)))
         r = await cur.fetchone()
         prior = {"meeting_starts": int(r["meeting_starts"] or 0), "distinct_devices": r["distinct_devices"]}
 
@@ -4518,7 +4535,7 @@ async def telemetry_rich(
     opt_rows = await db.execute(
         "SELECT DISTINCT app_version, os_version, device_model, model_id "
         "FROM telemetry_events WHERE received_at >= datetime('now', ?)",
-        (f"-{days} days",),
+        (_since_days(days),),
     )
     options = {
         "app_versions": set(),
@@ -4665,7 +4682,7 @@ async def telemetry_companion(
     companion tables only; iPhone telemetry is never mixed in. Companion
     rows are all Shoulder Surf, so there is no app filter."""
     _verify_admin(request, x_admin_key)
-    since = f"-{days} days"
+    since = _since_days(days)
 
     async def _all(sql: str, *args) -> list[dict]:
         cur = await db.execute(sql, args)
@@ -4747,7 +4764,7 @@ async def telemetry_onboarding(
     _verify_admin(request, x_admin_key)
 
     clauses = ["received_at >= datetime('now', ?)"]
-    params: list[object] = [f"-{days} days"]
+    params: list[object] = [_since_days(days)]
     if _apps_from_filter(app):
         _apps = _apps_from_filter(app)
         clauses.append(f"app_id IN ({', '.join('?' * len(_apps))})")
@@ -4854,8 +4871,11 @@ async def telemetry_help_tour(
 
     def _where(since_days: int, prefix: str = "", user_col: str | None = "user_id",
                dims: bool = True) -> tuple[str, list[object]]:
-        clauses = [f"{prefix}received_at >= datetime('now', ?)"]
-        params: list[object] = [f"-{since_days} days"]
+        # N dates, today and the N - 1 before it, like every other window
+        # the period select drives (QA D3), so the totals match the daily
+        # series daily_series() draws.
+        clauses = [f"{prefix}received_at >= date('now', ?)"]
+        params: list[object] = [_since_days(since_days)]
         if _apps:
             clauses.append(f"{prefix}app_id IN ({', '.join('?' * len(_apps))})")
             params.extend(_apps)
@@ -4875,7 +4895,7 @@ async def telemetry_help_tour(
 
     now = datetime.now(timezone.utc)
     reach_days = min(days, hts.REACH_MAX_DAYS)
-    reach_since = now - timedelta(days=reach_days)
+    reach_since = _window_start(now, reach_days)
 
     where, params = _where(days)
     views: dict[str, list[tuple[str, dict]]] = {"help_viewed": [], "tour_viewed": []}
@@ -5089,7 +5109,7 @@ async def acquisition_report(
     _verify_admin(request, x_admin_key)
 
     clauses = ["a.created_at >= datetime('now', ?)"]
-    params: list[object] = [f"-{days} days"]
+    params: list[object] = [_since_days(days)]
     if _apps_from_filter(app):
         _apps = _apps_from_filter(app)
         clauses.append(f"a.app_id IN ({', '.join('?' * len(_apps))})")
@@ -5245,18 +5265,18 @@ async def email_stats(
     cursor = await db.execute(
         '''SELECT event_type, COUNT(*) as count
            FROM email_events
-           WHERE received_at >= datetime('now', ?)
+           WHERE received_at >= date('now', ?)
            GROUP BY event_type
            ORDER BY count DESC''',
-        (f'-{days} days',),
+        (_since_days(days),),
     )
     by_type = {r['event_type']: r['count'] for r in await cursor.fetchall()}
 
     cursor = await db.execute(
         '''SELECT COUNT(*) as count, MIN(received_at) as oldest, MAX(received_at) as newest
            FROM email_events
-           WHERE received_at >= datetime('now', ?)''',
-        (f'-{days} days',),
+           WHERE received_at >= date('now', ?)''',
+        (_since_days(days),),
     )
     activity = (await cursor.fetchone()) or {}
 
@@ -5275,16 +5295,16 @@ async def email_stats(
         '''SELECT COUNT(*) as c FROM email_events
            WHERE event_type = 'email.bounced'
              AND bounce_type = 'hard'
-             AND received_at >= datetime('now', ?)''',
-        (f'-{days} days',),
+             AND received_at >= date('now', ?)''',
+        (_since_days(days),),
     )
     hard_bounces = (await cursor.fetchone())['c']
 
     cursor = await db.execute(
         '''SELECT COUNT(*) as c FROM email_events
            WHERE event_type = 'email.complained'
-             AND received_at >= datetime('now', ?)''',
-        (f'-{days} days',),
+             AND received_at >= date('now', ?)''',
+        (_since_days(days),),
     )
     complaints = (await cursor.fetchone())['c']
 
@@ -5337,7 +5357,7 @@ async def email_events_list(
     _verify_admin(request, x_admin_key)
 
     where = ['received_at >= datetime(\'now\', ?)']
-    params: list = [f'-{days} days']
+    params: list = [_since_days(days)]
     if event_type:
         where.append('event_type = ?')
         params.append(event_type)

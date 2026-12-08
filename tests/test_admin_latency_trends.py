@@ -96,7 +96,8 @@ def test_hour_buckets_put_each_row_in_its_own_hour(client, tmp_db_path):
     assert sum(b["n"] for b in p["buckets"]) == 3
     # Every hour of the window is present, quiet ones as n=0, so the axis is
     # time and not "hours that happened to have a call".
-    assert len(p["buckets"]) >= 7 * 24
+    # Seven dates: six full days of hours plus today's hours so far.
+    assert len(p["buckets"]) >= 6 * 24 + 1
     assert all(b["n"] == 0 for b in p["buckets"] if b["bucket"] not in (k1, k2))
 
 
@@ -111,8 +112,8 @@ def test_day_buckets_split_yesterday_from_today(client, tmp_db_path):
     p = _get(client, "days=7&bucket=day")
     assert _bucket(p, yday.isoformat()[:10])["n"] == 1
     assert _bucket(p, now.isoformat()[:10])["n"] == 2
-    # Midnight `days` ago through today inclusive.
-    assert len(p["buckets"]) == 8
+    # Today and the six dates before it: seven buckets, not eight (QA D3).
+    assert len(p["buckets"]) == 7
     assert p["bucket"] == "day"
 
 
@@ -271,7 +272,7 @@ def test_cache_hit_ratio_is_cached_over_all_input(client, tmp_db_path):
 
 def test_an_empty_window_is_all_quiet_buckets_not_an_error(client, tmp_db_path):
     p = _get(client, "days=7&bucket=day")
-    assert len(p["buckets"]) == 8
+    assert len(p["buckets"]) == 7
     assert all(b["n"] == 0 and b["error_rate"] is None for b in p["buckets"])
     assert p["breakdown"] == {"by_model": [], "by_call_type": []}
 
