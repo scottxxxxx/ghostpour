@@ -61,6 +61,19 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=_TRANSPORT)
 
 
+def _json_or_error(resp: httpx.Response, what: str):
+    """The body as JSON, or AmazonTokenError. A 200 that is not JSON (a proxy
+    page, a truncated body) is a failed check, so the caller answers 401
+    rather than 500. The body itself never goes in the message: tokeninfo's
+    URL, which a proxy page may echo, carries the token."""
+    if not resp.content:
+        return {}
+    try:
+        return resp.json()
+    except ValueError:
+        raise AmazonTokenError(f"{what} answered with a body that is not JSON") from None
+
+
 async def verify_access_token(token: str, client_ids: tuple[str, ...]) -> dict:
     """{"user_id", "email", "name"} for a token issued to one of
     `client_ids`, or AmazonTokenError."""
@@ -75,7 +88,7 @@ async def verify_access_token(token: str, client_ids: tuple[str, ...]) -> dict:
             raise AmazonTokenError(f"tokeninfo unreachable: {type(e).__name__}") from None
         if info.status_code != 200:
             raise AmazonTokenError(f"tokeninfo {info.status_code}")
-        data = info.json() if info.content else {}
+        data = _json_or_error(info, "tokeninfo")
         if not isinstance(data, dict) or data.get("aud") not in client_ids:
             raise AmazonTokenError("token was not issued to this app")
         try:
@@ -84,7 +97,7 @@ async def verify_access_token(token: str, client_ids: tuple[str, ...]) -> dict:
             raise AmazonTokenError(f"profile unreachable: {type(e).__name__}") from None
         if prof.status_code != 200:
             raise AmazonTokenError(f"profile {prof.status_code}")
-        p = prof.json() if prof.content else {}
+        p = _json_or_error(prof, "profile")
     user_id = p.get("user_id") if isinstance(p, dict) else None
     if not isinstance(user_id, str) or not user_id:
         raise AmazonTokenError("profile names no user")

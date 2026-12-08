@@ -24,12 +24,16 @@ class FakeLWA:
         self.profile_status = 200
         self.info_user = USER
         self.profile = {"user_id": USER, "email": "fire@example.com", "name": "Fi Re"}
+        self.info_raw = None      # bytes: answer tokeninfo with this 200 body instead
+        self.profile_raw = None   # bytes: answer profile with this 200 body instead
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(request)
         if request.url.path == "/auth/o2/tokeninfo":
             if request.url.params.get("access_token") != TOKEN:
                 return httpx.Response(400, json={"error": "invalid_token"})
+            if self.info_raw is not None:
+                return httpx.Response(200, content=self.info_raw)
             body = {"aud": self.aud, "iss": "https://www.amazon.com", "app_id": "x",
                     "exp": 3600, "iat": 1}
             if self.info_user:
@@ -38,6 +42,8 @@ class FakeLWA:
         if request.url.path == "/user/profile":
             if request.headers.get("Authorization") != f"Bearer {TOKEN}":
                 return httpx.Response(400, json={"error": "invalid_token"})
+            if self.profile_raw is not None:
+                return httpx.Response(200, content=self.profile_raw)
             return httpx.Response(self.profile_status, json=self.profile)
         return httpx.Response(404)
 
@@ -143,3 +149,17 @@ def test_an_anonymous_account_converts_in_place(client, tmp_db_path, amazon_on):
     assert r.json()["user"]["id"] == a["user"]["id"]
     assert _q(tmp_db_path, "SELECT auth_provider FROM users WHERE id = ?", (a["user"]["id"],)) \
         == [{"auth_provider": "amazon"}]
+
+
+@pytest.mark.parametrize("which", ["tokeninfo", "profile"])
+def test_a_200_that_is_not_json_is_a_401_not_a_500(client, tmp_db_path, amazon_on, which):
+    """QA r5 on #1339: a proxy page or a truncated body with a 200 used to
+    raise out of .json() and answer 500."""
+    page = b"<html>upstream proxy error</html>"
+    if which == "tokeninfo":
+        amazon_on.info_raw = page
+    else:
+        amazon_on.profile_raw = page
+    r = _post(client)
+    assert r.status_code == 401, r.text
+    assert _q(tmp_db_path, "SELECT COUNT(*) AS n FROM users") == [{"n": 0}]
