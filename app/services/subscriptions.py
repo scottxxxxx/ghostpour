@@ -414,23 +414,38 @@ def _store_net_factor(store: str) -> float | None:
 def _blank_store_row(store: str, app_id: str | None) -> dict:
     return {"store": store, "app_id": app_id, "subscriptions": 0, "paying_now": 0,
             "trialing": 0, "on_offer": 0, "billing_retry": 0, "lapsed": 0,
+            "trialing_auto_renew_on": 0, "trialing_cancelled": 0, "trials_lapsed": 0,
+            "lapsed_other": 0, "active_unpriced": 0,
             "mrr_recognized_usd": 0.0, "mrr_recognized_net_usd": 0.0}
+
+
+# Which headline field each classify_status state counts toward, exactly as
+# subscription_truth's headline splits them (QA r3 on #1312: a cancelled
+# trial and an active row with no price were miscounted). `trialing` and
+# `lapsed` are kept as the summary names: trialing is the headline's
+# trialing_auto_renew_on, lapsed is trials_lapsed plus lapsed_other.
+_STATE_TO_STORE_FIELD = {
+    "paying": "paying_now", "paying_cancelled": "paying_now",
+    "trialing": "trialing_auto_renew_on", "trial_cancelled": "trialing_cancelled",
+    "on_offer": "on_offer", "offer_cancelled": "on_offer",
+    "trial_lapsed": "trials_lapsed",
+    "billing_retry": "billing_retry",
+    "lapsed": "lapsed_other", "offer_lapsed": "lapsed_other",
+    "active_unpriced": "active_unpriced",
+}
 
 
 def _add_store_row(acc: dict, store: str, app_id: str | None, state: str,
                    list_price_usd: float) -> None:
     row = acc.setdefault((store, app_id), _blank_store_row(store, app_id))
     row["subscriptions"] += 1
-    if state in ("paying", "paying_cancelled"):
-        row["paying_now"] += 1
+    field = _STATE_TO_STORE_FIELD.get(state, "lapsed_other")
+    row[field] += 1
+    if field == "paying_now":
         row["mrr_recognized_usd"] += list_price_usd
-    elif state in ("trialing", "trial_cancelled"):
+    if field == "trialing_auto_renew_on":
         row["trialing"] += 1
-    elif state in ("on_offer", "offer_cancelled"):
-        row["on_offer"] += 1
-    elif state == "billing_retry":
-        row["billing_retry"] += 1
-    else:
+    if field in ("trials_lapsed", "lapsed_other"):
         row["lapsed"] += 1
 
 
