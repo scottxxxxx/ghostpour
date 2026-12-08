@@ -219,7 +219,8 @@ _ANONYMOUS_RPM_PER_IP = 5
 # Anonymous mints in these apps send no new-account push to Scott's phones.
 # techrehearsal (2026-11-30) mints one at every first launch, so a push per
 # mint would be a push per download. A Sign in with Apple still pushes.
-NO_NEW_USER_PUSH_APPS = frozenset({"n400", "i765", "techrehearsal"})
+# The list is apps.yml `quiet_anonymous_mints` since 2026-12-08, read per
+# call through app_registry.quiet_anonymous_mint_apps().
 
 
 def anonymous_sub(install_id: str, app_id: str | None = None) -> str:
@@ -296,7 +297,8 @@ async def anonymous_auth(
             # one, so a push per mint is a push per download, or per scripted
             # mint. They stay countable in users and usage_log. TestFlight and
             # Xcode installs are not pushed or counted (2026-10-14).
-            if app_id not in NO_NEW_USER_PUSH_APPS and not test_build:
+            from app.services.app_registry import quiet_anonymous_mint_apps
+            if app_id not in quiet_anonymous_mint_apps() and not test_build:
                 new_user_push.schedule(new_id, "anonymous", app_id, request.app.state.settings)
         except sqlite3.IntegrityError:
             # A concurrent first call for the same install won the insert.

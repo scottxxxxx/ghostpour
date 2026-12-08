@@ -204,9 +204,10 @@ def test_i765_spend_does_not_count_against_an_n400_install_on_the_same_phone(cli
 
 
 def test_i765_spend_is_carried_through_a_delete():
-    assert "i765" in anonymous_budget.CARRY_APPS and "n400" in anonymous_budget.CARRY_APPS
+    from app.services.app_registry import anonymous_spend_carry_apps
+    assert {"i765", "n400"} <= anonymous_spend_carry_apps()
 
 
 def test_i765_turns_store_place_columns_like_n400s():
-    from app.services.usage_tracker import PLACE_APPS
-    assert PLACE_APPS == frozenset({"n400", "i765"})
+    from app.services.app_registry import place_geo_apps
+    assert place_geo_apps() == frozenset({"n400", "i765"})
