@@ -532,7 +532,10 @@
       <h1>GhostPour</h1>
       <h2><span id="dash-subtitle">Admin Dashboard</span> <span id="build-badge" style="font-size:11px;color:var(--text-dim);font-weight:normal;margin-left:8px;"></span></h2>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;">
+    <!-- flex-wrap: with a store select beside the app and period ones the
+         row is wider than a phone, and without wrap Refresh fell off the
+         right edge at 390 px (2026-12-08). -->
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
       <!-- App filter. The visible control is a checkbox dropdown so more
            than one tenant can be selected at once; the hidden #app input
            still holds the comma-joined value, because several panels read
@@ -560,6 +563,14 @@
           <div id="app-filter-list"></div>
         </div>
       </div>
+      <!-- Store filter (2026-12-08). Built from the `stores` list /admin/apps
+           derives from apps.yml, never typed here: Apple for an app with
+           a bundle_id, and an app that lists Google Play or Amazon under
+           `stores:` brings that store into this list with no page edit.
+           Panels whose data carries a store follow it; each says so. -->
+      <select class="period-select" id="store" aria-label="Store" onchange="applyStoreFilter()">
+        <option value="">All stores</option>
+      </select>
       <!-- refresh(true): a period change marks every tab stale and fetches
            only the tab on screen (audit and live page of 2026-10-31, one
            period change fired 6 to 8 requests whatever tab was open). The
@@ -1293,6 +1304,7 @@
       </div>
     </div>
     <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px"><strong style="color:var(--accent)">Not affected by the app filter.</strong> Apple issues subscriptions per developer TEAM, so a subscription belongs to the account rather than to one app. These numbers are always every app together, whatever is selected above.</p>
+    <p id="sub-store-scope" style="color:var(--text-dim);margin-bottom:12px;font-size:13px"></p>
     <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Money is recognised only where Apple reported a non-zero charge for the current period. A free trial or an offer code is not revenue, whatever tier it unlocks. "Refresh from Apple" pulls each subscription's status (trial, offer, auto-renew on or off, price) straight from Apple's subscription-status endpoint; Reconcile fixes tier drift.</p>
     <div class="cards" id="sub-kpis"></div>
     <div class="card" style="padding:16px;margin-top:16px">
@@ -1734,7 +1746,7 @@ function login() {
       document.getElementById('auth-screen').style.display = 'none';
       document.getElementById('dashboard').style.display = 'block';
       document.getElementById('auth-error').textContent = '';
-      loadAppFilter(apps.apps || [], apps.default_app);
+      loadAppFilter(apps.apps || [], apps.default_app, apps.stores);
       _restoreViewState();
       refresh();
     })
@@ -1783,11 +1795,13 @@ function _markAllStale() {
 function _viewHash() {
   const days = document.getElementById('period')?.value || '';
   const app = document.getElementById('app')?.value || '';
+  const store = document.getElementById('store')?.value || '';
   // App ids are joined with a literal comma so the URL reads as the filter
   // does; URLSearchParams on the way back in accepts either spelling.
   return '#tab=' + encodeURIComponent(_activeTab)
     + (days ? '&days=' + encodeURIComponent(days) : '')
-    + (app ? '&app=' + encodeURIComponent(app).replace(/%2C/gi, ',') : '');
+    + (app ? '&app=' + encodeURIComponent(app).replace(/%2C/gi, ',') : '')
+    + (store ? '&store=' + encodeURIComponent(store) : '');
 }
 function _writeViewHash() {
   const h = _viewHash();
@@ -1815,6 +1829,9 @@ function _restoreViewState() {
     if (all) all.checked = _checkedApps().length === 0;
     applyAppFilter(false);
   }
+  const store = p.get('store');
+  const storeSel = document.getElementById('store');
+  if (store && storeSel && Array.from(storeSel.options || []).some(o => o.value === store)) storeSel.value = store;
   const tab = p.get('tab');
   if (tab && tab !== _activeTab && document.getElementById('tab-' + tab)) _showTab(tab);
 }
@@ -2358,11 +2375,30 @@ function _telPopulateOpts(selectId, prefix, values, current) {
 }
 
 // --- Subscriptions tab -------------------------------------------------------
+// Says which numbers the store filter reached, from the server's echo
+// (store_filter, store_scoped) rather than from what the page asked for.
+// The run-rate and tier history are replayed from account tiers, which
+// carry no store, so they stay every store whatever is picked.
+function _renderSubStoreScope(rep) {
+  const el = document.getElementById('sub-store-scope');
+  if (!el) return;
+  const picked = rep.store_filter || [];
+  if (!picked.length) {
+    el.textContent = _STORES.length > 1 ? `All stores: ${_STORES.map(s => s.label || s.id).join(', ')}.` : '';
+    return;
+  }
+  const reached = (rep.store_scoped || []).includes('truth');
+  el.innerHTML = `<strong style="color:var(--accent)">Store: ${esc(picked.map(storeLabel).join(', '))}.</strong> ` +
+    (reached
+      ? 'Paying now, received, trialing and the subscriber table follow it, as do the events and one-time unlocks below. The run-rate cards and monthly history are replayed from account tiers, which carry no store, so they are every store.'
+      : 'This server did not apply the store filter, so every number here is every store.');
+}
+
 async function loadSubscriptions() {
   try {
     const [repResp, evResp] = await Promise.all([
-      fetch(`${BASE}/webhooks/admin/subscriptions`, {headers:{'X-Admin-Key':adminKey}}),
-      fetch(`${BASE}/webhooks/admin/subscriptions/events?limit=200`, {headers:{'X-Admin-Key':adminKey}}),
+      fetch(`${BASE}/webhooks/admin/subscriptions${storeQuery().replace(/^&/, '?')}`, {headers:{'X-Admin-Key':adminKey}}),
+      fetch(`${BASE}/webhooks/admin/subscriptions/events?limit=200${storeQuery()}`, {headers:{'X-Admin-Key':adminKey}}),
     ]);
     if (!repResp.ok) {
       document.getElementById('sub-kpis').innerHTML =
@@ -2372,6 +2408,7 @@ async function loadSubscriptions() {
     const rep = await repResp.json();
     const events = evResp.ok ? (await evResp.json()).events : [];
     _renderSubscriptions(rep, events);
+    _renderSubStoreScope(rep);
     _loadUnlocks();
     _loadAppleCloudUsers();
     _loadReturnVisits();
@@ -2385,7 +2422,7 @@ async function loadSubscriptions() {
 async function _loadUnlocks() {
   const kp = document.getElementById('unlock-kpis');
   try {
-    const resp = await fetch(`${BASE}/webhooks/admin/subscriptions/unlocks?days=365`, {headers:{'X-Admin-Key':adminKey}});
+    const resp = await fetch(`${BASE}/webhooks/admin/subscriptions/unlocks?days=365${storeQuery()}`, {headers:{'X-Admin-Key':adminKey}});
     if (!resp.ok) { kp.innerHTML = `<div class="card">Unlocks load failed (${esc(resp.status)})</div>`; return; }
     _renderUnlocks(await resp.json());
   } catch (e) { kp.innerHTML = '<div class="card">Unlocks load failed</div>'; }
@@ -2622,7 +2659,7 @@ function _renderSubscriberTruth(t) {
       <td>${r.is_anonymous
         ? `<span style="color:var(--text-dim)">Anonymous</span> <span style="color:var(--text-dim);font-size:11px">${esc((r.user_id || '').slice(0, 8))}</span>`
         : esc(r.email || (r.user_id || '').slice(0, 8))}${(r.linked_devices || 1) > 1 ? ` <span class="badge" title="One person, ${esc(r.linked_devices)} ${r.is_anonymous ? 'devices' : 'accounts'} (linked by a restore or sign-in)">${esc(r.linked_devices)} ${r.is_anonymous ? 'devices' : 'accounts'}</span>` : ''}</td>
-      <td>${esc(r.tier || '')}</td>
+      <td>${esc(r.tier || '')}${r.store && r.store !== 'apple' ? ` <span class="badge" title="Bought through ${esc(storeLabel(r.store))}">${esc(storeLabel(r.store))}</span>` : ''}</td>
       <td>${r.current_tier && r.current_tier !== r.tier
         ? `<span style="color:#d29922" title="Not on the plan's tier: no paid access">${esc(r.current_tier)}</span>`
         : esc(r.current_tier || '')}</td>
@@ -4754,11 +4791,24 @@ function appQuery() {
   return app ? `&app=${encodeURIComponent(app)}` : '';
 }
 
+// Selected store as a URL suffix ('' = every store), the store twin of
+// appQuery(). Only endpoints whose rows carry a store take it.
+function storeQuery() {
+  const store = document.getElementById('store')?.value || '';
+  return store ? `&store=${encodeURIComponent(store)}` : '';
+}
+function storeLabel(id) {
+  return (_STORES.find(s => s.id === id) || {}).label || id || 'App Store';
+}
+// A store change is a filter change, exactly like the app filter's.
+function applyStoreFilter() { refresh(true); }
+
 // --- App filter (checkbox dropdown) ----------------------------------------
 // Holistic by default: nothing checked in the list means every app, which is
 // the same thing an empty `app` param means server-side. Narrowing is always
 // the deliberate act.
 let _APPS = [];
+let _STORES = [];
 let _DEFAULT_APP = 'shouldersurf';  // replaced by /admin/apps default_app on login
 
 // Display name for an app id, from the same /admin/apps registry the filter
@@ -4784,9 +4834,15 @@ function appOrder(ids) {
 // Synchronous on purpose: login() calls refresh() right after, and
 // refresh() reads the #app value this sets, so there must be no await
 // between the two.
-function loadAppFilter(apps, defaultApp) {
+function loadAppFilter(apps, defaultApp, stores) {
   _APPS = apps || [];
   if (defaultApp) _DEFAULT_APP = defaultApp;
+  // The store list rides in the same body. An older server sends none, and
+  // then the only store there is is Apple's.
+  _STORES = (stores && stores.length) ? stores : [{id: 'apple', label: 'App Store'}];
+  const storeSel = document.getElementById('store');
+  if (storeSel) storeSel.innerHTML = '<option value="">All stores</option>' +
+    _STORES.map(s => `<option value="${esc(s.id)}">${esc(s.label || s.id)}</option>`).join('');
   const list = document.getElementById('app-filter-list');
   if (!list) return;
   list.innerHTML = _APPS.map(a => `

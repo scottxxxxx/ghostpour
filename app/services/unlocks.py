@@ -211,18 +211,21 @@ async def find_user(db: aiosqlite.Connection, *, transaction_id: str | None,
 
 
 
-async def report(db: aiosqlite.Connection, days: int = 365) -> dict:
+async def report(db: aiosqlite.Connection, days: int = 365, stores: tuple[str, ...] = ()) -> dict:
     """One-time unlock purchases for the dashboard (Scott, 2026-10-22): counts
     per product and environment, money by currency, and the newest rows.
     Money is Production only; Sandbox (TestFlight, review) is counted beside
     it, never inside it, as the subscription cards do."""
+    from app.services.admin_stores import store_clause
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    # `stores`: the dashboard's store filter (empty = every store).
+    where, params = await store_clause(db, "purchases", stores, "p")
     cur = await db.execute(
         "SELECT p.transaction_id, p.user_id, u.email, p.product_id, p.status, p.environment, "
         "p.purchased_at, p.recorded_at, p.revoked_at, p.revoke_reason, p.source, p.price_paid, p.currency "
         "FROM purchases p LEFT JOIN users u ON u.id = p.user_id "
-        "WHERE COALESCE(p.purchased_at, p.recorded_at) >= ? "
-        "ORDER BY COALESCE(p.purchased_at, p.recorded_at) DESC", (since,))
+        "WHERE COALESCE(p.purchased_at, p.recorded_at) >= ?" + where + " "
+        "ORDER BY COALESCE(p.purchased_at, p.recorded_at) DESC", (since, *params))
     cols = [c[0] for c in cur.description]
     rows = [dict(zip(cols, r)) for r in await cur.fetchall()]
     by_product: dict[str, dict] = {}
