@@ -388,13 +388,18 @@ async def _mint_token(cq_app: str, cq_secret: str) -> dict[str, str]:
                 )
         else:
             logger.warning("cq_token_error",
-                           extra={"error": str(e), "cq_app": cq_app, "status": status})
+                           extra={"error": str(e), "error_type": type(e).__name__,
+                                  "cq_app": cq_app, "status": status})
         return {"X-App-ID": cq_app}
     except Exception as e:
         # Timeout, connection refused, malformed body. Possibly transient, so
         # no cooldown: cooling these down would extend a blip into a minute of
         # degraded auth for no reason.
-        logger.warning("cq_token_error", extra={"error": str(e), "cq_app": cq_app})
+        # error_type too: an httpx timeout stringifies to "", so the
+        # message alone logged `error=` with nothing after it (QA on #1302).
+        logger.warning("cq_token_error", extra={"error": str(e),
+                                                "error_type": type(e).__name__,
+                                                "cq_app": cq_app})
         return {"X-App-ID": cq_app}
 
 

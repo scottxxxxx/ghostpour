@@ -97,3 +97,44 @@ def test_shutdown_cancels_a_prewarm_still_running(app_env, monkeypatch, _clean):
         return state
 
     assert asyncio.run(go()), "shutdown left the prewarm task running"
+
+
+def test_cancelling_the_prewarm_spares_a_mint_a_request_is_waiting_on(monkeypatch, _clean):
+    """QA on #1302: removing the shield in prewarm_tokens left every test
+    green. A live request shares the prewarm's mint through the single
+    flight, so shutdown (or anything else) cancelling the prewarm must not
+    cancel that mint out from under the request."""
+    monkeypatch.setattr(cq, "_cq_identity", lambda a=None: ("ghostpour", "s1"))
+    monkeypatch.setattr("app.routers.config.load_apps", lambda: {"apps": {}})
+    minted: list = []
+    _mock_cq(monkeypatch, minted, delay=0.3)
+
+    async def go():
+        prewarm = asyncio.ensure_future(cq.prewarm_tokens())
+        await asyncio.sleep(0.05)                       # its mint is in flight
+        waiting = cq._start_mint("ghostpour", "s1")     # a request joins it
+        prewarm.cancel()
+        await asyncio.gather(prewarm, return_exceptions=True)
+        await asyncio.wait({waiting}, timeout=2)
+        return waiting
+
+    waiting = asyncio.run(go())
+    assert minted == ["ghostpour"], minted
+    assert not waiting.cancelled(), "cancelling the prewarm cancelled the shared mint"
+    assert "ghostpour" in cq._tokens
+
+
+def test_a_timeout_logs_its_type_not_an_empty_error(monkeypatch, _clean, caplog):
+    """An httpx timeout stringifies to "", so `cq_token_error error=` said
+    nothing. The record now carries the exception type."""
+    import logging
+
+    async def handler(request):
+        raise httpx.ReadTimeout("")
+    monkeypatch.setattr(cq, "_client", httpx.AsyncClient(
+        base_url="http://cq.test", transport=httpx.MockTransport(handler)))
+    with caplog.at_level(logging.WARNING, logger=cq.logger.name):
+        asyncio.run(cq._mint_token("ghostpour", "s1"))
+    recs = [r for r in caplog.records if r.getMessage() == "cq_token_error"]
+    assert recs, [r.getMessage() for r in caplog.records]
+    assert recs[0].error_type == "ReadTimeout", vars(recs[0])
