@@ -207,6 +207,19 @@ async def lifespan(app: FastAPI):
     except Exception as _e:  # noqa: BLE001 — an audit must never block boot
         logging.getLogger("app.main").warning(
             "uncapped_reachable_audit failed (non-fatal): %s", _e)
+    # An app that asks to leave the shared meter with a shape no gate runs,
+    # or with no cap (QA r6 on #1347). Reachable or not: the config is wrong.
+    try:
+        from app.routers.config import load_apps as _load_apps_for_shapes
+        from app.services.app_budget import audit_budget_shapes
+        for _v in audit_budget_shapes(app.state.remote_configs, _load_apps_for_shapes()):
+            logging.getLogger("app.main").error(
+                "APP_BUDGET_SHAPE_UNCAPPED app=%s problem=%s shape=%r: apps.yml asks "
+                "this app to meter itself (own_account_meter) but no gate would cap "
+                "it. Fix its budget block.", _v["app_id"], _v["problem"], _v["shape"])
+    except Exception as _e:  # noqa: BLE001 (an audit must never block boot)
+        logging.getLogger("app.main").warning(
+            "budget_shape_audit failed (non-fatal): %s", _e)
 
     # CQ is configured but the DEFAULT identity has no app id. Only a
     # dropped env var gets here (the code default is deliberately empty,
