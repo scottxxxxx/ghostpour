@@ -6139,12 +6139,19 @@ async def _handle_stream(
                 exc.status_code, code, str(msg)[:200],
             )
 
-            error_data = json.dumps({
+            _err_event = {
                 "type": "error",
                 "code": code,
                 "http_status": exc.status_code,
                 "text": msg,
-            })
+            }
+            from app.services.anthropic_or_fallback import provider_refused
+            if provider_refused(exc):
+                # Additive. The provider refused the request itself, so a
+                # resend gets the same refusal; tell the client not to
+                # offer a retry. Absent on every other error, as before.
+                _err_event["retryable"] = False
+            error_data = json.dumps(_err_event)
             yield f"data: {error_data}\n\n"
             return
 
