@@ -1952,16 +1952,24 @@ async def dashboard(
 #
 # * `client_disconnect` (the user left a stream before it finished) is NOT
 #   an error of ours or the provider's: counted on its own as `abandoned`.
-# * A RESOLVED retry, any status ending `_retry` (envelope_retry and the
-#   N-400 guard retries checkpoint_, oath_modification_, closing_while_open_
-#   and date_inversion_retry), is NOT an error: it is the good second call
-#   of a turn the user got fine. Counted on its own as `retried`.
+# * A row whose status ends `_retry` is NOT an error: `retried` counts calls
+#   that were retried. Two shapes write it, and they are not the same call
+#   (read in chat.py, 2026-12-08):
+#     - envelope_retry is the DISCARDED FIRST call, logged before the retry
+#       runs and whether or not the retry then works. A retry that works
+#       becomes the turn's answer and is logged as `success`; one that does
+#       not is logged as `envelope_retry_failed`.
+#     - The N-400 guard retries (checkpoint_, oath_modification_,
+#       closing_while_open_, date_inversion_retry; `_log_guard_retry`) are
+#       the RETRY's own row, written when it resolved. The first call was
+#       already logged as `success` at step 9.
 # * Everything else that is not a success IS an error: error, timeout,
 #   rate_limited, and every `*_retry_failed`.
 #
 # An error RATE is errors over the rows that stand for a turn's outcome:
-# all rows minus abandons minus resolved retries (a retry row is a second
-# call inside a turn, so it is not a turn of its own).
+# all rows minus abandons minus `_retry` rows. In both shapes the turn
+# already has its outcome row elsewhere, so a `_retry` row is an extra call
+# inside a turn, not a turn of its own.
 ABANDONED_STATUS = "client_disconnect"
 RETRIED_SUFFIX = "_retry"
 
