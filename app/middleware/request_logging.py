@@ -233,6 +233,10 @@ class StreamingBypassMiddleware:
             if hdr_name == b"x-app-id":
                 app_id = hdr_val.decode("latin-1")
                 break
+        # Normalised once, here, so no consumer can compare a raw spelling
+        # (QA D4: "TechRehearsal" skipped the TR cap). See normalize_app_id.
+        from app.request_context import normalize_app_id
+        app_id = normalize_app_id(app_id)
 
         if "state" not in scope:
             scope["state"] = {}
