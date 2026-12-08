@@ -147,6 +147,14 @@ async def _unlink_staged_files(
     removed = 0
     cursor = await db.execute(sql, params)
     for row in await cursor.fetchall():
+        if table == "meeting_shares":
+            # The archive AND its sidecars (page audio, unfurl card), found
+            # by globbing beside storage_path, so this runs before the row
+            # goes (QA round 4: only the archive went, the meeting audio
+            # stayed on disk with no row left to find it).
+            from app.services.meeting_shares import remove_share_files
+            removed += remove_share_files(row["storage_path"])
+            continue
         try:
             pathlib.Path(row["storage_path"]).unlink(missing_ok=True)
             removed += 1
@@ -172,20 +180,32 @@ async def delete_user_data(
     """
     counts: dict[str, int] = {}
 
+    # Decided up front, because it decides the scope of everything below.
+    # When this delete takes the account's last app, the account itself
+    # goes, and then nothing of the user's may survive under ANY app tag:
+    # QA round 4 found a share stored as app_id 'unknown' still serving
+    # its public page, NULL-app usage_log rows and refresh tokens left
+    # behind, all because the deletes below were scoped to the deleting
+    # app even when the account was going. So an account-removing delete
+    # runs unscoped (user_id only), files included.
+    account_removed = app_id is None or not await remaining_apps(
+        db, user_id, excluding=app_id)
+    scope = None if account_removed else app_id
+
     # FIRST, while usage_log still holds it: an anonymous allowance app's spend
     # survives the delete as one number per install (Scott, 2026-10-08), or a
     # delete would reset the caps. In this transaction, so a failed purge
     # rolls the carry back with it.
     from app.services.anonymous_budget import carry_spend_before_delete
-    counts["spend_carried_apps"] = len(await carry_spend_before_delete(db, user_id, app_id))
+    counts["spend_carried_apps"] = len(await carry_spend_before_delete(db, user_id, scope))
 
     counts["generated_files_disk"] = await _unlink_staged_files(
-        db, user_id, app_id)
+        db, user_id, scope)
     counts["meeting_shares_disk"] = await _unlink_staged_files(
-        db, user_id, app_id, table="meeting_shares")
+        db, user_id, scope, table="meeting_shares")
 
     for table in APP_SCOPED_TABLES:
-        if app_id is None:
+        if scope is None:
             cur = await db.execute(
                 f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
         # NOTE: sessions predating the app_id column are unattributed, and
@@ -201,7 +221,7 @@ async def delete_user_data(
                 (user_id, app_id))
         counts[table] = cur.rowcount
 
-    owned = (APP_OWNED_TABLES.get(app_id, []) if app_id is not None
+    owned = (APP_OWNED_TABLES.get(app_id, []) if scope is not None
              else [t for ts in APP_OWNED_TABLES.values() for t in ts])
     for table in owned:
         cur = await db.execute(
@@ -215,7 +235,6 @@ async def delete_user_data(
         counts["user_apps"] = cur.rowcount
 
     survivors = await remaining_apps(db, user_id)
-    account_removed = app_id is None or not survivors
 
     if account_removed:
         for table in ACCOUNT_TABLES:

@@ -855,13 +855,10 @@ async def verify_receipt(
     # inference from the offer it describes.
     _signed_offer = identity.verified and bool(identity.money)
     if _signed_offer:
-        from app.services import app_entitlements as _ent_trial
-        # An introductory offer at price 0 is a trial even when the discount
-        # type is missing (qa-backend on #1288): Apple's offerType 1 with
-        # nothing charged cannot be a paid period.
-        is_trial = _ent_trial.is_trial(identity.money) or (
-            identity.money.get("offer_type") == 1
-            and identity.money.get("price_paid") == 0)
+        from app.services.subscriptions import is_signed_trial
+        is_trial = is_signed_trial(identity.money.get("offer_type"),
+                                   identity.money.get("offer_discount_type"),
+                                   identity.money.get("price_paid"))
         if body.is_trial is not None and bool(body.is_trial) != is_trial:
             logger.warning(
                 "verify-receipt: client is_trial=%s disagrees with Apple's signed offer "
@@ -1187,7 +1184,8 @@ async def _apple_signed_trial(db: aiosqlite.Connection, user_id: str,
     offer_type, discount, price = row[0], row[1], row[2]
     if offer_type is None and price is None:
         return None
-    return offer_type == 1 and ((discount or "").upper() == "FREE_TRIAL" or price == 0)
+    from app.services.subscriptions import is_signed_trial
+    return is_signed_trial(offer_type, discount, price)
 
 
 class SyncSubscriptionRequest(BaseModel):
@@ -1990,29 +1988,30 @@ async def _chat_impl(
     # the connection AND from the form). Stamped here, overwriting anything
     # the client sent under these keys, and persisted by log_usage. Country,
     # region and city only; the raw IP is never stored.
-    from app.services.usage_tracker import COUNTRY_ONLY_APPS, PLACE_APPS
-    if app_id in COUNTRY_ONLY_APPS:
+    from app.services.app_registry import country_only_geo_apps
+    from app.services.usage_tracker import PLACE_APPS
+    if app_id in country_only_geo_apps():
         # Country only, from the connection. Region and city are cleared too,
         # so nothing a client sends under those keys can ride along.
-        from app.routers.telemetry import _client_ip
+        from app.services.client_ip import client_ip
         from app.services import geoip
         if body.metadata is None:
             body.metadata = {}
-        body.metadata["geo_country"] = (geoip.lookup(_client_ip(request)) or {}).get("country")
+        body.metadata["geo_country"] = (geoip.lookup(client_ip(request)) or {}).get("country")
         body.metadata.pop("geo_region", None)
         body.metadata.pop("geo_city", None)
     elif app_id in PLACE_APPS:
-        from app.routers.telemetry import _client_ip
+        from app.services.client_ip import client_ip
         from app.services import geoip
         if body.metadata is None:
             body.metadata = {}
-        _geo = geoip.lookup(_client_ip(request)) or {}
+        _geo = geoip.lookup(client_ip(request)) or {}
         body.metadata["geo_country"] = _geo.get("country")
         body.metadata["geo_region"] = _geo.get("region")
         body.metadata["geo_city"] = _geo.get("city")
         # The per-IP allowance key (Scott, 2026-10-19), hashed, IPv6 by /64.
         from app.services.anonymous_budget import network_key
-        body.metadata["ip_key"] = network_key(_client_ip(request))
+        body.metadata["ip_key"] = network_key(client_ip(request))
 
     # PRE-FLIGHT STOPWATCH. Everything between here and the first SSE byte is
     # silence on the user's phone.
@@ -2229,10 +2228,20 @@ async def _chat_impl(
     # TR's plan is the server-side row (app_entitlements, 2026-11-30):
     # paid, free, or none for an anonymous account with no plan. The
     # X-TR-Entitlement header is ignored. None for every other app.
-    _tr_plan: str | None = None
-    if app_id == "techrehearsal":
+    #
+    # The plan itself is read for every app whose apps.yml budget is
+    # entitlement-shaped (TR, and any app configured the same way, 2026-12-08),
+    # because gate 5.6 below caps those calls by plan. The interview
+    # reference is TR's feature, so only TR's plan is offered to it: every
+    # other app answers it exactly as before.
+    from app.routers.config import load_apps as _load_apps_plan
+    from app.services import tr_budget as _ent_budget
+    _entitlement_app = _ent_budget.is_entitlement_app(_load_apps_plan(), app_id)
+    _app_plan: str | None = None
+    if _entitlement_app:
         from app.services import app_entitlements as _tr_ent
-        _tr_plan = await _tr_ent.plan_for(db, user, app_id)
+        _app_plan = await _tr_ent.plan_for(db, user, app_id)
+    _tr_plan: str | None = _app_plan if app_id == "techrehearsal" else None
     from app.services import tr_interview_reference as _tr_ref
     _ref_refusal = _tr_ref.refusal(body.get_meta("call_type"), body.get_meta("scenario"),
                                    _tr_plan)
@@ -2715,9 +2724,11 @@ async def _chat_impl(
     # this route already says "the SS allowance does not apply": the gate
     # below skips, and the X-Allocation and X-Monthly headers (which describe
     # the SS allowance, never TR's) are not sent on a TR response.
+    # Since 2026-12-08 this is every app with an entitlement-shaped budget,
+    # not TR by name; the same rule, read from apps.yml.
     from app.services import tr_budget as _tr_budget_pre
-    if app_id == "techrehearsal" and (
-            _tr_budget_pre.tr_budget_config(_load_apps_anon()) or {}).get("enabled"):
+    if _entitlement_app and (
+            _tr_budget_pre.tr_budget_config(_load_apps_anon(), app_id) or {}).get("enabled"):
         effective_limit = -1
 
     # 5.6. Pre-call gates — block before any LLM tokens are spent.
@@ -2877,19 +2888,23 @@ async def _chat_impl(
     # until apps.techrehearsal.budget.enabled is true (and the marginal-cost
     # estimate fails open when pricing/model isn't resolvable — the
     # already-over-cap check still fires).
-    if app_id == "techrehearsal":
+    #
+    # Any app whose apps.yml budget is entitlement-shaped runs this gate
+    # (2026-12-08); before that it was TR by name, and a second app with the
+    # same budget block left the shared meter uncapped.
+    if _entitlement_app:
         from app.routers.config import load_apps
         from app.services import tr_budget
-        _tr_budget_cfg = tr_budget.tr_budget_config(load_apps())
+        _tr_budget_cfg = tr_budget.tr_budget_config(load_apps(), app_id)
         if _tr_budget_cfg and _tr_budget_cfg.get("enabled"):
             from app.services import app_entitlements as _tr_ent_gate
-            if _tr_plan == _tr_ent_gate.NONE:
+            if _app_plan == _tr_ent_gate.NONE:
                 # Anonymous with no plan: nothing until a purchase binds one
                 # or the person signs in. Refused before anything is spent.
                 logger.info("tr_plan_required user=%s", user.id)
                 return JSONResponse(status_code=200, content=_tr_ent_gate.plan_required_envelope(
                     request.app.state.remote_configs, app_id, body.model, body.provider))
-            _entitlement = _tr_plan
+            _entitlement = _app_plan
             _tr_estimate = None
             if pricing.is_loaded:
                 _tr_estimate = estimate_call_cost_usd(
@@ -2900,7 +2915,7 @@ async def _chat_impl(
                     max_output_tokens=body.max_tokens,
                 )
             _tr_block, _tr_info = await tr_budget.would_exceed_tr_budget(
-                db, user.id, _entitlement, _tr_estimate, _tr_budget_cfg,
+                db, user.id, _entitlement, _tr_estimate, _tr_budget_cfg, app_id,
             )
             if _tr_block:
                 logger.info(
@@ -2927,12 +2942,12 @@ async def _chat_impl(
                     "ai_tier": _tier_to_ai_tier_lazy(user.effective_tier),
                     "feature_state": {
                         "feature": "chat",
-                        "app": "techrehearsal",
+                        "app": app_id,
                         "entitlement": _tr_info["entitlement"],
                         "budget_exhausted": True,
                         "resets_at": tr_budget.month_reset_iso(),
                         "cta": tr_budget.exhausted_copy(
-                            request.app.state.remote_configs, _tr_info["entitlement"]),
+                            request.app.state.remote_configs, _tr_info["entitlement"], app_id),
                     },
                 })
 

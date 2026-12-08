@@ -51,6 +51,7 @@ logger = logging.getLogger("ghostpour.app_budget")
 # tier never reaches GP needs.
 SHAPE_FLAT = "flat"
 SHAPE_ENTITLEMENT = "entitlement"
+KNOWN_SHAPES = (SHAPE_FLAT, SHAPE_ENTITLEMENT)
 
 
 def app_entry(apps_registry: dict, app_id: str | None) -> dict:
@@ -70,9 +71,16 @@ def meters_on_its_own(apps_registry: dict, app_id: str | None) -> bool:
     Requires BOTH `enabled` and `own_account_meter`, so an app cannot leave
     the shared meter by declaring an intention. It leaves by having a cap
     that actually runs.
+
+    It also requires a SHAPE this code runs a gate for (QA r6 on #1347): a
+    missing or misspelled shape ("Entitlement", "entitlment") matches no
+    gate, so leaving the shared meter on it was uncapped spend with no alarm.
+    An unknown shape now stays on the shared meter (fail closed), and
+    `audit_budget_shapes` names it at startup.
     """
     cfg = budget_config(apps_registry, app_id)
-    return bool(cfg.get("enabled")) and bool(cfg.get("own_account_meter"))
+    return (bool(cfg.get("enabled")) and bool(cfg.get("own_account_meter"))
+            and cfg.get("shape") in KNOWN_SHAPES)
 
 
 def flat_cap_usd(remote_configs: dict | None, apps_registry: dict,
@@ -151,8 +159,8 @@ def audit_uncapped_reachable_apps(
 
     Returns one entry per violating app. Empty is the healthy state.
     """
-    from app.models.user import ANONYMOUS_APPS
     from app.services import anonymous_budget
+    from app.services.app_registry import anonymous_apps
 
     allowed = {b.strip() for b in (apple_bundle_id or "").split(",") if b.strip()}
 
@@ -171,7 +179,7 @@ def audit_uncapped_reachable_apps(
         # the first, so opening the second would have served a -1 cap to
         # strangers while this function reported the healthy state.
         via_bundle = bool(bundle_id) and bundle_id in allowed
-        via_anonymous = app_id in ANONYMOUS_APPS
+        via_anonymous = app_id in anonymous_apps()
         if not via_bundle and not via_anonymous:
             continue
         cfg = budget_config(apps_registry, app_id)
@@ -193,6 +201,49 @@ def audit_uncapped_reachable_apps(
             "own_account_meter": bool(cfg.get("own_account_meter")),
         })
     return found
+
+
+def audit_budget_shapes(remote_configs: dict | None, apps_registry: dict) -> list[dict]:
+    """Apps that ASK to leave the shared meter (`enabled` and
+    `own_account_meter`) but have no gate that would cap them (QA r6 on
+    #1347). One entry per app, logged at ERROR at startup:
+
+      unrecognised_shape  `shape` is missing or not one this code runs. The
+                          app stays on the shared meter (meters_on_its_own
+                          fails closed), so it is metered as Shoulder Surf,
+                          which is not what its config meant.
+      no_cap              entitlement shape with no bounded cap for any plan,
+                          or flat shape with no readable value at all. An
+                          explicit flat -1 is a deliberate "unlimited" and is
+                          the reachability audit's business, not this one's.
+
+    Empty is the healthy state, and it is today's state for every app in
+    config/apps.yml."""
+    out: list[dict] = []
+    for app_id, entry in ((apps_registry or {}).get("apps") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        cfg = budget_config(apps_registry, app_id)
+        if not (cfg.get("enabled") and cfg.get("own_account_meter")):
+            continue
+        shape = cfg.get("shape")
+        if shape not in KNOWN_SHAPES:
+            out.append({"app_id": app_id, "problem": "unrecognised_shape", "shape": shape})
+            continue
+        if shape == SHAPE_ENTITLEMENT:
+            caps = cfg.get("monthly_cost_limit_usd")
+            bounded = [v for v in (caps.values() if isinstance(caps, dict) else ())
+                       if isinstance(v, (int, float)) and v != -1]
+            if not bounded:
+                out.append({"app_id": app_id, "problem": "no_cap", "shape": shape})
+        else:
+            served = None
+            slug = cfg.get("config_slug")
+            if slug and isinstance((remote_configs or {}).get(slug), dict):
+                served = remote_configs[slug].get("monthly_cost_limit_usd")
+            if served is None and cfg.get("monthly_cost_limit_usd") is None:
+                out.append({"app_id": app_id, "problem": "no_cap", "shape": shape})
+    return out
 
 
 async def report_uncapped_reachable(

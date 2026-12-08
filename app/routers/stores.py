@@ -3,7 +3,8 @@
     POST /v1/stores/{store}/verify         a signed-in client asks us to verify
                                            a purchase it just made or restored
     POST /v1/stores/{store}/notifications  the store's server-to-server push
-                                           (Google RTDN via Pub/Sub)
+                                           (Google RTDN via Pub/Sub, Amazon
+                                           RTN via SNS)
     GET  /webhooks/admin/stores            per-store configured / disabled
 
 Apple is NOT served here: /v1/verify-receipt and /v1/apple-notifications are
@@ -171,7 +172,9 @@ async def store_notification(
                 store=provider.store, token=note.purchase_id, app_ref=note.app_ref,
                 product_id=note.product_id, kind=note.kind, account_ref=note.account_ref))
         except stores.StoreError as e:
-            if e.reason not in ("not_found", "invalid_purchase"):
+            # The store says the purchase is gone (Amazon 410 means "treat it
+            # as canceled"): carry on with no purchase, which ends the plan.
+            if e.reason not in ("not_found", "invalid_purchase", "receipt_canceled"):
                 logger.warning("store_notification_reread_failed store=%s reason=%s",
                                provider.store, e.reason)
                 return JSONResponse(status_code=503, content={

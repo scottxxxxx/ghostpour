@@ -23,7 +23,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from app.database import get_db
-from app.routers.telemetry import _client_ip, _ip_hash
+from app.routers.telemetry import _ip_hash
+from app.services.client_ip import client_ip
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -59,7 +60,7 @@ async def download(platform: str, request: Request, arch: str | None = None,
     if not url:
         raise HTTPException(status_code=404, detail={"code": "not_found",
                                                      "message": "No download for that platform yet"})
-    ip = _client_ip(request)
+    ip = client_ip(request)
     ip_h = _ip_hash(ip)
     allowed = True
     if ip_h:

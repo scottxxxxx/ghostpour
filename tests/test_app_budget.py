@@ -596,3 +596,33 @@ async def test_the_route_still_serves_the_uncapped_unreachable_lane(
     finally:
         client.app.state.remote_configs = prev
     assert r.status_code != 503, r.text
+
+
+# QA r6 on #1347: a budget that asks to leave the shared meter with a shape
+# no gate runs stays ON the meter, and the startup audit names it.
+@pytest.mark.parametrize("shape,stays_on_meter,problem", [
+    ("entitlement", False, None), ("flat", False, None),
+    (None, True, "unrecognised_shape"), ("Entitlement", True, "unrecognised_shape"),
+    ("entitlment", True, "unrecognised_shape"), ("per_plan", True, "unrecognised_shape"),
+])
+def test_an_unknown_budget_shape_fails_closed_and_is_audited(shape, stays_on_meter, problem):
+    budget = {"enabled": True, "own_account_meter": True,
+              "monthly_cost_limit_usd": {"free": 5.0, "paid": 25.0} if shape != "flat" else 3.0}
+    if shape is not None:
+        budget["shape"] = shape
+    reg = {"apps": {"demo2": {"dir": "demo2", "budget": budget}}}
+    assert app_budget.meters_on_its_own(reg, "demo2") is (not stays_on_meter)
+    found = app_budget.audit_budget_shapes({}, reg)
+    assert [v["problem"] for v in found] == ([problem] if problem else [])
+
+
+def test_an_entitlement_budget_with_no_bounded_cap_is_audited():
+    reg = {"apps": {"demo2": {"dir": "demo2", "budget": {
+        "enabled": True, "own_account_meter": True, "shape": "entitlement",
+        "monthly_cost_limit_usd": {"free": -1, "paid": -1}}}}}
+    assert [v["problem"] for v in app_budget.audit_budget_shapes({}, reg)] == ["no_cap"]
+
+
+def test_the_real_apps_yml_passes_the_shape_audit():
+    from app.routers.config import load_apps
+    assert app_budget.audit_budget_shapes({}, load_apps(force=True)) == []

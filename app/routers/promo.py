@@ -555,8 +555,9 @@ def _dispense_allowed(request) -> bool:
     """False when this IP has used up its offer-code dispenses this minute."""
     if request is None:
         return True
-    from app.routers.telemetry import _client_ip, _ip_hash
-    ip_h = _ip_hash(_client_ip(request))
+    from app.routers.telemetry import _ip_hash
+    from app.services.client_ip import client_ip
+    ip_h = _ip_hash(client_ip(request))
     if not ip_h:
         return True
     allowed, _retry = request.app.state.rate_limiter.check(

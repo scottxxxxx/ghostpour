@@ -106,7 +106,8 @@ def n400_place_columns(request: ChatRequest, app_id: str | None) -> tuple:
     geo_* values are not the client's: the chat router stamps them from the
     request IP after discarding anything the client sent under those keys.
     """
-    if app_id in COUNTRY_ONLY_APPS:
+    from app.services.app_registry import country_only_geo_apps
+    if app_id in country_only_geo_apps():
         return (None, None, _short_text(request.get_meta("geo_country"), 8),
                 None, None, None, None)
     if app_id not in _N400_PLACE_APPS:

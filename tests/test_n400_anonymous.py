@@ -181,14 +181,14 @@ def _apps():
 
 
 def test_the_audit_flags_an_anonymous_app_with_no_cap():
-    with patch("app.models.user.ANONYMOUS_APPS", frozenset({"shouldersurf", "n400"})):
+    with patch("app.services.app_registry.anonymous_apps", lambda: frozenset({"shouldersurf", "n400"})):
         found = app_budget.audit_uncapped_reachable_apps(
             {"n400/budget": {"monthly_cost_limit_usd": -1}}, _apps(), "")
     assert [(v["app_id"], v["reachable_via"]) for v in found] == [("n400", "anonymous")]
 
 
 def test_the_audit_accepts_an_anonymous_app_whose_anonymous_cap_runs():
-    with patch("app.models.user.ANONYMOUS_APPS", frozenset({"shouldersurf", "n400"})):
+    with patch("app.services.app_registry.anonymous_apps", lambda: frozenset({"shouldersurf", "n400"})):
         found = app_budget.audit_uncapped_reachable_apps(
             {"n400/budget": {"monthly_cost_limit_usd": -1, "anonymous": ANON_DOC}}, _apps(), "")
     assert found == []
@@ -205,7 +205,7 @@ def test_the_anonymous_cap_does_not_excuse_the_bundle_door():
 def test_the_route_refuses_n400_when_the_anonymous_door_has_no_cap(client, tmp_db_path):
     _insert_user(tmp_db_path, user_id="harness2", tier="automation", monthly_limit=10.0)
     h = {"Authorization": f"Bearer {_token('harness2', 'n400')}"}
-    with patch("app.models.user.ANONYMOUS_APPS", frozenset({"shouldersurf", "n400"})), \
+    with patch("app.services.app_registry.anonymous_apps", lambda: frozenset({"shouldersurf", "n400"})), \
             _served(client, anonymous=None):
         r = _chat(client, h)
     assert r.status_code == 503 and r.json()["detail"]["code"] == "app_spend_gate_misconfigured"
@@ -301,8 +301,7 @@ def test_a_legacy_session_reaches_n400_only_if_the_account_belongs_to_it(client,
 # --- 4. push, and the namespaced anonymous sub -----------------------------------
 
 def test_n400_mints_are_not_pushed_and_shouldersurf_mints_are(client):
-    with patch("app.routers.auth.ANONYMOUS_APPS", frozenset({"shouldersurf", "n400"})), \
-            patch("app.services.new_user_push.schedule") as sched:
+    with patch("app.services.new_user_push.schedule") as sched:
         assert client.post("/auth/anonymous", json={"install_id": str(uuid.uuid4())},
                            headers=N400).status_code == 200
         assert sched.call_count == 0

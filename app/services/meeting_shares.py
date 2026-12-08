@@ -14,6 +14,7 @@ log share_id only.
 """
 from __future__ import annotations
 
+import glob
 import logging
 import os
 import re
@@ -295,14 +296,43 @@ async def count_view(db: aiosqlite.Connection, share_id: str) -> None:
     await db.commit()
 
 
+def sidecars_of(storage_path: str) -> list[Path]:
+    """Every file derived from a share's archive, which all sit beside it as
+    `<archive>.<suffix>`: the page player's audio (`.audio{n}.m4a`), the
+    unfurl card (`.card.v{N}.png`) and the `.part`/temp files their writers
+    leave if they die mid-write. Globbed broadly on purpose: anything named
+    after the archive is the meeting's content or derived from it, and a
+    new derived file must not need a new delete rule to go with the share."""
+    if not storage_path:
+        return []
+    sp = Path(storage_path)
+    return [p for p in sp.parent.glob(glob.escape(sp.name) + ".*") if p.is_file()]
+
+
+def remove_share_files(storage_path: str) -> int:
+    """Unlink a share's archive and every sidecar beside it. Returns how many
+    files went. Must run BEFORE anything blanks or deletes `storage_path`:
+    the sidecars are found only by globbing beside it (QA round 4: revoke
+    blanked it first, so purge could never find the audio again)."""
+    if not storage_path:
+        return 0
+    removed = 0
+    for path in [Path(storage_path), *sidecars_of(storage_path)]:
+        try:
+            if path.exists():
+                path.unlink(missing_ok=True)
+                removed += 1
+        except OSError as e:
+            logger.warning("meeting_share: could not delete %s: %s", path, e)
+    return removed
+
+
 async def revoke(db: aiosqlite.Connection, share_id: str) -> None:
     row = await share_by_id(db, share_id)
     if row is None:
         return
-    try:
-        Path(row["storage_path"]).unlink(missing_ok=True)
-    except OSError as e:
-        logger.warning("meeting_share revoke: could not delete %s: %s", row["storage_path"], e)
+    # Archive AND sidecars, before storage_path is blanked below.
+    remove_share_files(row["storage_path"])
     await db.execute("UPDATE meeting_shares SET revoked_at = ?, storage_path = '' WHERE id = ?",
                      (_now().isoformat(), share_id))
     await db.commit()
@@ -316,18 +346,11 @@ async def purge_expired(db: aiosqlite.Connection) -> int:
         "SELECT id, storage_path FROM meeting_shares WHERE expires_at <= ? OR revoked_at IS NOT NULL",
         (_now().isoformat(),))).fetchall()
     for r in rows:
-        if r["storage_path"]:
-            try:
-                Path(r["storage_path"]).unlink(missing_ok=True)
-                # Audio sidecars (`<archive>.audio{n}.m4a`) extracted for the
-                # page player die with the share, never outliving the bytes.
-                sp = Path(r["storage_path"])
-                for side in sp.parent.glob(sp.name + ".audio*.m4a"):
-                    side.unlink(missing_ok=True)
-                for side in sp.parent.glob(sp.name + ".card*.png"):
-                    side.unlink(missing_ok=True)
-            except OSError as e:
-                logger.warning("meeting_share purge: could not delete %s: %s", r["storage_path"], e)
+        # Audio sidecars and the card die with the share, never outliving
+        # the bytes. A row revoked before 2026-12-08 has storage_path ''
+        # and its sidecars are already orphaned; find_orphan_sidecars
+        # (app/services/share_orphans.py) counts those.
+        remove_share_files(r["storage_path"])
     if rows:
         await db.execute("DELETE FROM meeting_shares WHERE id IN (%s)" % ",".join("?" * len(rows)),
                          [r["id"] for r in rows])
