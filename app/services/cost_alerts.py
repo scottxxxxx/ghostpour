@@ -12,6 +12,8 @@ still-climbing whale re-fires occasionally, which is intended.
 
 import asyncio
 import logging
+import time
+from datetime import datetime, timezone
 
 import aiosqlite
 
@@ -48,11 +50,45 @@ TOP_CALL_TYPES_SQL = (
 
 _LIVE: set[asyncio.Task] = set()
 
+# user_id -> (month "YYYY-MM", month-to-date cost, monotonic time it was read).
+#
+# Headroom memo (2026-12-08). The check opened a fresh SQLite connection
+# (a thread, by aiosqlite's design) and ran an aggregate for EVERY costed
+# request, although almost every user sits far below the threshold almost
+# all the time. Every cost lands through log_usage, which passes its cost
+# here, so the month-to-date total read last time plus the costs logged
+# since IS the current total: while that stays under the threshold there is
+# nothing to read. The memo is re-read from the ledger after
+# _HEADROOM_TTL_SECONDS, on a new month, on a changed threshold, and as soon
+# as the running total reaches the threshold, so an alert is never decided
+# from the memo, only skipped by it.
+_HEADROOM: dict[str, tuple[str, float, float]] = {}
+_HEADROOM_TTL_SECONDS = 600.0
 
-def check_whale_later(user_id: str) -> asyncio.Task:
+
+def _month() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def check_whale_later(user_id: str, cost: float | None = None) -> asyncio.Task | None:
     """Run the check after the request, on a connection of its own, because
     the request's connection (the streamed path's in particular) is closed
-    the moment the tail returns. The turn never waits for an alert."""
+    the moment the tail returns. The turn never waits for an alert.
+
+    With `cost` (the amount just logged), a user known to be under the
+    threshold is answered from the headroom memo and nothing runs; the
+    return is then None."""
+    if cost is not None:
+        memo = _HEADROOM.get(user_id)
+        threshold = float(get_settings().cost_alert_threshold_usd or 0)
+        if threshold <= 0:
+            return None
+        if (memo is not None and memo[0] == _month()
+                and time.monotonic() - memo[2] < _HEADROOM_TTL_SECONDS):
+            running = memo[1] + float(cost)
+            if running < threshold:
+                _HEADROOM[user_id] = (memo[0], running, memo[2])
+                return None
     task = asyncio.ensure_future(_check_whale_own_connection(user_id))
     _LIVE.add(task)
     task.add_done_callback(_LIVE.discard)
@@ -119,7 +155,9 @@ async def check_whale(db: aiosqlite.Connection, user_id: str) -> None:
         cursor = await db.execute(MONTH_COST_SQL, (user_id,))
         mtd_cost, month = await cursor.fetchone()
         if mtd_cost < threshold:
+            _HEADROOM[user_id] = (month, float(mtd_cost), time.monotonic())
             return
+        _HEADROOM.pop(user_id, None)
 
         cursor = await db.execute(
             "SELECT email, tier FROM users WHERE id = ?", (user_id,))

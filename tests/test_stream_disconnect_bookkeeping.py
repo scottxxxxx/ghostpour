@@ -356,3 +356,150 @@ def test_a_resend_while_the_answer_is_being_recorded_is_told_in_progress(
 
     assert len(calls) == 1, f"a resend inside the bookkeeping window ran the provider again ({len(calls)} calls)"
     assert b"turn_in_progress" in body2, body2[:300]
+
+
+def test_a_replayed_stream_carries_the_done_events_extras(client, free_user, mock_provider):
+    """A replayed turn must still show the action chip and the language the
+    live done event carried: the stored body gets the done event's extras
+    under the JSON path's key names, and never the raw request/response."""
+    client.app.state.remote_configs.setdefault("client-config", {})[
+        "native_actions"] = {"enabled": True, "kinds": ["reminders"]}
+    canned = mock_provider.canned_response
+    answer_text = "Here are your action items:\n1. Review HubSpot pipeline"
+    answer = canned.model_copy(update={"text": answer_text,
+                                       "raw_request_json": '{"secret": "prompt"}',
+                                       "raw_response_json": '{"secret": "reply"}'})
+    mock_provider.side_effect = [canned.model_copy(update={"text": json.dumps(
+        {"items": [{"title": "Review HubSpot pipeline", "due": None, "owner": None}]})})]
+    calls = []
+
+    async def fake_stream(_body):
+        calls.append(1)
+        yield {"type": "text", "text": answer_text, "done": False}
+        yield {"type": "text", "text": "", "done": True, "response": answer}
+
+    payload = {"provider": "anthropic", "model": _MODEL, "system_prompt": "s",
+               "user_content": "What are my action items?", "stream": True,
+               "turn_id": "turn-extras-1",
+               "metadata": {"prompt_mode": "PostMeetingChat", "call_type": "query"}}
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: fake_stream(b)):
+        r1 = client.post("/v1/chat", headers=free_user["headers"], json=payload)
+        r2 = client.post("/v1/chat", headers=free_user["headers"], json=payload)
+
+    done = [json.loads(line[len("data: "):]) for line in r1.text.split("\n")
+            if line.startswith("data: ") and '"done"' in line][-1]
+    assert done.get("native_action"), done
+    replay = r2.json()
+    assert len(calls) == 1 and replay["replayed"] is True
+    assert replay["text"] == answer_text
+    assert replay.get("native_action") == done["native_action"], replay
+    assert "output_language" in done and replay.get("output_language") == done["output_language"]
+    assert "raw_request_json" not in replay and "raw_response_json" not in replay
+
+
+# --- Round 2 gap tests (2026-12-08) -------------------------------------------
+
+def test_a_disconnect_after_the_done_event_but_before_the_bookkeeping_bills_once(
+        client_with_cq, free_user, tmp_db_path):
+    """The `except CancelledError` branch with the answer already in hand.
+
+    The adapter has sent its done event but has not ended its iterator yet
+    (here it hangs for 30 s after done), so the generator is still inside
+    the provider loop, with `final_response` set, when the client leaves.
+    That cancel must record the billed answer exactly as the normal road
+    does: one success row with its cost, the allowance charged, and the turn
+    FINISHED so a same-id resend replays instead of paying again."""
+    calls = []
+
+    async def done_then_hang(_b):
+        calls.append(1)
+        yield {"type": "text", "text": "Bob said ship it.", "done": False}
+        yield {"type": "text", "text": "", "done": True, "response": _resp("Bob said ship it.")}
+        await asyncio.sleep(30)
+
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: done_then_hang(b)):
+        t0 = time.monotonic()
+        _drive_and_disconnect(client_with_cq, free_user["headers"],
+                              _payload("turn-billed-cancel"), delay=0.3)
+        elapsed = time.monotonic() - t0
+        status = _wait_for(lambda: _turn_status(tmp_db_path, "turn-billed-cancel"))
+        rows = _wait_for(lambda: [r for r in _rows(tmp_db_path) if r[0] == "query"])
+        used = _wait_for(lambda: _monthly_used(tmp_db_path, "test-free-user") > 0)
+        r2 = client_with_cq.post("/v1/chat", headers=free_user["headers"],
+                                 json=_payload("turn-billed-cancel"))
+
+    assert elapsed < 20, "the request should end at the disconnect"
+    assert rows == [("query", "success", 0.001)], rows
+    assert used, "the billed answer never reached the allowance meter"
+    assert status == "done", status
+    assert len(calls) == 1, f"the resend ran the provider again ({len(calls)} calls)"
+    assert r2.json().get("replayed") is True
+
+
+def _stream_with(client, free_user, mock_provider, turn_id, **inject):
+    """Run one streamed turn with the given done-event extras injected at
+    `_handle_stream`'s own arguments (the upstream logic that decides them
+    is not what is under test here), then resend the same id. Returns
+    (live done event, live text, replay body)."""
+    import app.routers.chat as chat_mod
+    real = chat_mod._handle_stream
+
+    async def wrapped(*a, **kw):
+        a = list(a)
+        if "search_state" in inject:
+            a[13] = inject["search_state"]            # positional: search_state
+        if "teaser_state" in inject:
+            kw["teaser_state"] = inject["teaser_state"]
+        if "upsell_line" in inject:
+            kw["upsell_line"] = inject["upsell_line"]
+        return await real(*a, **kw)
+
+    answer = mock_provider.canned_response.model_copy(update={"text": "the answer"})
+
+    async def fake_stream(_b):
+        yield {"type": "text", "text": "the answer", "done": False}
+        yield {"type": "text", "text": "", "done": True, "response": answer}
+
+    payload = {"provider": "anthropic", "model": _MODEL, "system_prompt": "s",
+               "user_content": "What did Bob say?", "stream": True, "turn_id": turn_id,
+               "metadata": {"prompt_mode": "PostMeetingChat", "call_type": "query"}}
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: fake_stream(b)), \
+            patch.object(chat_mod, "_handle_stream", wrapped):
+        r1 = client.post("/v1/chat", headers=free_user["headers"], json=payload)
+        r2 = client.post("/v1/chat", headers=free_user["headers"], json=payload)
+    events = [json.loads(line[len("data: "):]) for line in r1.text.split("\n")
+              if line.startswith("data: ")]
+    done = [e for e in events if e.get("type") == "done"][-1]
+    text = "".join(e.get("text", "") for e in events if e.get("type") == "text")
+    return done, text, r2.json()
+
+
+def test_a_replay_carries_the_upsell_line(client, free_user, mock_provider):
+    done, text, replay = _stream_with(client, free_user, mock_provider, "turn-x-upsell",
+                                      upsell_line="Files are on the Pro plan.")
+    assert text == "the answer\n\nFiles are on the Pro plan.", text
+    assert replay["replayed"] is True
+    assert replay["text"] == text, replay["text"]
+
+
+def test_a_replay_carries_search_state(client, free_user, mock_provider):
+    state = {"cta": "upgrade", "remaining": 0}
+    done, _, replay = _stream_with(client, free_user, mock_provider, "turn-x-search",
+                                   search_state=state)
+    assert done["search_state"]["cta"] == "upgrade", done
+    assert replay["replayed"] is True
+    assert replay.get("search_state") == done["search_state"], replay
+    assert "feature_state" not in replay and replay["text"] == "the answer"
+
+
+def test_a_replay_carries_feature_state(client, free_user, mock_provider):
+    teaser = {"feature": "people", "state": "teaser", "cta": "Try People on Plus"}
+    done, _, replay = _stream_with(client, free_user, mock_provider, "turn-x-feature",
+                                   teaser_state=teaser)
+    assert done["feature_state"] == teaser, done
+    assert replay["replayed"] is True
+    assert replay.get("feature_state") == teaser, replay
+    assert "search_state" not in replay and replay["text"] == "the answer"
