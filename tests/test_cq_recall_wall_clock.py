@@ -26,14 +26,16 @@ from app.services import context_quilt as cq
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    for d in (cq._tokens, cq._auth_failures, cq._auth_strikes, cq._mint_inflight):
+    for d in (cq._tokens, cq._auth_failures, cq._auth_strikes, cq._mint_inflight,
+              cq._token_lifetimes):
         d.clear()
     monkeypatch.setattr(cq, "get_settings", lambda: SimpleNamespace(
         cq_base_url="http://cq.test", cq_recall_timeout_ms=200))
     monkeypatch.setattr(cq, "_debug_dump_recall", lambda *_a, **_k: None)
     monkeypatch.setattr(cq, "_cq_identity", lambda _a=None: ("cq-app", "s3cret"))
     yield
-    for d in (cq._tokens, cq._auth_failures, cq._auth_strikes, cq._mint_inflight):
+    for d in (cq._tokens, cq._auth_failures, cq._auth_strikes, cq._mint_inflight,
+              cq._token_lifetimes):
         d.clear()
     monkeypatch.setattr(cq, "_client", None)
 
@@ -134,4 +136,21 @@ def test_a_fresh_token_starts_no_refresh(monkeypatch):
         return res
 
     assert asyncio.run(run()).get("context") == "ctx"
+    assert calls["mint"] == 0, calls
+
+
+def test_a_short_lived_token_does_not_mint_on_every_turn(monkeypatch):
+    """QA's guard: a token issued for 120 s would sit inside a 300 s window
+    from birth, so every turn would start a mint. The window is capped at
+    half the lifetime, so a fresh 120 s token starts none."""
+    calls = _install(monkeypatch)
+    cq._tokens["cq-app"] = ("tok", time.time() + 110)       # 10 s into 120
+    cq._token_lifetimes["cq-app"] = 120.0
+
+    async def run():
+        for i in range(3):
+            await cq.recall(f"u{i}", "hi", timeout_ms=500)
+        await asyncio.sleep(0.05)
+
+    asyncio.run(run())
     assert calls["mint"] == 0, calls

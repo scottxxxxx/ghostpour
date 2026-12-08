@@ -236,7 +236,12 @@ async def _get_auth_headers(app_id: str | None = None) -> dict[str, str]:
         # a background mint (the same single flight) replaces it, so no turn
         # waits on a mint except the very first one after a restart, or one
         # after a gap longer than the token's whole lifetime.
-        if time.time() >= cached[1] - _REFRESH_AHEAD_SECONDS:
+        # The window is capped at half the token's lifetime (QA): a CQ
+        # that issued tokens shorter than the window would otherwise put
+        # every turn inside it and start a mint on each one.
+        _ahead = min(_REFRESH_AHEAD_SECONDS,
+                     _token_lifetimes.get(cq_app, 3600.0) / 2)
+        if time.time() >= cached[1] - _ahead:
             failed_until = _auth_failures.get(cq_app)
             if not (failed_until and time.time() < failed_until):
                 _start_mint(cq_app, cq_secret)
@@ -280,6 +285,9 @@ _mint_inflight: dict[str, "asyncio.Task"] = {}
 # and still one refresh per hour.
 _REFRESH_AHEAD_SECONDS = 300
 
+# cq_app -> the lifetime (expires_in) CQ gave its current token.
+_token_lifetimes: dict[str, float] = {}
+
 
 def _start_mint(cq_app: str, cq_secret: str) -> "asyncio.Task":
     """The mint in flight for this CQ app, starting one if there is none."""
@@ -307,7 +315,9 @@ async def _mint_token(cq_app: str, cq_secret: str) -> dict[str, str]:
         resp.raise_for_status()
         token_data = resp.json()
         token = token_data["access_token"]
-        _tokens[cq_app] = (token, time.time() + token_data.get("expires_in", 3600))
+        _lifetime = float(token_data.get("expires_in", 3600))
+        _tokens[cq_app] = (token, time.time() + _lifetime)
+        _token_lifetimes[cq_app] = _lifetime
         _reset_auth_failure(cq_app)
         logger.info("cq_token_refreshed", extra={"cq_app": cq_app, "expires_in": token_data.get("expires_in")})
         return {"Authorization": f"Bearer {token}"}
