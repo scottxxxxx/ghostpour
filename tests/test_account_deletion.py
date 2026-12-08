@@ -682,3 +682,33 @@ def test_tr_never_signs_with_the_ss_key(client, app_env, monkeypatch):
     assert rv.is_configured("techrehearsal")
     assert rv._key("techrehearsal") == ("TRKEY", "dHI=")
     assert rv._key("shouldersurf") == ("SSKEY", "c3M=")
+
+
+def test_last_app_delete_takes_rows_under_every_app_tag(client, app_env, tmp_path):
+    """QA round 4. When a scoped delete removes the account (its last app),
+    nothing of the person may survive under ANY app tag: rows written under
+    another app, rows with no app tag (legacy sessions and usage), the
+    files those rows point at, and other apps' owned domain tables."""
+    db_path = _db(app_env)
+    files = {tag: tmp_path / f"{tag}.bin" for tag in ("tr", "ss", "none")}
+    for f in files.values():
+        f.write_bytes(b"x")
+
+    _insert_user(db_path, "tagged-user")
+    _member(db_path, "tagged-user", "techrehearsal")       # TR is the last app
+    _seed_app_rows(db_path, "tagged-user", "techrehearsal", str(files["tr"]))
+    _seed_app_rows(db_path, "tagged-user", "shouldersurf", str(files["ss"]))
+    _seed_app_rows(db_path, "tagged-user", None, str(files["none"]))
+    _seed_ss_owned(db_path, "tagged-user")
+
+    r = client.post("/v1/account/delete",
+                    headers={"Authorization": f"Bearer {_jwt_token('tagged-user')}",
+                             **TR})
+    assert r.status_code == 200
+    assert _users(db_path, "tagged-user") == 0
+    for table in ("refresh_tokens", "usage_log", "plan_snapshots", "generated_files"):
+        assert _count(db_path, table, "tagged-user") == 0, table
+    for table in APP_OWNED_TABLES["shouldersurf"]:
+        assert _count(db_path, table, "tagged-user") == 0, table
+    left = [k for k, f in files.items() if f.exists()]
+    assert left == [], f"staged files of a deleted account still on disk: {left}"
