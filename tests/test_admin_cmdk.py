@@ -62,3 +62,33 @@ def test_dialog_is_a_modal_combobox_over_a_listbox():
     for k in ("'Escape'", "'ArrowDown'", "'ArrowUp'", "'Enter'", "'Tab'", "e.metaKey || e.ctrlKey"):
         assert k in keys, k
     assert "_cmdkReturn.focus()" in _extract("closePalette"), "focus goes back where it was"
+
+
+def test_result_count_is_announced_and_a_user_jump_focuses_the_panel():
+    js = r"""
+const els = {};
+const mk = id => els[id] || (els[id] = {id, innerHTML: '', textContent: '', hidden: false, attrs: {},
+  setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; },
+  focus() { focused = id; }, scrollIntoView() {}});
+let focused = null;
+const document = {getElementById: mk, activeElement: null, querySelectorAll: () => []};
+let _cmdkItems = [], _cmdkActive = 0, _cmdkReturn = null;
+let tab = null;
+function switchTab(t) { tab = t; }
+function showUserDetail() { return Promise.resolve(); }
+""" + "".join(_extract(n) + "\n" for n in ("esc", "_paintPalette", "closePalette", "_runPalette")) + r"""
+_cmdkItems = [{label: 'a', kind: 'Tab', run: {tab: 'x'}}, {label: 'b', kind: 'Tab', run: {tab: 'y'}}];
+_paintPalette();
+const two = els['cmdk-count'].textContent;
+_cmdkItems = [];
+_paintPalette();
+const none = els['cmdk-count'].textContent;
+_cmdkItems = [{label: 'u', kind: 'User', run: {user: 'u1', email: 'e'}}];
+_runPalette(0);
+setTimeout(() => console.log(JSON.stringify({two, none, tab, focused})), 0);
+"""
+    out = _node(js)
+    assert out["two"] == "2 results" and out["none"] == "No results"
+    assert out["tab"] == "users" and out["focused"] == "user-detail-title"
+    box = HTML.split('id="cmdk"', 1)[1].split("</div>\n</div>", 1)[0]
+    assert 'id="cmdk-count" class="sr-only" role="status" aria-live="polite"' in box

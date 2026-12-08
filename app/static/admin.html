@@ -9036,6 +9036,7 @@ wireGridBalance();
     <input id="cmdk-input" type="text" role="combobox" aria-expanded="true" aria-controls="cmdk-list"
       aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Jump to a tab, app, user, or action">
     <ul id="cmdk-list" role="listbox" aria-label="Results"></ul>
+    <div id="cmdk-count" class="sr-only" role="status" aria-live="polite"></div>
     <div class="cmdk-hint" aria-hidden="true">Up and down to move, Enter to run, Esc to close</div>
   </div>
 </div>
@@ -9096,6 +9097,8 @@ function _paletteCtx() {
 function _paintPalette() {
   const list = document.getElementById('cmdk-list');
   const input = document.getElementById('cmdk-input');
+  const count = document.getElementById('cmdk-count');
+  if (count) count.textContent = _cmdkItems.length ? `${_cmdkItems.length} ${_cmdkItems.length === 1 ? 'result' : 'results'}` : 'No results';
   if (!_cmdkItems.length) {
     list.innerHTML = '<li class="cmdk-empty" role="option" aria-disabled="true" aria-selected="false">Nothing matches.</li>';
     input.removeAttribute('aria-activedescendant');
@@ -9147,7 +9150,15 @@ function _runPalette(i) {
     if (sel) { sel.value = r.period; refresh(true); }
   } else if (r.action === 'refresh') refresh();
   else if (r.action === 'theme') cycleTheme();
-  else if (r.user) { switchTab('users'); showUserDetail(r.user, r.email || 'User'); }
+  else if (r.user) {
+    switchTab('users');
+    // Focus lands on the user's panel once it has loaded, not back on the
+    // element that opened the palette (qa-ux r5).
+    Promise.resolve(showUserDetail(r.user, r.email || 'User')).then(() => {
+      const t = document.getElementById('user-detail-title');
+      if (t) { t.tabIndex = -1; t.focus(); }
+    }).catch(() => {});
+  }
 }
 
 document.addEventListener('keydown', e => {
