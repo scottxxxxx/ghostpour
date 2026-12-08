@@ -22,10 +22,10 @@ def _truth(db_path, setup=None):
 
 
 async def _status(db, otid, *, tier="plus", price=9.99, offer_type=None, disc=None,
-                  env="Production", store="apple", app_id=None, status=1):
+                  env="Production", store="apple", app_id=None, status=1, ars=1):
     await subs.upsert_subscription_status(
         db, original_transaction_id=otid, source="assn", user_id="u-" + otid, product_id="p",
-        tier=tier, environment=env, status=status, auto_renew_status=1, offer_type=offer_type,
+        tier=tier, environment=env, status=status, auto_renew_status=ars, offer_type=offer_type,
         offer_discount_type=disc, price_paid=price, currency="USD", store=store, app_id=app_id)
 
 
@@ -54,6 +54,37 @@ def test_apple_rows_sum_to_the_unchanged_headline(client, tmp_db_path):
     assert {r["store"]: r["subscriptions"] for r in t["by_store"]}["google_play"] == 0
 
 
+HEADLINE = ("paying_now", "trialing_auto_renew_on", "trialing_cancelled", "on_offer",
+            "trials_lapsed", "billing_retry", "lapsed_other")
+
+
+def test_apple_rows_sum_to_every_headline_field_in_every_state(client, tmp_db_path):
+    """QA r3: one row per state classify_status can return, auto-renew off and
+    a NULL price included, and each headline field is matched by its column."""
+    async def setup(db):
+        await _status(db, "pay")                                        # paying
+        await _status(db, "payx", ars=0)                                # paying_cancelled
+        await _status(db, "tr", price=0.0, offer_type=1, disc="FREE_TRIAL")
+        await _status(db, "trx", price=0.0, offer_type=1, disc="FREE_TRIAL", ars=0)
+        await _status(db, "of", price=0.0, offer_type=3)                # on_offer
+        await _status(db, "ofx", price=0.0, offer_type=3, ars=0)        # offer_cancelled
+        await _status(db, "trl", price=0.0, offer_type=1, disc="FREE_TRIAL", status=2)
+        await _status(db, "br", status=3)                               # billing_retry
+        await _status(db, "lp", status=2)                               # lapsed
+        await _status(db, "ofl", price=0.0, offer_type=3, status=2)     # offer_lapsed
+        await _status(db, "nop", price=None)                            # active_unpriced
+        await _status(db, "nopx", price=None, ars=0)                    # active_unpriced
+    t = _truth(tmp_db_path, setup)
+    assert len(t["by_state"]) == 11 and sum(t["by_state"].values()) == 12
+    apple = [r for r in t["by_store"] if r["store"] == "apple"]
+    for f in HEADLINE:
+        assert sum(r[f] for r in apple) == t[f], f
+    assert sum(r["trialing"] for r in apple) == t["trialing_auto_renew_on"] == 1
+    assert sum(r["lapsed"] for r in apple) == t["trials_lapsed"] + t["lapsed_other"] == 3
+    assert sum(r["active_unpriced"] for r in apple) == t["by_state"]["active_unpriced"] == 2
+    assert sum(r["subscriptions"] for r in apple) == 12
+
+
 def test_a_non_apple_row_is_carried_with_unknown_net(client, tmp_db_path):
     async def setup(db):
         await _status(db, "g1", store="google_play", app_id="n400", tier="plus")
@@ -61,6 +92,8 @@ def test_a_non_apple_row_is_carried_with_unknown_net(client, tmp_db_path):
     g = [r for r in t["by_store"] if r["store"] == "google_play"]
     assert g == [{"store": "google_play", "app_id": "n400", "subscriptions": 1, "paying_now": 1,
                   "trialing": 0, "on_offer": 0, "billing_retry": 0, "lapsed": 0,
+                  "trialing_auto_renew_on": 0, "trialing_cancelled": 0, "trials_lapsed": 0,
+                  "lapsed_other": 0, "active_unpriced": 0,
                   "mrr_recognized_usd": 9.99, "mrr_recognized_net_usd": None, "net_factor": None}]
 
 
