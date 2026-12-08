@@ -1125,6 +1125,27 @@ async def verify_receipt(
     }
 
 
+async def _apple_signed_trial(db: aiosqlite.Connection, user_id: str,
+                              product_id: str | None) -> bool | None:
+    """Whether Apple's signed offer on this user's subscription to
+    `product_id` is a trial, or None when GP holds nothing Apple said about
+    it (no row, or a row written from an unsigned claim, whose offer and
+    price stay NULL). Trial: an introductory offer (offerType 1) whose
+    discount is FREE_TRIAL or whose charge is 0, the #1288 rule."""
+    if not product_id:
+        return None
+    row = await (await db.execute(
+        "SELECT offer_type, offer_discount_type, price_paid FROM subscription_status "
+        "WHERE user_id = ? AND product_id = ? ORDER BY checked_at DESC LIMIT 1",
+        (user_id, product_id))).fetchone()
+    if not row:
+        return None
+    offer_type, discount, price = row[0], row[1], row[2]
+    if offer_type is None and price is None:
+        return None
+    return offer_type == 1 and ((discount or "").upper() == "FREE_TRIAL" or price == 0)
+
+
 class SyncSubscriptionRequest(BaseModel):
     """Sent by iOS app on launch to reconcile subscription state."""
     active_product_id: str | None = None  # Current entitlement, or null if none
@@ -1209,8 +1230,24 @@ async def sync_subscription(
         return {"status": "ok", "action": "none", "tier": user.tier,
                 "warning": f"Unknown product: {body.active_product_id}"}
 
+    # Trial or paid: Apple's word when GP holds it, the client's otherwise
+    # (qa round 2, 2026-12-08, the #1288 rule applied here). This call
+    # carries no JWS, but the subscription_status row for the same product
+    # holds what Apple signed (ASSN, a signed verify-receipt, or the Server
+    # API). Without this a trial user flipped to paid by sending
+    # is_trial=false, and the conversion reset the allocation too.
+    is_trial = body.is_trial
+    _apple_trial = await _apple_signed_trial(db, user.id, body.active_product_id)
+    if _apple_trial is not None and _apple_trial != bool(body.is_trial):
+        logger.warning(
+            "sync-subscription: client is_trial=%s disagrees with Apple's signed offer "
+            "user=%s product=%s; Apple's word kept",
+            body.is_trial, user.id[:8], body.active_product_id)
+    if _apple_trial is not None:
+        is_trial = _apple_trial
+
     # Check if tier needs updating
-    if user.tier == expected_tier and user.is_trial == body.is_trial:
+    if user.tier == expected_tier and bool(user.is_trial) == bool(is_trial):
         return {"status": "ok", "action": "none", "tier": user.tier}
 
     # Tier mismatch — update (e.g., trial ended and converted to paid)
@@ -1230,7 +1267,7 @@ async def sync_subscription(
                 "warning": "purchase_not_verified"}
 
     new_tier = tier_config.tiers[expected_tier]
-    if body.is_trial and new_tier.trial_cost_limit_usd is not None:
+    if is_trial and new_tier.trial_cost_limit_usd is not None:
         limit = new_tier.trial_cost_limit_usd
     else:
         limit = new_tier.monthly_cost_limit_usd
@@ -1238,7 +1275,7 @@ async def sync_subscription(
     # Trial-to-paid conversion: reset allocation for the first paid month.
     # The user was on a reduced trial allocation — now they're paying,
     # so they get a fresh full-month allocation.
-    trial_converted = user.is_trial and not body.is_trial
+    trial_converted = user.is_trial and not is_trial
 
     if trial_converted:
         resets_at = compute_next_reset(now).isoformat()
@@ -1266,7 +1303,7 @@ async def sync_subscription(
                 is_trial = ?,
                 updated_at = ?
                WHERE id = ?""",
-            (expected_tier, limit, 1 if body.is_trial else 0, now.isoformat(), user.id),
+            (expected_tier, limit, 1 if is_trial else 0, now.isoformat(), user.id),
         )
 
     await db.commit()
@@ -1292,7 +1329,7 @@ async def sync_subscription(
         "action": "updated",
         "old_tier": user.tier,
         "new_tier": expected_tier,
-        "is_trial": body.is_trial,
+        "is_trial": is_trial,
     }
     if trial_converted:
         result["trial_converted"] = True
