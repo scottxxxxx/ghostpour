@@ -398,6 +398,15 @@ async def _release_later(key: str) -> None:
 
 async def _release_claim(db: aiosqlite.Connection, request: Request) -> None:
     key = getattr(request.state, "assn_claim", None)
+    # Roll back FIRST (QA r6 on #1350, c). A failed delivery can leave its
+    # own writes pending on this connection, e.g. a renewal whose UPDATE ran
+    # and whose COMMIT hit the lock. Releasing on the same connection would
+    # commit that half-done renewal along with the DELETE, and Apple's
+    # redelivery would then renew a second time (usage reset twice).
+    try:
+        await db.rollback()
+    except Exception:
+        logger.exception("rollback before releasing Apple notification claim %s failed", key)
     if not key:
         return
     try:

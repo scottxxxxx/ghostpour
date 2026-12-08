@@ -185,3 +185,30 @@ def test_a_background_release_mid_delete_cannot_erase_a_redelivery_that_applied(
     assert _claims(tmp_db_path, "u-race") == 1, "the applied claim was erased"
     r3 = _post(client, monkeypatch, note)
     assert r3.json().get("action") == "duplicate", r3.json()
+
+
+def test_a_failed_commit_is_not_committed_by_the_release(client, tmp_db_path, monkeypatch):
+    """QA r6 on #1350 (c), their test_c: the renewal's UPDATE ran and its
+    COMMIT failed. The release must not commit it on the same connection,
+    or Apple's redelivery renews again and resets usage twice."""
+    import app.routers.apple_webhooks as W
+    otid = "5300000000000005"
+    uid = _user(tmp_db_path, "plus", otid)       # monthly_used 2.0
+    real_renew = W._renew_same_tier
+    state = {"n": 0}
+
+    async def renew_commit_fails(db, user_id, exp):
+        state["n"] += 1
+        if state["n"] == 1:
+            await db.execute("UPDATE users SET monthly_used_usd = 0, searches_used = 0 WHERE id = ?",
+                             (user_id,))
+            raise sqlite3.OperationalError("database is locked")   # the commit
+        return await real_renew(db, user_id, exp)
+    monkeypatch.setattr(W, "_renew_same_tier", renew_commit_fails)
+    note = _n("DID_RENEW", otid, signed_ms=1_800_000_000_000, uuid_="u-c")
+    r1 = _post(client, monkeypatch, note)
+    assert r1.status_code == 500
+    assert _row(tmp_db_path, uid)[1] == 2.0, "a 500 left the renewal committed"
+    r2 = _post(client, monkeypatch, note)        # Apple's redelivery applies it once
+    assert r2.json().get("action") == "renewed", r2.json()
+    assert _row(tmp_db_path, uid)[1] == 0.0
