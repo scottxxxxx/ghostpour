@@ -76,6 +76,42 @@ from app import log_hygiene  # noqa: E402
 log_hygiene.install()
 
 
+def _config_boot(app, config) -> None:
+    """Seed, hydrate, drift-check and load the remote configs (lifespan)."""
+    config.seed_remote_configs()
+    # After seed (whole-file copy for net-new slugs), hydrate any
+    # field-level additions from the bundle into existing overlays.
+    # Additive only — never overwrites overlay values, never merges
+    # lists. Closes the "PR adds a field but live config still serves
+    # old shape until manual sync" trap. See issue #186.
+    config.hydrate_overlay_additions()
+    # Value changes are NOT auto-applied (overlay hot-edits win) but must
+    # not drift silently either — warn per slug so ops knows to run
+    # POST /webhooks/admin/config/{slug}/sync-from-bundle.
+    config_drift = config.detect_overlay_drift()
+    # Split declared-intentional drift out of the warning stream. A warning
+    # that is always partly on stops being read: on 2026-09-06 a real drift
+    # (a silently failed sync leaving a v24 prompt serving against v25
+    # guards) sat between two permanent expected ones and was taken for
+    # part of the usual block.
+    _unexpected, _expected = config.split_drift(config_drift)
+    for _slug, _ptrs in sorted(_expected.items()):
+        logging.getLogger("app.main").info(
+            "config_drift_expected slug=%s pointers=%s — declared in the "
+            "overlay's _intentional_overrides, not a finding",
+            _slug, _ptrs[:5],
+        )
+    for _slug, _ptrs in sorted(_unexpected.items()):
+        logging.getLogger("app.main").warning(
+            "config_drift slug=%s pointers=%d sample=%s — bundle and overlay "
+            "values differ and the overlay does NOT declare this deliberate; "
+            "sync-from-bundle if the bundle is intended",
+            _slug, len(_ptrs), _ptrs[:5],
+        )
+    app.state.config_drift = config_drift
+    app.state.remote_configs = config.load_remote_configs()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -119,38 +155,21 @@ async def lifespan(app: FastAPI):
     app.state.rate_limiter = RateLimiter()
     app.state.usage_tracker = UsageTracker()
 
-    config.seed_remote_configs()
-    # After seed (whole-file copy for net-new slugs), hydrate any
-    # field-level additions from the bundle into existing overlays.
-    # Additive only — never overwrites overlay values, never merges
-    # lists. Closes the "PR adds a field but live config still serves
-    # old shape until manual sync" trap. See issue #186.
-    config.hydrate_overlay_additions()
-    # Value changes are NOT auto-applied (overlay hot-edits win) but must
-    # not drift silently either — warn per slug so ops knows to run
-    # POST /webhooks/admin/config/{slug}/sync-from-bundle.
-    config_drift = config.detect_overlay_drift()
-    # Split declared-intentional drift out of the warning stream. A warning
-    # that is always partly on stops being read: on 2026-09-06 a real drift
-    # (a silently failed sync leaving a v24 prompt serving against v25
-    # guards) sat between two permanent expected ones and was taken for
-    # part of the usual block.
-    _unexpected, _expected = config.split_drift(config_drift)
-    for _slug, _ptrs in sorted(_expected.items()):
-        logging.getLogger("app.main").info(
-            "config_drift_expected slug=%s pointers=%s — declared in the "
-            "overlay's _intentional_overrides, not a finding",
-            _slug, _ptrs[:5],
-        )
-    for _slug, _ptrs in sorted(_unexpected.items()):
-        logging.getLogger("app.main").warning(
-            "config_drift slug=%s pointers=%d sample=%s — bundle and overlay "
-            "values differ and the overlay does NOT declare this deliberate; "
-            "sync-from-bundle if the bundle is intended",
-            _slug, len(_ptrs), _ptrs[:5],
-        )
-    app.state.config_drift = config_drift
-    app.state.remote_configs = config.load_remote_configs()
+    # Config boot. Each step below is built not to raise on a bad file
+    # (QA r6: one malformed overlay used to stop GP from booting). This
+    # guard is the second line: if any of them still raises, boot goes on
+    # with what loads, loudly, rather than taking every app down.
+    try:
+        _config_boot(app, config)
+    except Exception:
+        logging.getLogger("app.main").exception(
+            "config_boot_failed: continuing with whatever configs load")
+        app.state.config_drift = getattr(app.state, "config_drift", {}) or {}
+        try:
+            app.state.remote_configs = config.load_remote_configs()
+        except Exception:
+            logging.getLogger("app.main").exception("config_load_failed: serving no remote configs")
+            app.state.remote_configs = {}
     _mark("remote_config")
 
     # Entitlements matrix completeness (Phase 2, feature-entitlements.md):

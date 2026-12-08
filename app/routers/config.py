@@ -217,6 +217,29 @@ def candidate_slugs(app_dir: str, name: str,
     return out + base
 
 
+def _parse_config_file(path: Path):
+    """json.loads of one config file, reading the bytes as strict UTF-8.
+
+    Every way a file can be unreadable surfaces as ValueError (bad UTF-8 is
+    UnicodeDecodeError, bad JSON is JSONDecodeError, both ValueErrors) or
+    OSError, so callers catch exactly those two."""
+    return json.loads(path.read_bytes().decode("utf-8"))
+
+
+def _config_problem(data) -> str | None:
+    """Why this parsed value cannot be served as a config, or None if it can.
+    A config is a JSON object whose `version` is an integer: clients compare
+    it numerically, and hydrate adds 1 to it."""
+    if not isinstance(data, dict):
+        return f"root is {type(data).__name__}, not an object"
+    if "version" not in data:
+        return "missing 'version' field"
+    v = data["version"]
+    if isinstance(v, bool) or not isinstance(v, int):
+        return f"'version' is {type(v).__name__} {v!r}, not an integer"
+    return None
+
+
 def seed_remote_configs() -> None:
     """Copy bundled configs into the persistent directory IF MISSING.
 
@@ -370,9 +393,9 @@ def detect_overlay_drift() -> dict[str, list[str]]:
         if not overlay_path.exists():
             continue
         try:
-            bundle = json.loads(bundle_path.read_text())
-            overlay = json.loads(overlay_path.read_text())
-        except (json.JSONDecodeError, OSError):
+            bundle = _parse_config_file(bundle_path)
+            overlay = _parse_config_file(overlay_path)
+        except (ValueError, OSError):
             continue
         if not isinstance(bundle, dict) or not isinstance(overlay, dict):
             continue
@@ -402,8 +425,8 @@ def intentional_overrides() -> dict[str, set[str]]:
     """
     path = CONFIG_DIR / _OVERRIDES_FILE
     try:
-        raw = json.loads(path.read_text())
-    except (json.JSONDecodeError, OSError):
+        raw = _parse_config_file(path)
+    except (ValueError, OSError):
         return {}
     if not isinstance(raw, dict):
         return {}
@@ -470,16 +493,23 @@ def hydrate_overlay_additions() -> int:
             continue
 
         try:
-            bundle = json.loads(bundle_path.read_text())
-            overlay = json.loads(overlay_path.read_text())
-        except (json.JSONDecodeError, OSError) as exc:
-            logger.warning(
+            bundle = _parse_config_file(bundle_path)
+            overlay = _parse_config_file(overlay_path)
+        except (ValueError, OSError) as exc:
+            logger.error(
                 "hydrate_overlay skipped slug=%s reason=%s", slug, str(exc)[:200],
             )
             continue
 
         if not isinstance(bundle, dict) or not isinstance(overlay, dict):
             # Non-object root — out of scope; we only hydrate dict roots.
+            continue
+        problem = _config_problem(overlay)
+        if problem and "missing" not in problem:
+            # A version that is not an integer cannot be bumped. Leave the
+            # file exactly as it is (load_remote_configs serves the bundle
+            # in its place and says so) rather than crash boot on int().
+            logger.error("hydrate_overlay skipped slug=%s reason=%s", slug, problem)
             continue
 
         added: list[str] = []
@@ -534,14 +564,38 @@ def load_remote_configs() -> dict[str, dict]:
         if path.name.startswith("_"):
             continue
         try:
-            data = json.loads(path.read_text())
-            if "version" not in data:
-                logger.warning("Config %s missing 'version' field, skipping", slug)
-                continue
+            data = _parse_config_file(path)
+            problem = _config_problem(data)
+        except (ValueError, OSError) as exc:
+            data, problem = None, f"unreadable: {str(exc)[:200]}"
+        except Exception as exc:  # noqa: BLE001 - one file must never stop boot
+            data, problem = None, f"unreadable: {type(exc).__name__}: {str(exc)[:200]}"
+        if problem is None:
             configs[slug] = data
             logger.info("Loaded remote config: %s (version %s)", slug, data["version"])
-        except (json.JSONDecodeError, OSError) as exc:
-            logger.error("Failed to load remote config %s: %s", slug, exc)
+            continue
+        # A malformed overlay must not take the slug down, and never boot.
+        # Serve the image's bundled copy in its place, loudly: the overlay
+        # file is left untouched for ops to repair or sync-from-bundle.
+        bundled = _BUNDLED_DIR / path.relative_to(CONFIG_DIR)
+        fallback = None
+        try:
+            if bundled.is_file():
+                candidate = _parse_config_file(bundled)
+                if _config_problem(candidate) is None:
+                    fallback = candidate
+        except Exception:  # noqa: BLE001
+            fallback = None
+        if fallback is not None:
+            configs[slug] = fallback
+            logger.error(
+                "config_overlay_malformed slug=%s reason=%s action=serving_bundle "
+                "bundle_version=%s; repair the overlay or sync-from-bundle",
+                slug, problem, fallback["version"])
+        else:
+            logger.error(
+                "config_overlay_malformed slug=%s reason=%s action=skipped "
+                "(no usable bundled copy)", slug, problem)
 
     return configs
 
