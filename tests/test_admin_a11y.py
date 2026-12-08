@@ -188,12 +188,16 @@ const document = {getElementById: () => target};
 const _telCharts = {}; const _telTheme = {}; const _telForeground = '#fff'; const _telGrid = '#000';
 function _isLight() { return false; } function _escChartText() {} function _chartTitle() { return 'T'; }
 let seen = null;
-function ApexCharts(e, o) { seen = o; this.render = () => {}; }
+function ApexCharts(e, o) { seen = o; this.render = () => {}; this.destroy = () => {}; }
 _renderChart('c', {chart: {type: 'line'}, series: [{name: 'A', data: [1, 2]}]});
-console.log(JSON.stringify({anim: seen.chart.animations.enabled, role: target.getAttribute('role'), label: target.getAttribute('aria-label')}));
+const first = seen;
+_renderChart('c', {chart: {type: 'bar', animations: {enabled: true}}, series: [{name: 'A', data: [1, 2]}]});
+console.log(JSON.stringify({anim: first.chart.animations.enabled, callerAnim: seen.chart.animations.enabled,
+  role: target.getAttribute('role'), label: first && target.getAttribute('aria-label')}));
 """, ("_reducedMotion", "_chartSummary", "_renderChart"))
     assert out["anim"] is False and out["role"] == "img"
-    assert out["label"] == "T, line chart. A: latest 2, highest 2.", out["label"]
+    assert out["callerAnim"] is False, "a caller asking for animation does not override reduced motion"
+    assert out["label"] == "T, bar chart. A: latest 2, highest 2.", out["label"]
     assert "zoomAnimate: !_reducedMotion()" in HTML
     assert "@media (prefers-reduced-motion: reduce)" in HTML
 
