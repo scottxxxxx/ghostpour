@@ -173,7 +173,7 @@ async def record(db: aiosqlite.Connection, *, app_id: str, user_id: str,
                  original_transaction_id: str, product_id: str,
                  expires_at: str | None, trial: bool, environment: str | None,
                  transaction_id: str | None, source: str,
-                 status: str = "active") -> dict:
+                 status: str = "active", store: str = "apple") -> dict:
     """Write what Apple signed. The caller holds the signed transaction, so
     the row follows the caller: a restore on a second account moves it,
     because one Apple subscription is one plan, never two."""
@@ -181,17 +181,18 @@ async def record(db: aiosqlite.Connection, *, app_id: str, user_id: str,
     await db.execute(
         """INSERT INTO app_entitlements
            (app_id, original_transaction_id, user_id, product_id, status, is_trial,
-            expires_at, environment, transaction_id, source, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            expires_at, environment, transaction_id, source, created_at, updated_at, store)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(app_id, original_transaction_id) DO UPDATE SET
              user_id = excluded.user_id, product_id = excluded.product_id,
              status = excluded.status, is_trial = excluded.is_trial,
              expires_at = excluded.expires_at,
              environment = COALESCE(excluded.environment, app_entitlements.environment),
              transaction_id = COALESCE(excluded.transaction_id, app_entitlements.transaction_id),
-             source = excluded.source, updated_at = excluded.updated_at""",
+             source = excluded.source, updated_at = excluded.updated_at,
+             store = excluded.store""",
         (app_id, original_transaction_id, user_id, product_id, status, int(trial),
-         expires_at, environment, transaction_id, source, now, now))
+         expires_at, environment, transaction_id, source, now, now, store))
     await db.commit()
     cur = await db.execute(
         "SELECT * FROM app_entitlements WHERE app_id = ? AND original_transaction_id = ?",

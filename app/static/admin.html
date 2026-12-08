@@ -821,7 +821,7 @@
         <div class="card viz-card"><h4>Meetings by Device</h4><div id="ana-devices"></div></div>
         <div class="card viz-card"><h4>Devices by iOS Version</h4><div id="ana-os"></div></div>
         <div class="card viz-card"><h4>AI Cost by Model</h4><div id="ana-cost"></div></div>
-        <div class="card viz-card"><h4>Tier Mix</h4><div id="ana-tiers"></div></div>
+        <div class="card viz-card"><h4>Tier Mix <span class="dash-note">all apps</span></h4><div id="ana-tiers"></div></div>
         <div class="card viz-card"><h4>Key Takeaways</h4><div id="ana-takeaways"></div></div>
       </div>
     </div>
@@ -831,7 +831,7 @@
       <div class="dash-group"><h3>Today</h3><div class="cards" id="today-cards"></div></div>
       <div class="dash-group span-2"><h3 id="period-label">Last 7 Days</h3><div class="cards" id="period-cards"></div></div>
     </div>
-    <h3>Users</h3>
+    <h3>Users <span class="dash-note">all apps: accounts are not split by app, so the app filter does not narrow these cards</span></h3>
     <div class="cards" id="user-cards"></div>
 
     <div class="dash-grid wide" style="margin-bottom:28px">
@@ -842,7 +842,7 @@
         </tr></thead><tbody></tbody></table></div>
         <div id="alloc-alerts-none" class="card" style="text-align:center;color:var(--text-dim)">No users above 80% allocation</div>
       </div>
-      <div class="dash-group"><h3>Trial Funnel</h3><div class="cards" id="trial-cards"></div></div>
+      <div class="dash-group"><h3>Trial Funnel <span class="dash-note">by account tier, not by Apple charge</span></h3><div class="cards" id="trial-cards"></div></div>
       <div class="dash-group"><h3>Cache Savings</h3><div class="cards" id="cache-cards"></div></div>
     </div>
 
@@ -2565,11 +2565,11 @@ async function _renderAnalytics(dash, days, app) {
   document.getElementById('ana-kpis').innerHTML = _anaKpiCards([
     {label: 'Meetings', icon: 'meetings', color: '#4c9aff', value: tel ? (+k.meeting_starts || 0).toLocaleString() : na,
      delta: tel ? _anaDelta(+k.meeting_starts || 0, tp && tp.meeting_starts, days) : '', series: _anaFill(tdaily, 'meetings', days), fmtv: x => _anaN(x, 'meeting')},
-    {label: 'Active Users', icon: 'users', color: '#a78bfa', value: (dash.window_users || 0).toLocaleString(),
+    {label: 'Users Who Called', icon: 'users', color: '#a78bfa', value: (dash.window_users || 0).toLocaleString(),
      delta: _anaDelta(dash.window_users || 0, dp && dp.users, days), series: _anaFill(daily, 'users', days), fmtv: x => _anaN(x, 'user')},
     {label: 'Devices', icon: 'devices', color: '#2dd4bf', value: tel ? (+k.distinct_devices || 0).toLocaleString() : na,
      delta: tel ? _anaDelta(+k.distinct_devices || 0, tp && tp.distinct_devices, days) : '', series: _anaFill(tdaily, 'devices', days), fmtv: x => _anaN(x, 'device')},
-    {label: 'Total AI Cost', icon: 'cost', color: '#8b5cf6', value: '$' + cost.toFixed(2),
+    {label: 'AI Cost', icon: 'cost', color: '#8b5cf6', value: '$' + cost.toFixed(2),
      delta: _anaDelta(cost, dp && dp.cost_usd, days, true), series: _anaFill(daily, 'cost', days), fmtv: x => '$' + x.toFixed(2)},
   ]);
   const money = v => '$' + v.toFixed(2);
@@ -2583,7 +2583,7 @@ async function _renderAnalytics(dash, days, app) {
   const paid = (byTier.plus || 0) + (byTier.pro || 0);
   const tierTotal = tierRows.reduce((t, r) => t + r.value, 0);
   _renderStackBar('ana-tiers', tierRows, {unit: 'users',
-    headline: tierTotal ? `paid ${paid} of ${tierTotal} (${Math.round(100 * paid / tierTotal)}%)` : '', empty: 'No users yet.'});
+    headline: tierTotal ? `Plus or Pro tier ${paid} of ${tierTotal} (${Math.round(100 * paid / tierTotal)}%), not Apple's paying count` : '', empty: 'No users yet.'});
   if (!tel) {
     ['ana-models', 'ana-devices', 'ana-os', 'ana-takeaways'].forEach(id =>
       document.getElementById(id).innerHTML = '<div class="share-empty">Telemetry did not load. Refresh to retry.</div>');
@@ -2873,7 +2873,8 @@ function _renderSubscriptions(rep, events) {
   const runRate = '$' + (s.current_mrr_gross_usd || 0).toLocaleString();
   document.getElementById('sub-kpis').innerHTML = [
     {label: 'Paying now (production)', value: (t.paying_now || 0).toLocaleString(),
-     hint: t.paying_now ? 'non-zero charge on the current period' : 'nobody has been charged yet'},
+     hint: (t.paying_now ? 'non-zero charge on the current period' : 'nobody has been charged yet') +
+       '; counts stats-excluded accounts too, unlike Overview'},
     {label: 'Recognised MRR', value: '$' + (t.mrr_recognized_usd || 0).toLocaleString(),
      hint: `net $${(t.mrr_recognized_net_usd || 0).toLocaleString()} after Apple's 15%`},
     {label: 'Received to date', value: recv, hint: 'sum of charges Apple reported, by currency'},
@@ -5621,14 +5622,15 @@ async function refresh(filterChanged = false) {
   document.getElementById('period-cards').innerHTML =
     card('Total Requests', fmt(u.total_requests), 'accent', `${fmt(u.successful)} OK / ${fmt(u.errors||0)} errors`) +
     card('Total Tokens', fmt(u.total_tokens), '', `${fmt(u.total_input_tokens)} in / ${fmt(u.total_output_tokens)} out`) +
-    card('Total Cost', fmtCost(u.total_cost_usd), 'green') +
+    card('AI Cost (usage log)', fmtCost(u.total_cost_usd), 'green',
+      (dash.by_model || []).some(m => m.separate_ledger) ? 'Jev judgments are billed in their own ledger and are not in this total' : '') +
     card('Avg Latency', fmtMs(u.avg_latency_ms), 'orange', `Min ${fmtMs(u.min_latency_ms)} / Max ${fmtMs(u.max_latency_ms)}`) +
     card('Error Rate', errRate, (parseFloat(errRate) > 5 ? 'red' : 'green'));
 
   // User summary cards
   document.getElementById('user-cards').innerHTML =
     card('Total Users', fmt(dash.users.total), 'accent') +
-    card('Active Users', fmt(dash.users.active), 'green') +
+    card('Enabled Accounts', fmt(dash.users.active), 'green', 'accounts not switched off, whether or not they called') +
     (dash.users.people != null ? card('People', fmt(dash.users.people), 'green') : '') +
     (dash.users.anonymous ? card('Anonymous', `${fmt(dash.users.anonymous.people)} people · ${fmt(dash.users.anonymous.accounts)} devices · ${fmt(dash.users.anonymous.with_plan)} paid`, 'purple') : '') +
     Object.entries(dash.users.by_tier||{}).map(([t,c]) => card(t.charAt(0).toUpperCase()+t.slice(1), fmt(c), 'purple')).join('');
@@ -5703,8 +5705,9 @@ async function refresh(filterChanged = false) {
     : 'N/A';
   document.getElementById('trial-cards').innerHTML =
     card('Active Trials', fmt(trials.active_trials || 0), 'accent') +
-    card('Converted', fmt(trials.converted_subscribers || 0), 'green') +
-    card('Conversion Rate', trialConvRate, 'purple');
+    card('On a plan tier', fmt(trials.converted_subscribers || 0), 'green',
+      'any tier above free, not in a trial: includes granted, automation and offer-code accounts. Paying now is on Subscriptions') +
+    card('Plan tier share', trialConvRate, 'purple', 'plan tiers over plan tiers plus trials');
 
   // Cache savings
   const cache = dash.cache_savings || {};
