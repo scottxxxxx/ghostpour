@@ -166,6 +166,29 @@ def country_only_geo_apps() -> frozenset[str]:
     return frozenset(_flagged("country_only_geo"))
 
 
+# Sign-in providers other than Apple (2026-12-08, Android and Fire TV). Dark
+# by default: an app offers a provider only once its OAuth client ids are
+# listed, and those ids are public values, not secrets:
+#   sign_in:
+#     google:
+#       client_ids: [1234-abc.apps.googleusercontent.com]
+SIGN_IN_PROVIDERS = ("google", "amazon")
+
+
+def sign_in_client_ids(app_id: str | None, provider: str) -> tuple[str, ...]:
+    """The client ids this app accepts for `provider`; () means the app
+    does not offer it, which is the default for every app."""
+    spec = get_app(app_id)
+    block = spec.raw.get("sign_in") if spec else None
+    entry = block.get(provider) if isinstance(block, dict) else None
+    ids = entry.get("client_ids") if isinstance(entry, dict) else None
+    if isinstance(ids, str):
+        ids = [ids]
+    if not isinstance(ids, list):
+        return ()
+    return tuple(str(i).strip() for i in ids if str(i).strip())
+
+
 # Money (2026-12-08). Fallbacks are the literals that lived in
 # app/services/subscriptions.py, used only when apps.yml cannot be read.
 _FALLBACK_TIER_PRICES_USD = {"plus": 9.99, "pro": 14.99}

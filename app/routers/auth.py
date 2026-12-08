@@ -13,6 +13,7 @@ from app.models.user import (
     AnonymousAuthRequest,
     AppleAuthRequest,
     AuthResponse,
+    GoogleAuthRequest,
     RefreshRequest,
     UserPublic,
 )
@@ -183,6 +184,29 @@ async def apple_auth(
     )
     resp.merge, resp.merge_reason, resp.plan_conflict = merge, merge_reason, plan_conflict
     return resp
+
+
+@router.post("/google", response_model=AuthResponse)
+async def google_auth(
+    body: GoogleAuthRequest,
+    request: Request,
+    db: aiosqlite.Connection = Depends(get_db),
+):
+    """Exchange a Google ID token for GP tokens (Android, 2026-12-08). Dark
+    per app until `sign_in.google.client_ids` is set in apps.yml; see
+    app/services/google_auth.py for the checks and the docs they follow."""
+    from app.services import google_auth as _google, provider_sign_in
+    client_ids = provider_sign_in.client_ids_or_403(request, "google")
+    try:
+        claims = await _google.averify_id_token(body.id_token, client_ids)
+    except Exception as e:  # noqa: BLE001: any failure is a refused token
+        raise HTTPException(status_code=401, detail={
+            "code": "invalid_google_token", "message": type(e).__name__})
+    email = claims.get("email") if claims.get("email_verified") is True else None
+    return await provider_sign_in.sign_in(
+        db, request, provider="google", subject=str(claims["sub"]), email=email,
+        display_name=body.full_name or claims.get("name"),
+        anonymous_token=body.anonymous_token)
 
 
 async def _anonymous_from_token(db, jwt_service, token: str) -> tuple[dict | None, str | None]:

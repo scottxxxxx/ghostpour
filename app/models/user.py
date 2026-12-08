@@ -88,6 +88,13 @@ class AppleAuthRequest(BaseModel):
     anonymous_token: str | None = None
 
 
+class GoogleAuthRequest(BaseModel):
+    # The Google ID token (a JWT) from Credential Manager / Google Sign-In.
+    id_token: str
+    full_name: str | None = None
+    anonymous_token: str | None = None
+
+
 class AnonymousAuthRequest(BaseModel):
     # A UUID the client keeps in the Keychain. It is a CREDENTIAL: whoever
     # holds it can mint tokens for the account and its plan. GP stores only
@@ -105,7 +112,7 @@ class AuthResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: UserPublic
-    # /auth/apple only, what happened to an `anonymous_token` (check the echo,
+    # /auth/apple (and /auth/google, /auth/amazon), what happened to an `anonymous_token` (check the echo,
     # rule 4): "converted" (a new Apple ID took over the anonymous account),
     # "merged" (it moved into an existing Apple account and closed), or
     # "none". `merge_reason` says why a token merged nothing; `plan_conflict`
