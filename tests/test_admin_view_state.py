@@ -138,7 +138,7 @@ def _page(hash_value, real_refresh, fail_group=None):
     # adminFetch, panelState and panelErrorText are what refresh() fetches
     # and marks its panels through since 2026-11-01 (tests/test_admin_states.py
     # covers them; here they only have to be present).
-    for name in ("login", "loadAppFilter", "applyAppFilter", "_checkedApps", "appQuery",
+    for name in ("esc", "jsArg", "login", "loadAppFilter", "applyAppFilter", "_checkedApps", "appQuery",
                  "onAppFilterChange", "onAppFilterAll", "_markAllStale", "_viewHash",
                  "_writeViewHash", "_restoreViewState", "_showTab", "_loadTabIfStale",
                  "switchTab", "adminFetch", "panelState", "panelErrorText"):

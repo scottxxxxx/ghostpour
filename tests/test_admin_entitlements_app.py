@@ -109,7 +109,7 @@ def _load(arg=None, select_value="", select_apps=(), store=None, not_found=()):
         "select_value": json.dumps(select_value),
         "select_apps": json.dumps(list(select_apps)),
     }
-    js += _extract("entEsc") + "\n"
+    js += _extract("esc") + "\n" + _extract("jsArg") + "\n"
     # The helper is optional so a page WITHOUT the fix still runs its loader
     # and fails on the URL it fetched, rather than on a missing substring.
     if "function _entResolveApp(" in _src():

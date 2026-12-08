@@ -164,6 +164,8 @@ async function fetch(url, init) {
 
 def _save_js(call):
     fns = "\n".join([
+        _extract("esc"),
+        _extract("jsArg"),
         _extract("saveSearchCap"),
         _maybe_extract("saveTierField"),
         _maybe_extract("parseIntMin"),
@@ -317,7 +319,7 @@ def test_every_inline_handler_still_has_its_function():
 
 def test_tier_cards_carry_the_attribute_the_repaint_keys_on():
     src = _src()
-    assert 'class="tier-card" data-tier="${name}"' in src
+    assert 'class="tier-card" data-tier="${esc(name)}"' in src
     assert '.tier-card[data-tier="${tierName}"]' in src
 
 
