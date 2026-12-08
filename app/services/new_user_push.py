@@ -73,7 +73,8 @@ def is_test_build(distribution: str | None) -> bool:
 
 
 def message(kind: str, app_id: str | None, c: dict) -> str:
-    who = "Signed in with Apple" if kind == "apple" else "No sign-in (purchase account)"
+    who = {"apple": "Signed in with Apple", "google": "Signed in with Google",
+           "amazon": "Signed in with Amazon"}.get(kind, "No sign-in (purchase account)")
     from app.services.app_registry import display_name
     app = display_name(app_id) or app_id or "an unknown app"
     return (f"{who} on {app}. Users: {c['total']} total, {c['new_today']} new today, "

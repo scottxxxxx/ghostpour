@@ -26,7 +26,13 @@ from fastapi import HTTPException
 
 logger = logging.getLogger("ghostpour.app_claim")
 
-STRICT_APP_CLAIM_APPS = frozenset({"n400", "i765"})
+
+def _strict() -> frozenset[str]:
+    """apps.yml `strict_app_claim` (moved from a literal 2026-12-08), read
+    per call so the set follows the registry as loaded."""
+    from app.services.app_registry import strict_app_claim_apps
+    return strict_app_claim_apps()
+
 UNSCOPED = "unscoped"
 CODE = "token_app_mismatch"
 
@@ -54,7 +60,8 @@ def refuse_reason(claim: str | None, request_app: str | None) -> str | None:
     claim = known(claim) or claim
     if claim == req:
         return None
-    if claim in STRICT_APP_CLAIM_APPS or req in STRICT_APP_CLAIM_APPS:
+    strict = _strict()
+    if claim in strict or req in strict:
         return "claim_differs_on_strict_app"
     logger.warning("token_app_mismatch_observed claim=%s request_app=%s", claim, req)
     return None
@@ -83,10 +90,11 @@ def refresh_scope(stored_app: str | None, header_app: str | None,
     stays unattributed and its token UNSCOPED, so the next refresh cannot
     launder it either."""
     stored, header = known(stored_app), known(header_app)
+    strict = _strict()
     if stored and header and stored != header and (
-            stored in STRICT_APP_CLAIM_APPS or header in STRICT_APP_CLAIM_APPS):
+            stored in strict or header in strict):
         return stored, stored
-    if stored is None and header in STRICT_APP_CLAIM_APPS and not member_of_header_app:
+    if stored is None and header in strict and not member_of_header_app:
         return None, UNSCOPED
     session = header or stored
     return session, mint_claim(session)

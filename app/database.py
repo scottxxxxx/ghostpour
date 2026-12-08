@@ -1632,6 +1632,11 @@ MIGRATIONS = [
     # DOWNGRADE does not. NULL on rows from before this column: the ordering
     # query falls back to the type list for those.
     "ALTER TABLE apple_notification_log ADD COLUMN moves_plan INTEGER",
+    # The claim's lifecycle (QA r6 on #1350): 'claimed' before processing,
+    # 'applied' once the outcome committed. NULL on every row from before
+    # this column, and those were all applied, so NULL reads as applied and
+    # nothing is backfilled. Additive; a re-run is "duplicate column name".
+    "ALTER TABLE apple_notification_log ADD COLUMN state TEXT",
     # Which store a purchase or subscription row came from (multi-store,
     # 2026-12-08; app/services/stores). Every row written before this column
     # existed is Apple's, because Apple was the only store, so the default is
@@ -1653,6 +1658,13 @@ MIGRATIONS = [
     # batch's expirationDate in App Store Connect. NULL = unknown, which
     # dispenses as before; a code past it is never handed out.
     "ALTER TABLE offer_code_pool ADD COLUMN expires_at TEXT",
+    # Which identity provider made the account (2026-12-08, Android and Fire
+    # TV sign-in). NULL on every row from before: those are Sign in with
+    # Apple, or anonymous when apple_sub starts with "anonymous:". Google
+    # and Amazon accounts set it, and their subject sits in apple_sub
+    # namespaced ("google:<sub>", "amazon:<user_id>"), so the UNIQUE index
+    # still holds and no provider's subject can collide with Apple's.
+    "ALTER TABLE users ADD COLUMN auth_provider TEXT",
 ]
 
 

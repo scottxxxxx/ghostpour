@@ -239,7 +239,10 @@ def test_an_active_app_plan_is_granted_and_acknowledged(configured, client, free
     assert configured.paths() == [
         ("GET", f"/androidpublisher/v3/applications/{TR_PKG}/purchases/subscriptionsv2/tokens/{TOKEN}"),
         ("POST", f"/androidpublisher/v3/applications/{TR_PKG}/purchases/subscriptions/tr_monthly/tokens/{TOKEN}:acknowledge"),
+        # The charge read (test_store_plan_charges.py); this fake has no orders.
+        ("GET", f"/androidpublisher/v3/applications/{TR_PKG}/orders/GPA.1234-5678-9012-34567"),
     ]
+    assert j["charge"] == "none"
 
 
 def test_the_token_exchange_is_a_signed_service_account_jwt(configured, client, free_user):

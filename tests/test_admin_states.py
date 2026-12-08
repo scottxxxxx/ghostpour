@@ -61,6 +61,7 @@ let _openDetailEmail = null;
 let currentUserTier = '', currentUserId = '', simulationState = null;
 const _telCharts = {};
 const _telForeground = '#fff';
+function _cssVar() { return ''; } function _isLight() { return false; } function _themeColor(c) { return c; }
 const calls = [];
 const fetched = [];
 const els = {};
@@ -105,6 +106,8 @@ process.on('unhandledRejection', (e) => { unhandled++; console.error('unhandled:
 function _markAllStale() {}
 function _writeViewHash() {}
 function refreshCertPinBanner() { calls.push('refreshCertPinBanner'); }
+function loadPortfolio() {}
+function loadDigest() {}
 function appQuery() { return ''; }
 const _TAB_LOADERS = {};
 const card = (label, value, color, sub) => `<div class="card">${label}=${value}</div>`;

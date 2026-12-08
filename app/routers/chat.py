@@ -1988,8 +1988,7 @@ async def _chat_impl(
     # the connection AND from the form). Stamped here, overwriting anything
     # the client sent under these keys, and persisted by log_usage. Country,
     # region and city only; the raw IP is never stored.
-    from app.services.app_registry import country_only_geo_apps
-    from app.services.usage_tracker import PLACE_APPS
+    from app.services.app_registry import country_only_geo_apps, place_geo_apps
     if app_id in country_only_geo_apps():
         # Country only, from the connection. Region and city are cleared too,
         # so nothing a client sends under those keys can ride along.
@@ -2000,7 +1999,7 @@ async def _chat_impl(
         body.metadata["geo_country"] = (geoip.lookup(client_ip(request)) or {}).get("country")
         body.metadata.pop("geo_region", None)
         body.metadata.pop("geo_city", None)
-    elif app_id in PLACE_APPS:
+    elif app_id in place_geo_apps():
         from app.services.client_ip import client_ip
         from app.services import geoip
         if body.metadata is None:

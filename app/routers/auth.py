@@ -11,8 +11,10 @@ from app.database import get_db
 from app.models.user import (
     ANONYMOUS_SUB_PREFIX,
     AnonymousAuthRequest,
+    AmazonAuthRequest,
     AppleAuthRequest,
     AuthResponse,
+    GoogleAuthRequest,
     RefreshRequest,
     UserPublic,
 )
@@ -185,6 +187,50 @@ async def apple_auth(
     return resp
 
 
+@router.post("/google", response_model=AuthResponse)
+async def google_auth(
+    body: GoogleAuthRequest,
+    request: Request,
+    db: aiosqlite.Connection = Depends(get_db),
+):
+    """Exchange a Google ID token for GP tokens (Android, 2026-12-08). Dark
+    per app until `sign_in.google.client_ids` is set in apps.yml; see
+    app/services/google_auth.py for the checks and the docs they follow."""
+    from app.services import google_auth as _google, provider_sign_in
+    client_ids = provider_sign_in.client_ids_or_403(request, "google")
+    try:
+        claims = await _google.averify_id_token(body.id_token, client_ids)
+    except Exception as e:  # noqa: BLE001: any failure is a refused token
+        raise HTTPException(status_code=401, detail={
+            "code": "invalid_google_token", "message": type(e).__name__})
+    email = claims.get("email") if claims.get("email_verified") is True else None
+    return await provider_sign_in.sign_in(
+        db, request, provider="google", subject=str(claims["sub"]), email=email,
+        display_name=body.full_name or claims.get("name"),
+        anonymous_token=body.anonymous_token)
+
+
+@router.post("/amazon", response_model=AuthResponse)
+async def amazon_auth(
+    body: AmazonAuthRequest,
+    request: Request,
+    db: aiosqlite.Connection = Depends(get_db),
+):
+    """Exchange a Login with Amazon access token for GP tokens (Fire TV,
+    2026-12-08). Dark per app until `sign_in.amazon.client_ids` is set in
+    apps.yml; see app/services/amazon_auth.py for the checks."""
+    from app.services import amazon_auth as _amazon, provider_sign_in
+    client_ids = provider_sign_in.client_ids_or_403(request, "amazon")
+    try:
+        who = await _amazon.verify_access_token(body.access_token, client_ids)
+    except _amazon.AmazonTokenError as e:
+        raise HTTPException(status_code=401, detail={
+            "code": "invalid_amazon_token", "message": str(e)})
+    return await provider_sign_in.sign_in(
+        db, request, provider="amazon", subject=who["user_id"], email=who["email"],
+        display_name=body.full_name or who["name"], anonymous_token=body.anonymous_token)
+
+
 async def _anonymous_from_token(db, jwt_service, token: str) -> tuple[dict | None, str | None]:
     """(the anonymous account row, None) or (None, why it cannot merge)."""
     import jwt as pyjwt
@@ -219,7 +265,8 @@ _ANONYMOUS_RPM_PER_IP = 5
 # Anonymous mints in these apps send no new-account push to Scott's phones.
 # techrehearsal (2026-11-30) mints one at every first launch, so a push per
 # mint would be a push per download. A Sign in with Apple still pushes.
-NO_NEW_USER_PUSH_APPS = frozenset({"n400", "i765", "techrehearsal"})
+# The list is apps.yml `quiet_anonymous_mints` since 2026-12-08, read per
+# call through app_registry.quiet_anonymous_mint_apps().
 
 
 def anonymous_sub(install_id: str, app_id: str | None = None) -> str:
@@ -296,7 +343,8 @@ async def anonymous_auth(
             # one, so a push per mint is a push per download, or per scripted
             # mint. They stay countable in users and usage_log. TestFlight and
             # Xcode installs are not pushed or counted (2026-10-14).
-            if app_id not in NO_NEW_USER_PUSH_APPS and not test_build:
+            from app.services.app_registry import quiet_anonymous_mint_apps
+            if app_id not in quiet_anonymous_mint_apps() and not test_build:
                 new_user_push.schedule(new_id, "anonymous", app_id, request.app.state.settings)
         except sqlite3.IntegrityError:
             # A concurrent first call for the same install won the insert.

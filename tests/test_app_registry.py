@@ -184,3 +184,41 @@ def test_app_stores_is_apple_only_with_a_bundle_id_plus_the_listed_stores(monkey
     assert app_registry.app_stores(" B ") == ["amazon", "google_play"]
     assert app_registry.app_stores("c") == []
     assert app_registry.app_stores("nope") == [] and app_registry.app_stores(None) == []
+
+
+# The five lists moved to apps.yml on 2026-12-08, written out as they stood in
+# code (origin/main 7af3e00d). Checked against the real apps.yml and against
+# the fallback registry, so neither a config edit nor a broken file moves them.
+OLD_STRICT_APP_CLAIM_APPS = frozenset({"n400", "i765"})
+OLD_PLACE_APPS = frozenset({"n400", "i765"})
+OLD_CARRY_APPS = frozenset({"n400", "i765"})
+OLD_USAGE_LOG_EXPIRING_APPS = ("n400", "i765")
+OLD_NO_NEW_USER_PUSH_APPS = frozenset({"n400", "i765", "techrehearsal"})
+
+
+def test_the_five_moved_lists_match_the_old_literals(registry):
+    assert app_registry.strict_app_claim_apps() == OLD_STRICT_APP_CLAIM_APPS
+    assert app_registry.place_geo_apps() == OLD_PLACE_APPS
+    assert app_registry.anonymous_spend_carry_apps() == OLD_CARRY_APPS
+    assert app_registry.usage_log_expiring_apps() == OLD_USAGE_LOG_EXPIRING_APPS
+    assert app_registry.quiet_anonymous_mint_apps() == OLD_NO_NEW_USER_PUSH_APPS
+
+
+def test_the_moved_lists_follow_apps_yml(monkeypatch):
+    """A flag in apps.yml is what decides, so a new app joins a list by config."""
+    import copy
+
+    from app.routers import config as config_router
+    reg = copy.deepcopy(config_router.load_apps(force=True))
+    reg["apps"]["demoapp"] = {"dir": "demoapp", "strict_app_claim": True, "place_geo": True,
+                              "anonymous_spend_carry": True, "usage_log_expiring": True,
+                              "quiet_anonymous_mints": True}
+    monkeypatch.setattr(config_router, "_apps_cache", reg)
+    assert "demoapp" in app_registry.strict_app_claim_apps()
+    assert "demoapp" in app_registry.place_geo_apps()
+    assert "demoapp" in app_registry.anonymous_spend_carry_apps()
+    assert app_registry.usage_log_expiring_apps() == ("n400", "i765", "demoapp")
+    assert "demoapp" in app_registry.quiet_anonymous_mint_apps()
+    from app.services import app_claim
+    assert app_claim.refuse_reason("demoapp", "shouldersurf") == "claim_differs_on_strict_app"
+    monkeypatch.setattr(config_router, "_apps_cache", None)

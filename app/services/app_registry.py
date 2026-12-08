@@ -135,6 +135,13 @@ _FALLBACK_FLAGGED = {
     "country_only_geo": ("shouldersurf",),
     "tier_app": ("shouldersurf",),
     "legacy_unnamespaced": ("shouldersurf",),
+    # Moved from code to apps.yml on 2026-12-08, each equal to the literal it
+    # replaced (app_claim, usage_tracker, anonymous_budget, retention, auth).
+    "strict_app_claim": ("n400", "i765"),
+    "place_geo": ("n400", "i765"),
+    "anonymous_spend_carry": ("n400", "i765"),
+    "usage_log_expiring": ("n400", "i765"),
+    "quiet_anonymous_mints": ("n400", "i765", "techrehearsal"),
 }
 
 
@@ -142,7 +149,7 @@ def _flagged(flag: str) -> list[str]:
     apps = _registry().get("apps") or {}
     if not any(isinstance(v, dict) and flag in v for v in apps.values()):
         return list(_FALLBACK_FLAGGED.get(flag, ()))
-    return [a.app_id for a in all_apps().values() if getattr(a, flag)]
+    return [a.app_id for a in all_apps().values() if a.raw.get(flag)]
 
 
 def tier_app_id() -> str:
@@ -164,6 +171,59 @@ def anonymous_apps() -> frozenset[str]:
 
 def country_only_geo_apps() -> frozenset[str]:
     return frozenset(_flagged("country_only_geo"))
+
+
+# Sign-in providers other than Apple (2026-12-08, Android and Fire TV). Dark
+# by default: an app offers a provider only once its OAuth client ids are
+# listed, and those ids are public values, not secrets:
+#   sign_in:
+#     google:
+#       client_ids: [1234-abc.apps.googleusercontent.com]
+SIGN_IN_PROVIDERS = ("google", "amazon")
+
+
+def sign_in_client_ids(app_id: str | None, provider: str) -> tuple[str, ...]:
+    """The client ids this app accepts for `provider`; () means the app
+    does not offer it, which is the default for every app."""
+    spec = get_app(app_id)
+    block = spec.raw.get("sign_in") if spec else None
+    entry = block.get(provider) if isinstance(block, dict) else None
+    ids = entry.get("client_ids") if isinstance(entry, dict) else None
+    if isinstance(ids, str):
+        ids = [ids]
+    if not isinstance(ids, list):
+        return ()
+    return tuple(str(i).strip() for i in ids if str(i).strip())
+
+
+def strict_app_claim_apps() -> frozenset[str]:
+    """Apps where a token minted for another app is REFUSED, not just logged
+    (app_claim.py). `strict_app_claim: true`."""
+    return frozenset(_flagged("strict_app_claim"))
+
+
+def place_geo_apps() -> frozenset[str]:
+    """Apps whose usage rows carry a jurisdiction, case id and IP-derived
+    place (the form apps). `place_geo: true`."""
+    return frozenset(_flagged("place_geo"))
+
+
+def anonymous_spend_carry_apps() -> frozenset[str]:
+    """Apps whose anonymous spend is carried through a delete or an expiry,
+    so a lifetime cap cannot be reset. `anonymous_spend_carry: true`."""
+    return frozenset(_flagged("anonymous_spend_carry"))
+
+
+def usage_log_expiring_apps() -> tuple[str, ...]:
+    """Apps whose usage_log rows expire after the retention window, in
+    apps.yml order. `usage_log_expiring: true`."""
+    return tuple(_flagged("usage_log_expiring"))
+
+
+def quiet_anonymous_mint_apps() -> frozenset[str]:
+    """Apps whose anonymous mints send no new-account push (one push per
+    download otherwise). `quiet_anonymous_mints: true`."""
+    return frozenset(_flagged("quiet_anonymous_mints"))
 
 
 # Money (2026-12-08). Fallbacks are the literals that lived in

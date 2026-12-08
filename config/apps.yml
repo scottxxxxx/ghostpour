@@ -43,6 +43,12 @@
 #                                example_monthly: com.example.sub.monthly
 #                        A store product grants whatever its Apple product
 #                        grants; an unlisted product grants nothing.
+#   sign_in              per provider other than Sign in with Apple, the OAuth
+#                        client ids this app accepts. Unset = not offered
+#                        (403 sign_in_not_offered). Public ids, not secrets:
+#                          sign_in:
+#                            google:
+#                              client_ids: [1234-abc.apps.googleusercontent.com]
 # =============================================================================
 
 default_app: shouldersurf
@@ -93,6 +99,7 @@ apps:
     display_name: Tech Rehearsal
     platforms: [ios]
     anonymous_accounts: true
+    quiet_anonymous_mints: true   # moved from code 2026-12-08: no push per mint
     bundle_id: com.weirtech.techrehearsal
     # Per-app CQ identity (#cq). TR is a separate ContextQuilt app with its own
     # CQ app_id, so its writes must reach CQ tagged as bc6efb4c (not the default
@@ -159,6 +166,13 @@ apps:
     label: N-400 Helper
     platforms: [ios, android]
     anonymous_accounts: true
+    # Moved from code 2026-12-08 (app_registry._FALLBACK_FLAGGED holds the
+    # same values for when this file cannot be read):
+    strict_app_claim: true        # a token minted for another app is refused
+    place_geo: true               # usage rows carry jurisdiction, case id, IP place
+    anonymous_spend_carry: true   # anonymous spend survives a delete or expiry
+    usage_log_expiring: true      # usage_log rows expire after the window
+    quiet_anonymous_mints: true   # no new-account push per anonymous mint
     bundle_id: com.weirtech.n400helper
     # Apple's App Store Server Notifications for this bundle are RECORDED,
     # never acted on (Scott, 2026-10-18: purchase stats with no N-400 code
@@ -251,6 +265,13 @@ apps:
     label: "Forms Helper: Immigration"
     platforms: [ios]
     anonymous_accounts: true
+    # Moved from code 2026-12-08 (app_registry._FALLBACK_FLAGGED holds the
+    # same values for when this file cannot be read):
+    strict_app_claim: true        # a token minted for another app is refused
+    place_geo: true               # usage rows carry jurisdiction, case id, IP place
+    anonymous_spend_carry: true   # anonymous spend survives a delete or expiry
+    usage_log_expiring: true      # usage_log rows expire after the window
+    quiet_anonymous_mints: true   # no new-account push per anonymous mint
     bundle_id: com.weirtech.i765helper
     # Registered 2026-10-09, before any build, for the same reason n400 was:
     # resolve_app_dir fails open, and an unregistered id would be served
