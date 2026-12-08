@@ -1613,6 +1613,25 @@ MIGRATIONS = [
     )""",
     "CREATE INDEX IF NOT EXISTS idx_help_ask_day ON help_ask_events(day)",
     "CREATE INDEX IF NOT EXISTS idx_help_ask_received ON help_ask_events(received_at)",
+    # Every Apple server notification applied, by notificationUUID, with its
+    # signedDate (QA D8, 2026-12-08; app/routers/apple_webhooks.py
+    # _claim_notification). A redelivery is recognised and skipped, and a
+    # notification signed before one already applied to the same
+    # subscription is ignored. A row without a UUID (older test payloads)
+    # is keyed on the subscription, the date and the type.
+    """CREATE TABLE IF NOT EXISTS apple_notification_log (
+        notification_uuid TEXT PRIMARY KEY NOT NULL,
+        original_transaction_id TEXT,
+        notification_type TEXT,
+        signed_date_ms INTEGER,
+        received_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_apple_notification_log_otid ON apple_notification_log(original_transaction_id, signed_date_ms)",
+    # Whether the logged notification moved the plan, so a renewal preference
+    # UPGRADE (which moves it now) makes an older DID_RENEW stale and a
+    # DOWNGRADE does not. NULL on rows from before this column: the ordering
+    # query falls back to the type list for those.
+    "ALTER TABLE apple_notification_log ADD COLUMN moves_plan INTEGER",
 ]
 
 

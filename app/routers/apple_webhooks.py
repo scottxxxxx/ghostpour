@@ -213,11 +213,154 @@ async def _renew_same_tier(
     await db.commit()
 
 
+def _is_other_subscription(matched_by_token: bool, user: dict,
+                           original_transaction_id: str | None) -> bool:
+    """True when an ENDING notification is about a subscription other than
+    the one this account's plan rests on (QA D2, 2026-12-08).
+
+    Only reachable through the appAccountToken fallback: the primary lookup
+    matched on the notification's own id, so it is by definition the
+    account's subscription. The token says WHOSE subscription it is, never
+    WHICH: one person can hold a lapsed Production subscription beside a
+    live one (2026-10-21, Scott's own account), or two subscriptions under
+    two Apple IDs. An EXPIRED or REFUND for the old one must not take the
+    plan the current one pays for. An account with NO subscription id on
+    file keeps the old behavior: nothing says its plan comes from another
+    subscription, and the token is the only link there is.
+    """
+    if not matched_by_token or not original_transaction_id:
+        return False
+    current = user.get("original_transaction_id")
+    return bool(current) and current != original_transaction_id
+
+
+def _kept_current_plan(user_id: str, old_tier: str, notification_type: str,
+                       original_transaction_id: str | None) -> dict:
+    logger.warning(
+        "Apple notification: %s for subscription %s is not the one user %s's %s "
+        "plan rests on; plan kept", notification_type, original_transaction_id,
+        user_id, old_tier)
+    return {"status": "received", "action": "none", "reason": "not_current_subscription",
+            "tier": old_tier}
+
+# The notifications that move a plan. Only one of these, applied and signed
+# LATER, makes an older notification stale (qa-backend round 2 on #1287): a
+# DID_RENEW that failed once and is retried after the user turned auto-renew
+# off is still a real renewal, so a status-only notice (renewal status,
+# billing retry, price increase, test) or a renewal preference change never
+# blocks an older one.
+_ORDERING_TYPES = ("SUBSCRIBED", "DID_RENEW", "EXPIRED", "GRACE_PERIOD_EXPIRED",
+                   "REVOKE", "REFUND")
+
+
+def _moves_plan(notification_type: str, subtype: str | None) -> bool:
+    """True for a notification that moves the plan, so an older one is stale
+    behind it. A DID_CHANGE_RENEWAL_PREF UPGRADE moves the plan now (#1277:
+    Apple bills the higher plan immediately), so a Plus DID_RENEW retried
+    after a Pro upgrade must not put the subscriber back on Plus, the shape
+    of the 2026-12-03 case. A DOWNGRADE or crossgrade waits for the next
+    renewal and never blocks."""
+    if notification_type in _ORDERING_TYPES:
+        return True
+    return notification_type == "DID_CHANGE_RENEWAL_PREF" and subtype == "UPGRADE"
+
+
+def _signed_ms(notification: dict) -> int | None:
+    try:
+        v = notification.get("signedDate")
+        return int(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+async def _claim_notification(db: aiosqlite.Connection, request: Request,
+                              notification: dict) -> dict | None:
+    """Apply each notification once, and never after a newer one (QA D8,
+    2026-12-08).
+
+    Apple redelivers a notification it believes failed, for days, and
+    redeliveries keep their notificationUUID and signedDate. Two things went
+    wrong without this: a duplicate DID_RENEW reset the allocation a second
+    time, and an EXPIRED that was delayed past a RESUBSCRIBE of the same
+    subscription took the new plan away.
+
+    Returns None when this notification should be processed (and records
+    it), or the response to send instead. The record is released again if
+    processing fails, so Apple's retry is applied rather than swallowed.
+    """
+    uuid_ = notification.get("notificationUUID")
+    signed = _signed_ms(notification)
+    data = notification.get("data") or {}
+    txn = data.get("signedTransactionInfo")
+    otid = txn.get("originalTransactionId") if isinstance(txn, dict) else None
+    ntype = notification.get("notificationType") or ""
+    if uuid_:
+        seen = await (await db.execute(
+            "SELECT 1 FROM apple_notification_log WHERE notification_uuid = ?",
+            (uuid_,))).fetchone()
+        if seen:
+            logger.info("Apple notification %s (%s) already applied; ignored", uuid_, ntype)
+            return {"status": "received", "action": "duplicate"}
+    if otid and signed is not None:
+        newest = await (await db.execute(
+            "SELECT MAX(signed_date_ms) FROM apple_notification_log "
+            "WHERE original_transaction_id = ? AND (moves_plan = 1 OR "
+            "(moves_plan IS NULL AND notification_type IN (%s)))"
+            % ",".join("?" * len(_ORDERING_TYPES)),
+            (otid, *_ORDERING_TYPES))).fetchone()
+        if newest and newest[0] is not None and signed < newest[0]:
+            logger.warning(
+                "Apple notification %s for %s signed %s is older than one already "
+                "applied (%s); ignored", ntype, otid, signed, newest[0])
+            return {"status": "received", "action": "ignored", "reason": "older_than_applied"}
+    if uuid_ or (otid and signed is not None):
+        key = uuid_ or f"no-uuid:{otid}:{signed}:{ntype}"
+        await db.execute(
+            "INSERT OR IGNORE INTO apple_notification_log "
+            "(notification_uuid, original_transaction_id, notification_type, "
+            " signed_date_ms, received_at, moves_plan) VALUES (?, ?, ?, ?, ?, ?)",
+            (key, otid, ntype, signed, datetime.now(timezone.utc).isoformat(),
+             1 if _moves_plan(ntype, notification.get("subtype")) else 0))
+        await db.commit()
+        request.state.assn_claim = key
+    return None
+
+
+async def _release_claim(db: aiosqlite.Connection, request: Request) -> None:
+    key = getattr(request.state, "assn_claim", None)
+    if not key:
+        return
+    try:
+        await db.execute("DELETE FROM apple_notification_log WHERE notification_uuid = ?", (key,))
+        await db.commit()
+    except Exception:
+        logger.exception("could not release Apple notification claim %s", key)
+
+
 @router.post("/apple-notifications")
 async def apple_notifications(
     body: AppleNotificationRequest,
     request: Request,
     db: aiosqlite.Connection = Depends(get_db),
+):
+    """Receive and process Apple App Store Server Notifications V2, once each
+    and in order (see `_claim_notification`). A failure or a 4xx releases the
+    claim, so Apple's retry is processed."""
+    request.state.assn_claim = None
+    try:
+        result = await _process_apple_notification(body, request, db)
+    except Exception:
+        await _release_claim(db, request)
+        raise
+    if isinstance(result, JSONResponse) and result.status_code >= 400:
+        await _release_claim(db, request)
+    return result
+
+
+async def _process_apple_notification(
+    body: AppleNotificationRequest,
+    request: Request,
+    db: aiosqlite.Connection,
 ):
     """Receive and process Apple App Store Server Notifications V2.
 
@@ -233,6 +376,10 @@ async def apple_notifications(
     except AppleJWSError as e:
         logger.warning("Apple notification JWS verification failed: %s", e)
         return JSONResponse(status_code=400, content={"error": f"JWS verification failed: {e}"})
+
+    _already = await _claim_notification(db, request, notification)
+    if _already is not None:
+        return _already
 
     notification_type = notification.get("notificationType", "")
     subtype = notification.get("subtype", "")
@@ -420,12 +567,14 @@ async def apple_notifications(
     # the column, keeps the primary key index.
     if not user and isinstance(app_account_token, str) and app_account_token:
         cursor = await db.execute(
-            "SELECT id, tier, is_trial, monthly_used_usd FROM users WHERE id = ?",
+            "SELECT id, tier, is_trial, monthly_used_usd, original_transaction_id "
+            "FROM users WHERE id = ?",
             (app_account_token.lower(),),
         )
         row = await cursor.fetchone()
         if row:
-            user = {"id": row[0], "tier": row[1], "is_trial": row[2], "monthly_used_usd": row[3]}
+            user = {"id": row[0], "tier": row[1], "is_trial": row[2], "monthly_used_usd": row[3],
+                    "original_transaction_id": row[4]}
             matched_by_token = True
 
     if not user:
@@ -601,6 +750,9 @@ async def apple_notifications(
         # EXPIRED, REVOKE, GRACE_PERIOD_EXPIRED — downgrade to free
         if old_tier == "free":
             return {"status": "received", "action": "none", "tier": "free"}
+        if _is_other_subscription(matched_by_token, user, original_transaction_id):
+            return _kept_current_plan(user_id, old_tier, notification_type,
+                                      original_transaction_id)
 
         new_tier = await _downgrade_to_free(db, user_id, tier_config)
         await _record(
@@ -620,6 +772,9 @@ async def apple_notifications(
         # REFUND — downgrade to free immediately
         if old_tier == "free":
             return {"status": "received", "action": "none", "tier": "free"}
+        if _is_other_subscription(matched_by_token, user, original_transaction_id):
+            return _kept_current_plan(user_id, old_tier, notification_type,
+                                      original_transaction_id)
 
         new_tier = await _downgrade_to_free(db, user_id, tier_config)
         await _record("refunded", from_tier=old_tier, to_tier=new_tier)

@@ -823,8 +823,28 @@ async def verify_receipt(
                 "placeholder_report_count": await _placeholder_report_count(db, user.id),
             }
 
-    # Detect free trial: prefer explicit flag from client, fall back to inference
-    if body.is_trial is not None:
+    # Detect free trial. When Apple signed the transaction, its offer fields
+    # decide and the client's flag is not read (QA D5, 2026-12-08): a client
+    # sending is_trial=false on a signed FREE_TRIAL got the paid tier's
+    # unlimited allocation, and re-posting the same receipt flipped a trial
+    # to paid. Unsigned claims keep the old order: the client's flag, then
+    # inference from the offer it describes.
+    _signed_offer = identity.verified and bool(identity.money)
+    if _signed_offer:
+        from app.services import app_entitlements as _ent_trial
+        # An introductory offer at price 0 is a trial even when the discount
+        # type is missing (qa-backend on #1288): Apple's offerType 1 with
+        # nothing charged cannot be a paid period.
+        is_trial = _ent_trial.is_trial(identity.money) or (
+            identity.money.get("offer_type") == 1
+            and identity.money.get("price_paid") == 0)
+        if body.is_trial is not None and bool(body.is_trial) != is_trial:
+            logger.warning(
+                "verify-receipt: client is_trial=%s disagrees with Apple's signed offer "
+                "(offer_type=%s discount=%s) user=%s; Apple's word kept",
+                body.is_trial, identity.money.get("offer_type"),
+                identity.money.get("offer_discount_type"), user.id[:8])
+    elif body.is_trial is not None:
         is_trial = body.is_trial
     else:
         is_trial = (
@@ -6296,10 +6316,18 @@ async def _handle_stream(
             from app.services.native_actions import maybe_extract_native_action
 
             async def _meter_native(creq, cresp, cms):
-                await usage_tracker.record_and_log(
-                    stream_db, user=user, tier=tier, app_id=app_id,
-                    request=creq, response=cresp, elapsed_ms=cms,
-                    pricing=pricing)
+                # Its own connection. `stream_db` belongs to the bookkeeping
+                # loop above and is CLOSED by the time this runs (get_db
+                # exits its `async with` when that loop ends), so metering
+                # on it raised "no active connection": the extractor call
+                # went unrecorded and, because the raise lands inside
+                # maybe_extract_native_action's fail-open, the block was
+                # dropped from every streamed done event.
+                async for _native_db in _get_db():
+                    await usage_tracker.record_and_log(
+                        _native_db, user=user, tier=tier, app_id=app_id,
+                        request=creq, response=cresp, elapsed_ms=cms,
+                        pricing=pricing)
 
             _native_action = await maybe_extract_native_action(
                 provider_router, request.app.state.remote_configs,

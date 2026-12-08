@@ -138,3 +138,47 @@ def test_disabled_config_suppresses_block(client, free_user, mock_provider):
     assert r.status_code == 200
     assert "native_action" not in r.json()
     assert mock_provider.await_count == 1
+
+
+def test_streamed_answer_carries_native_action_and_meters_the_extractor(
+        client, free_user, mock_provider, tmp_db_path):
+    """Token-stream path (PostMeetingChat streams; ProjectChat never does).
+
+    The extractor sub-call was metered on the bookkeeping connection AFTER
+    that connection had closed, so it raised "no active connection" inside
+    the fail-open: the block vanished from the done event and the paid
+    extractor call left no usage row. Both halves are asserted, because the
+    block alone could come back while the metering stayed lost."""
+    import sqlite3
+    from unittest.mock import patch
+
+    _enable(client)
+    canned = mock_provider.canned_response
+    answer_text = "Here are your action items:\n1. Review HubSpot pipeline"
+    answer = canned.model_copy(update={"text": answer_text})
+    mock_provider.side_effect = [canned.model_copy(update={"text": json.dumps(
+        {"items": [{"title": "Review HubSpot pipeline", "due": None, "owner": None}]})})]
+
+    async def fake_stream(_body):
+        yield {"type": "text", "text": answer_text, "done": False}
+        yield {"type": "text", "text": "", "done": True, "response": answer}
+
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: fake_stream(b)):
+        r = client.post("/v1/chat", headers=free_user["headers"], json={
+            "provider": "anthropic", "model": "claude-haiku-4-5-20251001",
+            "system_prompt": "s", "user_content": "What are my action items?",
+            "stream": True,
+            "metadata": {"prompt_mode": "PostMeetingChat", "call_type": "query"}})
+    assert r.status_code == 200
+    done = [json.loads(line[len("data: "):]) for line in r.text.split("\n")
+            if line.startswith("data: ") and '"done"' in line]
+    assert done, r.text
+    assert done[-1].get("native_action") == {
+        "kind": "reminders", "items": [{"title": "Review HubSpot pipeline"}]}, done[-1]
+    assert mock_provider.await_count == 1          # the extractor ran once
+    conn = sqlite3.connect(tmp_db_path)
+    rows = conn.execute("SELECT call_type, status FROM usage_log ORDER BY request_timestamp"
+                        ).fetchall()
+    conn.close()
+    assert ("native_action_extract", "success") in rows, rows
