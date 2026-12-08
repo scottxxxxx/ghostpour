@@ -229,6 +229,22 @@ async def _get_auth_headers(app_id: str | None = None) -> dict[str, str]:
     # JWT auth, cached per CQ app: refresh if expired or within the 30s buffer.
     cached = _tokens.get(cq_app)
     if cached and time.time() < cached[1] - 30:
+        # Refresh AHEAD, off the turn (QA, 2026-12-08). Since the recall
+        # budget became a wall clock, the hourly mint (one pbkdf2 hash at
+        # CQ) ran inside some unlucky turn's 1.5 s. In the last few minutes
+        # of the token's life the turn keeps using the still-valid token and
+        # a background mint (the same single flight) replaces it, so no turn
+        # waits on a mint except the very first one after a restart, or one
+        # after a gap longer than the token's whole lifetime.
+        # The window is capped at half the token's lifetime (QA): a CQ
+        # that issued tokens shorter than the window would otherwise put
+        # every turn inside it and start a mint on each one.
+        _ahead = min(_REFRESH_AHEAD_SECONDS,
+                     _token_lifetimes.get(cq_app, 3600.0) / 2)
+        if time.time() >= cached[1] - _ahead:
+            failed_until = _auth_failures.get(cq_app)
+            if not (failed_until and time.time() < failed_until):
+                _start_mint(cq_app, cq_secret)
         return {"Authorization": f"Bearer {cached[0]}"}
 
     # A REJECTED credential is remembered too, and this half matters more
@@ -258,16 +274,33 @@ async def _get_auth_headers(app_id: str | None = None) -> dict[str, str]:
     # the mint, so the token never got cached and the next turn paid again.
     # Now one mint per CQ app runs at a time, the callers share it, and a
     # caller that gives up leaves it running to completion for the next one.
-    loop = asyncio.get_running_loop()
-    task = _mint_inflight.get(cq_app)
-    if task is None or task.done() or task.get_loop() is not loop:
-        task = loop.create_task(_mint_token(cq_app, cq_secret))
-        _mint_inflight[cq_app] = task
-    return await asyncio.shield(task)
+    return await asyncio.shield(_start_mint(cq_app, cq_secret))
 
 
 # cq_app -> the token mint in flight for it (see _get_auth_headers).
 _mint_inflight: dict[str, "asyncio.Task"] = {}
+
+# How long before expiry a turn starts a background refresh. CQ's tokens
+# live an hour (expires_in 3600); five minutes is room for a slow mint
+# and still one refresh per hour.
+_REFRESH_AHEAD_SECONDS = 300
+
+# cq_app -> the lifetime (expires_in) CQ gave its current token.
+_token_lifetimes: dict[str, float] = {}
+
+
+def _start_mint(cq_app: str, cq_secret: str) -> "asyncio.Task":
+    """The mint in flight for this CQ app, starting one if there is none."""
+    loop = asyncio.get_running_loop()
+    task = _mint_inflight.get(cq_app)
+    if task is None or task.done() or task.get_loop() is not loop:
+        task = loop.create_task(_mint_token(cq_app, cq_secret))
+        # A background refresh nobody awaits must not log "exception was
+        # never retrieved"; _mint_token handles its own errors, this is
+        # the belt for anything it does not.
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        _mint_inflight[cq_app] = task
+    return task
 
 
 async def _mint_token(cq_app: str, cq_secret: str) -> dict[str, str]:
@@ -282,7 +315,9 @@ async def _mint_token(cq_app: str, cq_secret: str) -> dict[str, str]:
         resp.raise_for_status()
         token_data = resp.json()
         token = token_data["access_token"]
-        _tokens[cq_app] = (token, time.time() + token_data.get("expires_in", 3600))
+        _lifetime = float(token_data.get("expires_in", 3600))
+        _tokens[cq_app] = (token, time.time() + _lifetime)
+        _token_lifetimes[cq_app] = _lifetime
         _reset_auth_failure(cq_app)
         logger.info("cq_token_refreshed", extra={"cq_app": cq_app, "expires_in": token_data.get("expires_in")})
         return {"Authorization": f"Bearer {token}"}
