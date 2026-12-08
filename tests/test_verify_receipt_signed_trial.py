@@ -78,3 +78,21 @@ def test_apples_paid_renewal_converts_the_trial(client, free_user, tmp_db_path, 
     monkeypatch.setattr(RV, "resolve_identity", _identity(PAID))
     _post(client, free_user["headers"], False)
     assert _row(tmp_db_path, free_user["user_id"])[:2] == ("plus", 0)
+
+
+INTRO_AT_ZERO = {"price_paid": 0.0, "currency": "USD", "offer_type": 1,
+                 "offer_discount_type": None, "auto_renew_status": 1}
+INTRO_PAID = {"price_paid": 4.99, "currency": "USD", "offer_type": 1,
+              "offer_discount_type": "PAY_AS_YOU_GO", "auto_renew_status": 1}
+
+
+def test_an_introductory_offer_at_price_zero_is_a_trial(client, free_user, tmp_db_path, monkeypatch):
+    monkeypatch.setattr(RV, "resolve_identity", _identity(INTRO_AT_ZERO))
+    assert _post(client, free_user["headers"], False).status_code == 200
+    assert _row(tmp_db_path, free_user["user_id"])[1] == 1
+
+
+def test_a_paid_introductory_offer_is_not_a_trial(client, free_user, tmp_db_path, monkeypatch):
+    monkeypatch.setattr(RV, "resolve_identity", _identity(INTRO_PAID))
+    assert _post(client, free_user["headers"], True).status_code == 200
+    assert _row(tmp_db_path, free_user["user_id"])[1] == 0

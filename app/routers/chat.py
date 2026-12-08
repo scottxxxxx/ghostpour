@@ -832,7 +832,12 @@ async def verify_receipt(
     _signed_offer = identity.verified and bool(identity.money)
     if _signed_offer:
         from app.services import app_entitlements as _ent_trial
-        is_trial = _ent_trial.is_trial(identity.money)
+        # An introductory offer at price 0 is a trial even when the discount
+        # type is missing (qa-backend on #1288): Apple's offerType 1 with
+        # nothing charged cannot be a paid period.
+        is_trial = _ent_trial.is_trial(identity.money) or (
+            identity.money.get("offer_type") == 1
+            and identity.money.get("price_paid") == 0)
         if body.is_trial is not None and bool(body.is_trial) != is_trial:
             logger.warning(
                 "verify-receipt: client is_trial=%s disagrees with Apple's signed offer "
