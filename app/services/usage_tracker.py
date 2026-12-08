@@ -52,7 +52,8 @@ async def _write_with_lock_retry(db: aiosqlite.Connection, sql: str, params: tup
 # The immigration form apps: a turn carries a jurisdiction and a case id,
 # and the request IP is stamped to a place (Scott, 2026-10-05). i765 joined
 # 2026-10-09 with the same columns, so one dashboard panel reads both.
-PLACE_APPS = frozenset({"n400", "i765"})
+# Which apps those are is apps.yml `place_geo` since 2026-12-08, read per
+# call through app_registry.place_geo_apps().
 # Apps whose calls record the request IP's COUNTRY and nothing finer: no
 # region, no city, no network key (Scott, 2026-11-26: "yes record ip country
 # for shoulder surf"). It puts them on the Usage by place world map.
@@ -64,7 +65,6 @@ def _country_only_apps() -> frozenset[str]:
 
 
 COUNTRY_ONLY_APPS = _country_only_apps()
-_N400_PLACE_APPS = PLACE_APPS
 _JURISDICTION_RE = re.compile(r"^US-(?:[A-Z]{2}|unknown)$")
 _UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -110,7 +110,8 @@ def n400_place_columns(request: ChatRequest, app_id: str | None) -> tuple:
     if app_id in country_only_geo_apps():
         return (None, None, _short_text(request.get_meta("geo_country"), 8),
                 None, None, None, None)
-    if app_id not in _N400_PLACE_APPS:
+    from app.services.app_registry import place_geo_apps
+    if app_id not in place_geo_apps():
         return (None,) * 7
     jur = request.get_meta("jurisdiction")
     jur = jur if isinstance(jur, str) and _JURISDICTION_RE.match(jur) else None

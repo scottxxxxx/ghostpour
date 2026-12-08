@@ -57,7 +57,8 @@ KEEP_RAW_REQUESTS_FOR: tuple[str, ...] = (
 # read the current month. ShoulderSurf and Tech Rehearsal rows are not in
 # scope: their dashboards and per-user history are a separate call.
 USAGE_LOG_RETENTION_DAYS = 90
-USAGE_LOG_EXPIRING_APPS: tuple[str, ...] = ("n400", "i765")
+# Which apps expire is apps.yml `usage_log_expiring` since 2026-12-08, read
+# per run through app_registry.usage_log_expiring_apps().
 KEEP_USAGE_ROWS_FOR: tuple[str, ...] = KEEP_RAW_REQUESTS_FOR
 
 # Dated holds: usage_log rows of one app inside a window keep their raw
@@ -271,7 +272,7 @@ async def expire_old_usage_rows(
     db: aiosqlite.Connection,
     *,
     retention_days: int = USAGE_LOG_RETENTION_DAYS,
-    apps: tuple[str, ...] = USAGE_LOG_EXPIRING_APPS,
+    apps: tuple[str, ...] | None = None,
     keep_for: tuple[str, ...] = KEEP_USAGE_ROWS_FOR,
     holds: tuple[tuple[str, str, str], ...] = HOLD_USAGE_WINDOWS,
     batch_size: int = 50,
@@ -283,7 +284,14 @@ async def expire_old_usage_rows(
     One (user, app) pair per transaction: the carry and the delete commit
     together, so a crash between them can neither lose spend nor count it
     twice. The cutoff is read once, so the rows summed are the rows deleted."""
-    from app.services.anonymous_budget import ANONYMOUS_SUB_PREFIX, CARRY_APPS
+    from app.services.anonymous_budget import ANONYMOUS_SUB_PREFIX
+    from app.services.app_registry import (
+        anonymous_spend_carry_apps,
+        usage_log_expiring_apps,
+    )
+    if apps is None:
+        apps = usage_log_expiring_apps()
+    carry_apps = anonymous_spend_carry_apps()
 
     cutoff = (await (await db.execute(
         "SELECT strftime('%Y-%m-%dT%H:%M:%S', 'now', ?)",
@@ -308,7 +316,7 @@ async def expire_old_usage_rows(
                 (user_id, app_id, cutoff, *held_args))).fetchone())[0] or 0.0)
             sub = await (await db.execute(
                 "SELECT apple_sub FROM users WHERE id = ?", (user_id,))).fetchone()
-            if (spent > 0 and app_id in CARRY_APPS and sub and sub[0]
+            if (spent > 0 and app_id in carry_apps and sub and sub[0]
                     and str(sub[0]).startswith(ANONYMOUS_SUB_PREFIX)):
                 await db.execute(
                     """INSERT INTO anonymous_spend_carry

@@ -135,6 +135,13 @@ _FALLBACK_FLAGGED = {
     "country_only_geo": ("shouldersurf",),
     "tier_app": ("shouldersurf",),
     "legacy_unnamespaced": ("shouldersurf",),
+    # Moved from code to apps.yml on 2026-12-08, each equal to the literal it
+    # replaced (app_claim, usage_tracker, anonymous_budget, retention, auth).
+    "strict_app_claim": ("n400", "i765"),
+    "place_geo": ("n400", "i765"),
+    "anonymous_spend_carry": ("n400", "i765"),
+    "usage_log_expiring": ("n400", "i765"),
+    "quiet_anonymous_mints": ("n400", "i765", "techrehearsal"),
 }
 
 
@@ -142,7 +149,7 @@ def _flagged(flag: str) -> list[str]:
     apps = _registry().get("apps") or {}
     if not any(isinstance(v, dict) and flag in v for v in apps.values()):
         return list(_FALLBACK_FLAGGED.get(flag, ()))
-    return [a.app_id for a in all_apps().values() if getattr(a, flag)]
+    return [a.app_id for a in all_apps().values() if a.raw.get(flag)]
 
 
 def tier_app_id() -> str:
@@ -187,6 +194,36 @@ def sign_in_client_ids(app_id: str | None, provider: str) -> tuple[str, ...]:
     if not isinstance(ids, list):
         return ()
     return tuple(str(i).strip() for i in ids if str(i).strip())
+
+
+def strict_app_claim_apps() -> frozenset[str]:
+    """Apps where a token minted for another app is REFUSED, not just logged
+    (app_claim.py). `strict_app_claim: true`."""
+    return frozenset(_flagged("strict_app_claim"))
+
+
+def place_geo_apps() -> frozenset[str]:
+    """Apps whose usage rows carry a jurisdiction, case id and IP-derived
+    place (the form apps). `place_geo: true`."""
+    return frozenset(_flagged("place_geo"))
+
+
+def anonymous_spend_carry_apps() -> frozenset[str]:
+    """Apps whose anonymous spend is carried through a delete or an expiry,
+    so a lifetime cap cannot be reset. `anonymous_spend_carry: true`."""
+    return frozenset(_flagged("anonymous_spend_carry"))
+
+
+def usage_log_expiring_apps() -> tuple[str, ...]:
+    """Apps whose usage_log rows expire after the retention window, in
+    apps.yml order. `usage_log_expiring: true`."""
+    return tuple(_flagged("usage_log_expiring"))
+
+
+def quiet_anonymous_mint_apps() -> frozenset[str]:
+    """Apps whose anonymous mints send no new-account push (one push per
+    download otherwise). `quiet_anonymous_mints: true`."""
+    return frozenset(_flagged("quiet_anonymous_mints"))
 
 
 # Money (2026-12-08). Fallbacks are the literals that lived in

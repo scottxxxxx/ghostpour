@@ -125,7 +125,8 @@ def network_key(ip: str | None) -> str | None:
 # Apps whose anonymous accounts get an allowance, so their spend is carried
 # through a delete. ShoulderSurf's anonymous accounts get none, so nothing of
 # theirs is kept after a delete.
-CARRY_APPS = frozenset({"n400", "i765"})
+# Which apps those are is apps.yml `anonymous_spend_carry` since 2026-12-08,
+# read per call through app_registry.anonymous_spend_carry_apps().
 
 # The spend a deleted account of this install already used, added to the
 # live sums below. users.apple_sub is UNIQUE and indexed; the carry table is
@@ -151,7 +152,8 @@ async def carry_spend_before_delete(db: aiosqlite.Connection, user_id: str,
     sub = row[0] if row else None
     if not sub or not str(sub).startswith(ANONYMOUS_SUB_PREFIX):
         return []
-    apps = [a for a in CARRY_APPS if app_id is None or a == app_id]
+    from app.services.app_registry import anonymous_spend_carry_apps
+    apps = [a for a in sorted(anonymous_spend_carry_apps()) if app_id is None or a == app_id]
     now = datetime.now(timezone.utc)
     day, day_start = now.date().isoformat(), _day_start_iso(now)
     carried = []
