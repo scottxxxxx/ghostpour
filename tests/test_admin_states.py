@@ -296,8 +296,8 @@ calls.push('during:' + JSON.stringify(during));
 
 def _providers_harness(responses, then):
     js = _STUB.replace("__RESPONSES__", json.dumps(responses)).replace("__PENDING__", "[]")
-    for name in ("adminFetch", "panelState", "panelRetry", "panelErrorText", "withPanelState",
-                 "loadProviders", "_loadProviders"):
+    for name in ("jsArg", "adminFetch", "panelState", "panelRetry", "panelErrorText",
+                 "withPanelState", "loadProviders", "_loadProviders"):
         js += _extract(name) + "\n"
     js += """
 let outcome = 'pending';
