@@ -461,6 +461,17 @@
   .tab.active { background: var(--surface); border-color: var(--border); color: var(--text); }
   .tab:hover { color: var(--text); }
   .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  /* Command palette (Cmd+K / Ctrl+K), 2026-12-08 */
+  .cmdk-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 200; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; }
+  .cmdk-backdrop[hidden] { display: none; }
+  .cmdk { width: min(560px, 100%); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 48px rgba(0,0,0,.35); overflow: hidden; }
+  .cmdk input { width: 100%; padding: 14px 16px; font-size: 16px; background: transparent; color: var(--text); border: 0; border-bottom: 1px solid var(--border); outline: none; }
+  .cmdk ul { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow-y: auto; }
+  .cmdk li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  .cmdk li .cmdk-kind { color: var(--text-dim); font-size: 12px; white-space: nowrap; }
+  .cmdk li[aria-selected="true"] { background: var(--surface-hover); outline: 2px solid var(--accent); outline-offset: -2px; }
+  .cmdk .cmdk-empty { color: var(--text-dim); padding: 12px 10px; font-size: 14px; }
+  .cmdk .cmdk-hint { color: var(--text-dim); font-size: 12px; padding: 8px 16px; border-top: 1px solid var(--border); }
 
   .section { display: none; }
   .section.active { display: block; }
@@ -695,6 +706,7 @@
         <option value="90">Last 90 days</option>
       </select>
       <button class="refresh-btn" onclick="refresh()">Refresh</button>
+      <button class="refresh-btn" onclick="openPalette()" aria-keyshortcuts="Meta+K Control+K" title="Command palette (Cmd+K or Ctrl+K)">Jump <kbd>⌘K</kbd></button>
       <button class="refresh-btn theme-btn" id="theme-btn" onclick="cycleTheme()" title="Theme: follows the system until you pick one">Auto</button>
     </div>
   </div>
@@ -9001,6 +9013,149 @@ function wireTabKeyboard() {
 }
 wireTabKeyboard();
 wireGridBalance();
+</script>
+<div class="cmdk-backdrop" id="cmdk" hidden onclick="if (event.target === this) closePalette()">
+  <div class="cmdk" role="dialog" aria-modal="true" aria-labelledby="cmdk-label">
+    <label id="cmdk-label" class="sr-only" for="cmdk-input">Command palette: jump to a tab, app, store or user, or run an action</label>
+    <input id="cmdk-input" type="text" role="combobox" aria-expanded="true" aria-controls="cmdk-list"
+      aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Jump to a tab, app, user, or action">
+    <ul id="cmdk-list" role="listbox" aria-label="Results"></ul>
+    <div class="cmdk-hint" aria-hidden="true">Up and down to move, Enter to run, Esc to close</div>
+  </div>
+</div>
+<script>
+// Command palette (2026-12-08). Cmd+K or Ctrl+K opens it from anywhere; it
+// is keyboard-only end to end: type to filter, arrows to move, Enter to run,
+// Esc to close and return focus where it was. The input is an ARIA combobox
+// over a listbox, the active option is named by aria-activedescendant, and
+// Tab stays inside the dialog. Nothing in it writes to the server: tabs,
+// filters, theme and refresh are all things the page already does on a
+// click. Users come from the Users tab's loaded rows; before that tab has
+// loaded, one item opens it.
+let _cmdkItems = [], _cmdkActive = 0, _cmdkReturn = null;
+
+// Pure: the commands for a query. `ctx` carries what the page knows
+// (tabs, apps, stores, users), so a test can drive it without a DOM.
+function _paletteItems(query, ctx) {
+  const q = (query || '').trim().toLowerCase();
+  const all = [];
+  (ctx.tabs || []).forEach(t => all.push({kind: 'Tab', label: t.label, run: {tab: t.id}}));
+  all.push({kind: 'App', label: 'All apps', run: {app: ''}});
+  (ctx.apps || []).filter(a => a.id !== 'unknown').forEach(a => all.push({kind: 'App', label: a.label || a.id, run: {app: a.id}}));
+  if ((ctx.stores || []).length > 1) {
+    all.push({kind: 'Store', label: 'All stores', run: {store: ''}});
+    ctx.stores.forEach(st => all.push({kind: 'Store', label: st.label || st.id, run: {store: st.id}}));
+  }
+  [['1', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days']]
+    .forEach(([v, l]) => all.push({kind: 'Period', label: l, run: {period: v}}));
+  all.push({kind: 'Action', label: 'Refresh', run: {action: 'refresh'}});
+  all.push({kind: 'Action', label: 'Switch theme (auto, light, dark)', run: {action: 'theme'}});
+  if (ctx.users) {
+    ctx.users.forEach(u => all.push({kind: 'User', label: u.email || u.id, run: {user: u.id, email: u.email || ''}}));
+  } else {
+    all.push({kind: 'User', label: 'Load users to search them', run: {tab: 'users'}});
+  }
+  if (!q) return all.filter(i => i.kind !== 'User' || !ctx.users).slice(0, 40);
+  const score = label => {
+    const l = label.toLowerCase();
+    if (l.startsWith(q)) return 0;
+    if (l.split(/[\s@._]+/).some(w => w.startsWith(q))) return 1;
+    if (l.includes(q)) return 2;
+    let i = 0;
+    for (const ch of l) if (ch === q[i]) i++;
+    return i === q.length ? 3 : -1;
+  };
+  return all.map((it, n) => ({it, n, s: score(`${it.label} ${it.kind}`)}))
+    .filter(x => x.s >= 0)
+    .sort((a, b) => a.s - b.s || a.n - b.n)
+    .slice(0, 40).map(x => x.it);
+}
+
+function _paletteCtx() {
+  const tabs = Array.from(document.querySelectorAll('.tabs .tab')).map(t => ({id: t.dataset.tab, label: t.textContent.trim()}));
+  const st = window._userTableState;
+  return {tabs, apps: _APPS, stores: _STORES, users: st && st.rows ? st.rows : null};
+}
+
+function _paintPalette() {
+  const list = document.getElementById('cmdk-list');
+  const input = document.getElementById('cmdk-input');
+  if (!_cmdkItems.length) {
+    list.innerHTML = '<li class="cmdk-empty" role="option" aria-disabled="true" aria-selected="false">Nothing matches.</li>';
+    input.removeAttribute('aria-activedescendant');
+    return;
+  }
+  list.innerHTML = _cmdkItems.map((it, i) =>
+    `<li id="cmdk-opt-${i}" role="option" aria-selected="${i === _cmdkActive}" onmousedown="event.preventDefault()" onclick="_runPalette(${i})"><span>${esc(it.label)}</span><span class="cmdk-kind">${esc(it.kind)}</span></li>`).join('');
+  input.setAttribute('aria-activedescendant', `cmdk-opt-${_cmdkActive}`);
+  const el = document.getElementById(`cmdk-opt-${_cmdkActive}`);
+  if (el && el.scrollIntoView) el.scrollIntoView({block: 'nearest'});
+}
+
+function openPalette() {
+  const box = document.getElementById('cmdk');
+  if (!box || !box.hidden) return;
+  _cmdkReturn = document.activeElement;
+  box.hidden = false;
+  const input = document.getElementById('cmdk-input');
+  input.value = '';
+  _cmdkItems = _paletteItems('', _paletteCtx());
+  _cmdkActive = 0;
+  _paintPalette();
+  input.focus();
+}
+
+function closePalette() {
+  const box = document.getElementById('cmdk');
+  if (!box || box.hidden) return;
+  box.hidden = true;
+  if (_cmdkReturn && _cmdkReturn.focus) _cmdkReturn.focus();
+}
+
+function _runPalette(i) {
+  const it = _cmdkItems[i];
+  if (!it) return;
+  closePalette();
+  const r = it.run;
+  if (r.tab) switchTab(r.tab);
+  else if (r.app !== undefined) {
+    document.querySelectorAll('.app-filter-cb').forEach(cb => { cb.checked = cb.value === r.app; });
+    const allBox = document.getElementById('app-filter-all');
+    if (allBox) allBox.checked = !r.app;
+    applyAppFilter();
+  } else if (r.store !== undefined) {
+    const sel = document.getElementById('store');
+    if (sel) { sel.value = r.store; applyStoreFilter(); }
+  } else if (r.period) {
+    const sel = document.getElementById('period');
+    if (sel) { sel.value = r.period; refresh(true); }
+  } else if (r.action === 'refresh') refresh();
+  else if (r.action === 'theme') cycleTheme();
+  else if (r.user) { switchTab('users'); showUserDetail(r.user, r.email || 'User'); }
+}
+
+document.addEventListener('keydown', e => {
+  const box = document.getElementById('cmdk');
+  if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+    e.preventDefault();
+    box && box.hidden ? openPalette() : closePalette();
+    return;
+  }
+  if (!box || box.hidden) return;
+  const n = _cmdkItems.length;
+  if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+  else if (e.key === 'ArrowDown' && n) { e.preventDefault(); _cmdkActive = (_cmdkActive + 1) % n; _paintPalette(); }
+  else if (e.key === 'ArrowUp' && n) { e.preventDefault(); _cmdkActive = (_cmdkActive - 1 + n) % n; _paintPalette(); }
+  else if (e.key === 'Home' && n && e.target.id !== 'cmdk-input') { e.preventDefault(); _cmdkActive = 0; _paintPalette(); }
+  else if (e.key === 'End' && n && e.target.id !== 'cmdk-input') { e.preventDefault(); _cmdkActive = n - 1; _paintPalette(); }
+  else if (e.key === 'Enter') { e.preventDefault(); _runPalette(_cmdkActive); }
+  else if (e.key === 'Tab') { e.preventDefault(); document.getElementById('cmdk-input').focus(); }
+});
+document.getElementById('cmdk-input').addEventListener('input', e => {
+  _cmdkItems = _paletteItems(e.target.value, _paletteCtx());
+  _cmdkActive = 0;
+  _paintPalette();
+});
 </script>
 </body>
 </html>
