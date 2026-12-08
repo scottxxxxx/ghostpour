@@ -51,19 +51,29 @@ class _ExtraRenderingFormatter(logging.Formatter):
     _RESERVED = frozenset(logging.LogRecord("", 0, "", 0, "", None, None).__dict__.keys()) | {"message", "asctime"}
 
     def format(self, record: logging.LogRecord) -> str:
+        from app.log_hygiene import redact
         base = super().format(record)
         extras = {
             k: v for k, v in record.__dict__.items()
             if k not in self._RESERVED and not k.startswith("_")
         }
         if not extras:
-            return base
-        return f"{base} " + " ".join(f"{k}={v}" for k, v in extras.items())
+            return redact(base)
+        # extra= values reach the record after the log_hygiene factory ran,
+        # so the finished line is redacted here (gated, cheap when clean).
+        return redact(f"{base} " + " ".join(f"{k}={v}" for k, v in extras.items()))
 
 
 _handler = logging.StreamHandler()
 _handler.setFormatter(_ExtraRenderingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
 logging.basicConfig(level=logging.INFO, handlers=[_handler], force=True)
+
+# Outbound URLs can carry credentials (Amazon RVS puts the shared secret in
+# the path): redact known shapes in every record. httpx stays at INFO, its
+# request lines time the N-400 stream open.
+from app import log_hygiene  # noqa: E402
+
+log_hygiene.install()
 
 
 @asynccontextmanager
