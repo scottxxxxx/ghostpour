@@ -21,14 +21,57 @@
 # remote-config dir (overlay) that holds this app's files. Until Phase B2
 # moves files, the dirs are empty and resolution falls back to today's flat
 # filenames, so adding this registry changes nothing on its own.
+#
+# Per-app registry fields read by app/services/app_registry.py (2026-12-08,
+# multi-app and multi-store). Each one replaced a string literal in code, and
+# each was set to exactly what that literal said, so adding them changed no
+# served value:
+#   display_name         the name a person reads, where it differs from label
+#   platforms            informational: ios, android, fire_tv, macos
+#   anonymous_accounts   /auth/anonymous may mint for this app (was
+#                        ANONYMOUS_APPS in app/models/user.py)
+#   tier_app             the ONE app whose subscription moves users.tier
+#   legacy_unnamespaced  the ONE app whose anonymous subs and CQ subjects carry
+#                        no app prefix. Permanent: accounts exist under it.
+#   country_only_geo     usage rows keep the IP country and nothing finer (was
+#                        COUNTRY_ONLY_APPS in app/services/usage_tracker.py)
+#   stores               per store other than Apple (Apple uses bundle_id):
+#                          stores:
+#                            google_play:
+#                              package_name: com.example.app
+#                              products:            # store id: Apple product id
+#                                example_monthly: com.example.sub.monthly
+#                        A store product grants whatever its Apple product
+#                        grants; an unlisted product grants nothing.
 # =============================================================================
 
 default_app: shouldersurf
+
+# Per store money. net_factor is the share of a sale the store remits to us
+# (0.85 = a 15% commission). Apple's 0.85 was APPLE_NET_FACTOR in
+# app/services/subscriptions.py. Google Play and Amazon are deliberately
+# unset until someone checks the account's actual rate: with no factor the
+# dashboard shows gross only, never a guessed net.
+stores:
+  apple:
+    net_factor: 0.85
 
 apps:
   shouldersurf:
     dir: shouldersurf
     label: ShoulderSurf
+    display_name: Shoulder Surf
+    platforms: [ios]
+    anonymous_accounts: true
+    tier_app: true
+    # List price per paid tier, for the subscription bookkeeping (was
+    # TIER_PRICE_USD in app/services/subscriptions.py). Not what anyone was
+    # charged: that is price_paid, off the store's own transaction.
+    tier_prices_usd:
+      plus: 9.99
+      pro: 14.99
+    legacy_unnamespaced: true
+    country_only_geo: true
     # Apple bundle id — the key into config/app-versions.yml. The force-upgrade
     # version gate (app/services/version_gate.py) resolves X-App-ID -> this -> the
     # app's version floor. No bundle_id => the gate can't resolve a floor and
@@ -47,6 +90,9 @@ apps:
   techrehearsal:
     dir: techrehearsal
     label: Tech Rehearsal
+    display_name: Tech Rehearsal
+    platforms: [ios]
+    anonymous_accounts: true
     bundle_id: com.weirtech.techrehearsal
     # Per-app CQ identity (#cq). TR is a separate ContextQuilt app with its own
     # CQ app_id, so its writes must reach CQ tagged as bc6efb4c (not the default
@@ -111,6 +157,8 @@ apps:
   n400:
     dir: n400
     label: N-400 Helper
+    platforms: [ios, android]
+    anonymous_accounts: true
     bundle_id: com.weirtech.n400helper
     # Apple's App Store Server Notifications for this bundle are RECORDED,
     # never acted on (Scott, 2026-10-18: purchase stats with no N-400 code
@@ -201,6 +249,8 @@ apps:
   i765:
     dir: i765
     label: "Forms Helper: Immigration"
+    platforms: [ios]
+    anonymous_accounts: true
     bundle_id: com.weirtech.i765helper
     # Registered 2026-10-09, before any build, for the same reason n400 was:
     # resolve_app_dir fails open, and an unregistered id would be served

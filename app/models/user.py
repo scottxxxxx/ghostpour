@@ -20,7 +20,16 @@ ANONYMOUS_SUB_PREFIX = "anonymous:"
 # N-400's: no allowance at all until a verified purchase binds a plan
 # (app/services/app_entitlements.py), so the door opens onto $0 and needs
 # no anonymous caps behind it.
-ANONYMOUS_APPS = frozenset({"shouldersurf", "n400", "i765", "techrehearsal"})
+#
+# The list lives in apps.yml now (`anonymous_accounts: true` per app), read
+# once at import; app_registry falls back to exactly this list when apps.yml
+# cannot be read.
+def _anonymous_apps() -> frozenset[str]:
+    from app.services.app_registry import anonymous_apps
+    return anonymous_apps()
+
+
+ANONYMOUS_APPS = _anonymous_apps()
 
 
 class UserRecord(BaseModel):

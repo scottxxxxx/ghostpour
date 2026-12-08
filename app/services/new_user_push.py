@@ -31,7 +31,6 @@ logger = logging.getLogger(__name__)
 CATEGORY = "new_user"
 MAX_PER_HOUR = 20
 _CENTRAL = ZoneInfo("America/Chicago")
-_APP_NAMES = {"shouldersurf": "Shoulder Surf", "techrehearsal": "Tech Rehearsal"}
 _sent_at: deque[float] = deque()
 _tasks: set = set()
 
@@ -75,7 +74,8 @@ def is_test_build(distribution: str | None) -> bool:
 
 def message(kind: str, app_id: str | None, c: dict) -> str:
     who = "Signed in with Apple" if kind == "apple" else "No sign-in (purchase account)"
-    app = _APP_NAMES.get(app_id or "", app_id or "an unknown app")
+    from app.services.app_registry import display_name
+    app = display_name(app_id) or app_id or "an unknown app"
     return (f"{who} on {app}. Users: {c['total']} total, {c['new_today']} new today, "
             f"{c['active_today']} active today.")
 
