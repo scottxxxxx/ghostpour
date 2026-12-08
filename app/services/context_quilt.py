@@ -54,9 +54,12 @@ def _debug_dump_recall(body: dict, result: dict) -> None:
             json.dumps({"sent": body, "received": result}, ensure_ascii=False, indent=2)
         )
         for old in sorted(dump_dir.glob("recall-*.json"))[:-_RECALL_DUMP_KEEP]:
-            old.unlink()
+            old.unlink(missing_ok=True)   # a concurrent dump may have pruned it
     except Exception as e:  # noqa: BLE001
         logger.warning("cq_recall_debug_dump_failed", extra={"error": str(e)})
+
+# In-flight recall dumps, held so they are not garbage collected mid-write.
+_DUMP_TASKS: set = set()
 
 # Shared HTTP client (created on first use)
 _client: httpx.AsyncClient | None = None
@@ -229,6 +232,22 @@ async def _get_auth_headers(app_id: str | None = None) -> dict[str, str]:
     # JWT auth, cached per CQ app: refresh if expired or within the 30s buffer.
     cached = _tokens.get(cq_app)
     if cached and time.time() < cached[1] - 30:
+        # Refresh AHEAD, off the turn (QA, 2026-12-08). Since the recall
+        # budget became a wall clock, the hourly mint (one pbkdf2 hash at
+        # CQ) ran inside some unlucky turn's 1.5 s. In the last few minutes
+        # of the token's life the turn keeps using the still-valid token and
+        # a background mint (the same single flight) replaces it, so no turn
+        # waits on a mint except the very first one after a restart, or one
+        # after a gap longer than the token's whole lifetime.
+        # The window is capped at half the token's lifetime (QA): a CQ
+        # that issued tokens shorter than the window would otherwise put
+        # every turn inside it and start a mint on each one.
+        _ahead = min(_REFRESH_AHEAD_SECONDS,
+                     _token_lifetimes.get(cq_app, 3600.0) / 2)
+        if time.time() >= cached[1] - _ahead:
+            failed_until = _auth_failures.get(cq_app)
+            if not (failed_until and time.time() < failed_until):
+                _start_mint(cq_app, cq_secret)
         return {"Authorization": f"Bearer {cached[0]}"}
 
     # A REJECTED credential is remembered too, and this half matters more
@@ -258,16 +277,61 @@ async def _get_auth_headers(app_id: str | None = None) -> dict[str, str]:
     # the mint, so the token never got cached and the next turn paid again.
     # Now one mint per CQ app runs at a time, the callers share it, and a
     # caller that gives up leaves it running to completion for the next one.
-    loop = asyncio.get_running_loop()
-    task = _mint_inflight.get(cq_app)
-    if task is None or task.done() or task.get_loop() is not loop:
-        task = loop.create_task(_mint_token(cq_app, cq_secret))
-        _mint_inflight[cq_app] = task
-    return await asyncio.shield(task)
+    return await asyncio.shield(_start_mint(cq_app, cq_secret))
 
 
 # cq_app -> the token mint in flight for it (see _get_auth_headers).
 _mint_inflight: dict[str, "asyncio.Task"] = {}
+
+# How long before expiry a turn starts a background refresh. CQ's tokens
+# live an hour (expires_in 3600); five minutes is room for a slow mint
+# and still one refresh per hour.
+_REFRESH_AHEAD_SECONDS = 300
+
+# cq_app -> the lifetime (expires_in) CQ gave its current token.
+_token_lifetimes: dict[str, float] = {}
+
+
+async def prewarm_tokens() -> int:
+    """Mint a token for every configured CQ identity, once, at startup.
+
+    Run as a background task from the app lifespan, never awaited by it, so
+    a slow or unreachable CQ cannot hold boot or /health. Its job is the one
+    mint the background refresh cannot cover: the first turn after a
+    restart, which would otherwise pay for the pbkdf2 hash inside its recall
+    budget. Uses the same single flight, so a turn arriving mid-prewarm
+    shares the mint instead of starting a second. Returns how many
+    identities it minted for (the tests read it)."""
+    identities = {_cq_identity(None)}
+    try:
+        from app.routers.config import load_apps
+        for gp_app in (load_apps().get("apps") or {}):
+            identities.add(_cq_identity(gp_app))
+    except Exception:  # noqa: BLE001 (the default identity is still worth warming)
+        logger.warning("cq_token_prewarm could not read apps.yml; default identity only")
+    tasks = [_start_mint(cq_app, secret) for cq_app, secret in sorted(identities)
+             if cq_app and secret]
+    if tasks:
+        # Shielded: cancelling the prewarm (shutdown) must not cancel a
+        # mint a turn is waiting on through the same single flight.
+        await asyncio.gather(*(asyncio.shield(t) for t in tasks),
+                             return_exceptions=True)
+    logger.info("cq_token_prewarm identities=%d", len(tasks))
+    return len(tasks)
+
+
+def _start_mint(cq_app: str, cq_secret: str) -> "asyncio.Task":
+    """The mint in flight for this CQ app, starting one if there is none."""
+    loop = asyncio.get_running_loop()
+    task = _mint_inflight.get(cq_app)
+    if task is None or task.done() or task.get_loop() is not loop:
+        task = loop.create_task(_mint_token(cq_app, cq_secret))
+        # A background refresh nobody awaits must not log "exception was
+        # never retrieved"; _mint_token handles its own errors, this is
+        # the belt for anything it does not.
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        _mint_inflight[cq_app] = task
+    return task
 
 
 async def _mint_token(cq_app: str, cq_secret: str) -> dict[str, str]:
@@ -282,7 +346,9 @@ async def _mint_token(cq_app: str, cq_secret: str) -> dict[str, str]:
         resp.raise_for_status()
         token_data = resp.json()
         token = token_data["access_token"]
-        _tokens[cq_app] = (token, time.time() + token_data.get("expires_in", 3600))
+        _lifetime = float(token_data.get("expires_in", 3600))
+        _tokens[cq_app] = (token, time.time() + _lifetime)
+        _token_lifetimes[cq_app] = _lifetime
         _reset_auth_failure(cq_app)
         logger.info("cq_token_refreshed", extra={"cq_app": cq_app, "expires_in": token_data.get("expires_in")})
         return {"Authorization": f"Bearer {token}"}
@@ -325,13 +391,18 @@ async def _mint_token(cq_app: str, cq_secret: str) -> dict[str, str]:
                 )
         else:
             logger.warning("cq_token_error",
-                           extra={"error": str(e), "cq_app": cq_app, "status": status})
+                           extra={"error": str(e), "error_type": type(e).__name__,
+                                  "cq_app": cq_app, "status": status})
         return {"X-App-ID": cq_app}
     except Exception as e:
         # Timeout, connection refused, malformed body. Possibly transient, so
         # no cooldown: cooling these down would extend a blip into a minute of
         # degraded auth for no reason.
-        logger.warning("cq_token_error", extra={"error": str(e), "cq_app": cq_app})
+        # error_type too: an httpx timeout stringifies to "", so the
+        # message alone logged `error=` with nothing after it (QA on #1302).
+        logger.warning("cq_token_error", extra={"error": str(e),
+                                                "error_type": type(e).__name__,
+                                                "cq_app": cq_app})
         return {"X-App-ID": cq_app}
 
 
@@ -422,7 +493,18 @@ async def recall(
                 "recall_scope": merged_metadata.get("recall_scope", "full"),
             },
         )
-        _debug_dump_recall(body, result)
+        # Off the event loop (2026-12-08): the dump is a mkdir, a write, a
+        # glob, a sort and up to N unlinks, all synchronous, and it ran on
+        # the loop on every successful recall, stalling every other request
+        # in the process for as long as the disk took. Now it runs on a
+        # worker thread and the turn does not wait for it. Shallow copies,
+        # because `result` is stamped below while the thread may still be
+        # serialising it.
+        _dump_task = asyncio.get_running_loop().run_in_executor(
+            None, _debug_dump_recall, dict(body),
+            dict(result) if isinstance(result, dict) else result)
+        _DUMP_TASKS.add(_dump_task)
+        _dump_task.add_done_callback(_DUMP_TASKS.discard)
         # Stamped so the chat route can heal the per-scope incident on a
         # healthy recall (the degrade branches below stamp it too).
         if isinstance(result, dict):

@@ -126,6 +126,7 @@ async def record_subscription_event(
     offer_type: int | None = None,
     offer_discount_type: str | None = None,
     auto_renew_status: int | None = None,
+    store: str = "apple",
 ) -> str:
     """Append one subscription event and keep the user-row caches in lockstep.
 
@@ -149,14 +150,16 @@ async def record_subscription_event(
              to_tier, product_id, original_transaction_id, transaction_id,
              expires_at, environment, source, price_usd, effective_at,
              recorded_at, raw, offer_id,
-             price_paid, currency, offer_type, offer_discount_type, auto_renew_status)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+             price_paid, currency, offer_type, offer_discount_type, auto_renew_status,
+             store)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             event_id, user_id, event_type, notification_type, subtype, from_tier,
             to_tier, product_id, original_transaction_id, transaction_id,
             expires_at, environment, source, price_usd, eff,
             _now_iso(), json.dumps(raw) if raw is not None else None, offer_id,
             price_paid, currency, offer_type, offer_discount_type, auto_renew_status,
+            store,
         ),
     )
     # Advance the caches when this event marks a paid state.
@@ -215,7 +218,8 @@ async def upsert_subscription_status(
     auto_renew_status: int | None = None, offer_type: int | None = None,
     offer_discount_type: str | None = None, price_paid: float | None = None,
     currency: str | None = None, expires_at: str | None = None,
-    transaction_id: str | None = None, commit: bool = True,
+    transaction_id: str | None = None, commit: bool = True, store: str = "apple",
+    app_id: str | None = None,
 ) -> None:
     """One row per subscription. A None argument keeps the stored value
     (COALESCE), so a notification that carries no renewal info does not
@@ -233,8 +237,8 @@ async def upsert_subscription_status(
         """INSERT INTO subscription_status
              (original_transaction_id, user_id, product_id, tier, environment, status,
               auto_renew_status, offer_type, offer_discount_type, price_paid, currency,
-              expires_at, paid_ever, transaction_id, checked_at, source)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              expires_at, paid_ever, transaction_id, checked_at, source, store, app_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(original_transaction_id) DO UPDATE SET
              user_id=COALESCE(excluded.user_id, user_id),
              product_id=COALESCE(excluded.product_id, product_id),
@@ -252,10 +256,12 @@ async def upsert_subscription_status(
              paid_ever=MAX(paid_ever, excluded.paid_ever),
              transaction_id=COALESCE(excluded.transaction_id, transaction_id),
              checked_at=excluded.checked_at,
-             source=excluded.source""",
+             source=excluded.source,
+             store=excluded.store,
+             app_id=COALESCE(excluded.app_id, app_id)""",
         (original_transaction_id, user_id, product_id, tier, environment, status,
          auto_renew_status, offer_type, offer_discount_type, price_paid, currency,
-         expires_at, paid_now, transaction_id, _now_iso(), source),
+         expires_at, paid_now, transaction_id, _now_iso(), source, store, app_id),
     )
     if commit:
         await db.commit()
@@ -437,9 +443,10 @@ async def subscription_truth(db: aiosqlite.Connection, stores: tuple[str, ...] =
             "expires_at": r.get("expires_at"), "paid_ever": bool(r.get("paid_ever")),
             "checked_at": r.get("checked_at"), "source": r.get("source"),
             "original_transaction_id": r.get("original_transaction_id"),
-            # Additive: the store the subscription is with. A row from before
-            # the store column existed is Apple's.
+            # Additive (2026-12-08, multi-store): which store sold it and for
+            # which app. app_id None means the tier app (Shoulder Surf).
             "store": r.get("store") or "apple",
+            "app_id": r.get("app_id"),
         })
     received: dict[str, float] = {}
     async with db.execute(
