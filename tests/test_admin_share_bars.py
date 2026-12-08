@@ -157,6 +157,7 @@ console.log(JSON.stringify(_anaTakeaways(tel, dash)));"""
 def test_columns_fold_the_tail_and_share_of_distinct_devices():
     out = _run("""
 const _ANA_PALETTE = ['#a', '#b', '#c'];
+function _themeColor(c) { return c; }
 _anaColumns('box', [{label: '26.1', value: 41}, {label: '18.5', value: 3}, {label: '26.0.1', value: 22}, {label: 'x', value: 1}, {label: 'y', value: 1}],
             {total: 87, unit: 'devices', max: 4});
 console.log(JSON.stringify({html: node.innerHTML}));""", "_anaColumns")
