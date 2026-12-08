@@ -359,6 +359,11 @@ async def get_live_log_entry(
 # --- Remote Config Management ---
 
 
+def _install_channel(distribution, sub_environment):
+    from app.services.app_registry import install_channel
+    return install_channel(distribution, sub_environment)
+
+
 def _config_app(slug: str) -> str:
     """Bucket a config slug to an app for dashboard grouping.
 
@@ -3800,15 +3805,11 @@ async def list_users(
             "app_version": r["app_version"],
             "app_build": r["app_build"],
             "telemetry_events": r["telemetry_events"] or 0,
-            # appstore | testflight | dev | None. Telemetry distribution
-            # wins (device truth); StoreKit environment is the fallback.
-            "channel": (
-                {"production": "appstore", "sandbox": "testflight",
-                 "xcode": "dev"}.get(r["distribution"])
-                or {"Production": "appstore",
-                    "Sandbox": "testflight",
-                    "Xcode": "dev"}.get(r["sub_environment"])
-            ),
+            # appstore | testflight | dev | play | play_testing | amazon |
+            # amazon_testing | None. Telemetry distribution wins (device
+            # truth); StoreKit environment is the fallback. The Play and
+            # Amazon values are additive (app_registry.install_channel).
+            "channel": _install_channel(r["distribution"], r["sub_environment"]),
             "device": to_marketing_name(r["device_model"]),
             "location": _location(r),
         })
@@ -4417,8 +4418,7 @@ async def telemetry_rich(
         GROUP BY distribution
         ORDER BY devices DESC
     """)
-    _DIST_LABELS = {"production": "App Store", "sandbox": "TestFlight",
-                    "xcode": "Xcode (dev)"}
+    from app.services.app_registry import DISTRIBUTION_LABELS as _DIST_LABELS
     distribution = [
         {
             "channel": r["distribution"],

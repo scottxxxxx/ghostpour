@@ -64,6 +64,8 @@ def load_apps(force: bool = False) -> dict:
         _apps_cache = {
             "default_app": loaded.get("default_app", _DEFAULT_APP),
             "apps": apps,
+            # Per-store settings (commission), read by app_registry.
+            "stores": loaded.get("stores") if isinstance(loaded.get("stores"), dict) else {},
         }
     except (OSError, yaml.YAMLError, ValueError) as exc:
         logger.error("apps.yml load failed (%s); using shouldersurf-only fallback", exc)

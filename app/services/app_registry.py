@@ -153,6 +153,66 @@ def country_only_geo_apps() -> frozenset[str]:
     return frozenset(_flagged("country_only_geo"))
 
 
+# Money (2026-12-08). Fallbacks are the literals that lived in
+# app/services/subscriptions.py, used only when apps.yml cannot be read.
+_FALLBACK_TIER_PRICES_USD = {"plus": 9.99, "pro": 14.99}
+_FALLBACK_NET_FACTORS = {"apple": 0.85}
+
+
+def tier_prices_usd() -> dict[str, float]:
+    """List price per paid tier, from the tier app's `tier_prices_usd`."""
+    spec = get_app(tier_app_id())
+    raw = (spec.raw.get("tier_prices_usd") if spec else None)
+    if not isinstance(raw, dict) or not raw:
+        return dict(_FALLBACK_TIER_PRICES_USD)
+    try:
+        return {str(k): float(v) for k, v in raw.items()}
+    except (TypeError, ValueError):
+        return dict(_FALLBACK_TIER_PRICES_USD)
+
+
+def store_net_factor(store: str) -> float | None:
+    """Share of a sale the store remits (0.85 = a 15% commission), from the
+    top-level `stores.<store>.net_factor` in apps.yml. None for a store with
+    no configured factor: a dashboard then shows gross only, rather than a
+    net computed from a commission nobody has checked."""
+    stores = _registry().get("stores")
+    entry = stores.get(store) if isinstance(stores, dict) else None
+    value = entry.get("net_factor") if isinstance(entry, dict) else None
+    if value is None:
+        return _FALLBACK_NET_FACTORS.get(store)
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return _FALLBACK_NET_FACTORS.get(store)
+    return value if 0 < value <= 1 else _FALLBACK_NET_FACTORS.get(store)
+
+
+# Install channel (admin Users tab). Apple's values are the ones the
+# dashboard has always shown; the Play and Amazon ones are additive and
+# match what an Android or Fire client would report as `distribution`.
+_DISTRIBUTION_CHANNELS = {
+    "production": "appstore", "sandbox": "testflight", "xcode": "dev",
+    "google_play": "play", "play": "play",
+    "play_internal": "play_testing", "play_testing": "play_testing",
+    "amazon": "amazon", "amazon_appstore": "amazon",
+    "amazon_sandbox": "amazon_testing", "amazon_live_app_testing": "amazon_testing",
+}
+_ENVIRONMENT_CHANNELS = {"Production": "appstore", "Sandbox": "testflight", "Xcode": "dev"}
+DISTRIBUTION_LABELS = {
+    "production": "App Store", "sandbox": "TestFlight", "xcode": "Xcode (dev)",
+    "google_play": "Google Play", "play": "Google Play",
+    "play_internal": "Google Play testing", "play_testing": "Google Play testing",
+    "amazon": "Amazon Appstore", "amazon_appstore": "Amazon Appstore",
+    "amazon_sandbox": "Amazon testing", "amazon_live_app_testing": "Amazon testing",
+}
+
+
+def install_channel(distribution: str | None, sub_environment: str | None = None) -> str | None:
+    return (_DISTRIBUTION_CHANNELS.get(distribution or "")
+            or _ENVIRONMENT_CHANNELS.get(sub_environment or ""))
+
+
 def display_name(app_id: str | None) -> str | None:
     spec = get_app(app_id)
     return spec.display_name if spec else None

@@ -47,6 +47,15 @@
 
 default_app: shouldersurf
 
+# Per store money. net_factor is the share of a sale the store remits to us
+# (0.85 = a 15% commission). Apple's 0.85 was APPLE_NET_FACTOR in
+# app/services/subscriptions.py. Google Play and Amazon are deliberately
+# unset until someone checks the account's actual rate: with no factor the
+# dashboard shows gross only, never a guessed net.
+stores:
+  apple:
+    net_factor: 0.85
+
 apps:
   shouldersurf:
     dir: shouldersurf
@@ -55,6 +64,12 @@ apps:
     platforms: [ios]
     anonymous_accounts: true
     tier_app: true
+    # List price per paid tier, for the subscription bookkeeping (was
+    # TIER_PRICE_USD in app/services/subscriptions.py). Not what anyone was
+    # charged: that is price_paid, off the store's own transaction.
+    tier_prices_usd:
+      plus: 9.99
+      pro: 14.99
     legacy_unnamespaced: true
     country_only_geo: true
     # Apple bundle id — the key into config/app-versions.yml. The force-upgrade

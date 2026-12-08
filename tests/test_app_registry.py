@@ -127,3 +127,45 @@ def test_admin_apps_adds_fields_without_changing_the_old_ones(client):
     assert by_id["n400"]["platforms"] == ["ios", "android"]
     assert by_id["shouldersurf"]["stores"] == ["apple"]
     assert by_id["shouldersurf"]["display_name"] == "Shoulder Surf"
+
+
+def test_money_matches_the_old_literals(registry):
+    assert app_registry.tier_prices_usd() == {"plus": 9.99, "pro": 14.99}
+    assert app_registry.store_net_factor("apple") == 0.85
+    # No guessed commission for a store nobody has configured.
+    assert app_registry.store_net_factor("google_play") is None
+    assert app_registry.store_net_factor("amazon") is None
+
+
+def test_the_apple_factor_is_read_from_apps_yml_not_the_fallback(monkeypatch):
+    from app.routers import config as config_router
+    reg = config_router.load_apps(force=True)
+    assert reg["stores"]["apple"]["net_factor"] == 0.85
+    monkeypatch.setattr(config_router, "_apps_cache", {
+        **reg, "stores": {"apple": {"net_factor": 0.7}, "google_play": {"net_factor": 0.85}}})
+    assert app_registry.store_net_factor("apple") == 0.7
+    assert app_registry.store_net_factor("google_play") == 0.85
+    monkeypatch.setattr(config_router, "_apps_cache", {
+        **reg, "stores": {"apple": {"net_factor": 7}}})
+    assert app_registry.store_net_factor("apple") == 0.85   # out of range: ignored
+
+
+def test_subscription_money_constants_are_unchanged():
+    from app.services import subscriptions
+    assert subscriptions.TIER_PRICE_USD == {"plus": 9.99, "pro": 14.99}
+    assert subscriptions.APPLE_NET_FACTOR == 0.85
+
+
+@pytest.mark.parametrize("dist,env,want", [
+    ("production", None, "appstore"), ("sandbox", None, "testflight"), ("xcode", None, "dev"),
+    (None, "Production", "appstore"), (None, "Sandbox", "testflight"), (None, "Xcode", "dev"),
+    ("production", "Sandbox", "appstore"), (None, "Unverified", None), (None, None, None),
+    ("google_play", None, "play"), ("play_internal", None, "play_testing"),
+    ("amazon", None, "amazon"), ("amazon_sandbox", None, "amazon_testing"),
+])
+def test_install_channel(dist, env, want):
+    old = ({"production": "appstore", "sandbox": "testflight", "xcode": "dev"}.get(dist)
+           or {"Production": "appstore", "Sandbox": "testflight", "Xcode": "dev"}.get(env))
+    assert app_registry.install_channel(dist, env) == want
+    if old is not None:
+        assert want == old   # every value the old map produced is unchanged
