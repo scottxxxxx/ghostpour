@@ -532,7 +532,10 @@
       <h1>GhostPour</h1>
       <h2><span id="dash-subtitle">Admin Dashboard</span> <span id="build-badge" style="font-size:11px;color:var(--text-dim);font-weight:normal;margin-left:8px;"></span></h2>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;">
+    <!-- flex-wrap: with a store select beside the app and period ones the
+         row is wider than a phone, and without wrap Refresh fell off the
+         right edge at 390 px (2026-12-08). -->
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
       <!-- App filter. The visible control is a checkbox dropdown so more
            than one tenant can be selected at once; the hidden #app input
            still holds the comma-joined value, because several panels read
