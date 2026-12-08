@@ -76,11 +76,48 @@ def translate_to_or_model_id(anthropic_model: str) -> str | None:
     return _OR_MODEL_TRANSLATION.get(anthropic_model)
 
 
+# Provider statuses in the 4xx range that are about US (our key, our quota,
+# a slow socket), not about the request, so OpenRouter may well succeed.
+_RECOVERABLE_PROVIDER_4XX = frozenset({401, 402, 403, 408, 429})
+
+
+def provider_refused(exc: Exception) -> bool:
+    """True when Anthropic refused the REQUEST itself (prompt too long, bad
+    shape, unknown model): sending it again, here or through OpenRouter,
+    gets the same answer.
+
+    The adapters wrap every non-200 as a 502 and put Anthropic's own status
+    in `detail.details.status_code`, so the wrapper's status alone cannot
+    tell a refusal from an outage; this reads the provider's.
+
+    The 2026-09-29 spend cap is the exception that has to stay recoverable:
+    it arrives as a 400 ("You have reached your specified API usage
+    limits"), and failing over is exactly what that outage needed. It is
+    matched by the same text the provider health check alerts on.
+    """
+    if not isinstance(exc, HTTPException) or not isinstance(exc.detail, dict):
+        return False
+    upstream = (exc.detail.get("details") or {}).get("status_code")
+    if not isinstance(upstream, int) or not 400 <= upstream < 500:
+        return False
+    if upstream in _RECOVERABLE_PROVIDER_4XX:
+        return False
+    from app.services.provider_health import _BUDGET_TEXT
+    if _BUDGET_TEXT.search(str(exc.detail.get("message") or "")):
+        return False
+    return True
+
+
 def _should_fallback(exc: Exception) -> bool:
     """Decide whether this exception is the kind OR could plausibly
     recover from. Keep narrow so we don't paper over real bugs."""
     if isinstance(exc, (httpx.TimeoutException, httpx.NetworkError)):
         return True
+    if provider_refused(exc):
+        # A refused request fails the same way at OpenRouter, so falling
+        # back only doubled the latency and paged the operator for a
+        # prompt problem (QA, 2026-12-08).
+        return False
     if isinstance(exc, HTTPException):
         code = exc.status_code
         # Auth: OR has its own key → may succeed.
