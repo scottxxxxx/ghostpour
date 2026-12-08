@@ -4757,9 +4757,11 @@ function _periodCards(u) {
     card('Avg Latency', fmtMs(u.avg_latency_ms), 'orange', `Min ${fmtMs(u.min_latency_ms)} / Max ${fmtMs(u.max_latency_ms)}`) +
     card('Error Rate', errRate, (u.error_rate || 0) > 0.05 ? 'red' : 'green',
       `${fmt(u.abandoned||0)} abandoned, not counted as errors`) +
-    // A retry the guard resolved is a turn the user got fine: a quiet count
-    // in the neutral colour, so it reads as the guard working, not failure.
-    card('Retried and recovered', fmt(u.retried||0), '', 'failed once, then answered; not errors');
+    // `retried` counts calls that were retried (#1313): a `_retry` row is an
+    // extra call inside a turn whose outcome is logged elsewhere. It does NOT
+    // say the retry worked: a failed retry is its own `*_retry_failed` row,
+    // counted as an error. Neutral colour, neutral word.
+    card('Retried', fmt(u.retried||0), '', 'calls that were retried; failures of a retry count as errors');
 }
 
 async function refresh(filterChanged = false) {
@@ -5683,7 +5685,7 @@ function renderPerfKpis(d) {
       hasTtft ? `${fmt(c.ttft_n)} streaming calls; the rest never stream` : 'no streaming calls in this window, so no first-token data') +
     _perfKpi('Error rate', _latPct(c.error_rate), (c.error_rate || 0) > 0.05 ? 'red' : '',
       _perfDeltaHtml(perfDelta(c.error_rate, p.error_rate, true), pctAbs),
-      `errors over calls that reached an outcome; ${fmt(c.abandoned || 0)} abandoned and ${fmt(c.retried || 0)} retried and recovered left out`) +
+      `errors over calls that reached an outcome; ${fmt(c.abandoned || 0)} abandoned and ${fmt(c.retried || 0)} retried calls left out (a failed retry counts as an error)`) +
     _perfKpi('Tokens/s', tps(c.tokens_per_second), '', _perfDeltaHtml(perfDelta(c.tokens_per_second, p.tokens_per_second, false), tps),
       'total-time: output tokens over the whole call') +
     _perfKpi('Cache hit', _latPct(c.cache_hit_ratio), '', _perfDeltaHtml(perfDelta(c.cache_hit_ratio, p.cache_hit_ratio, false), pctAbs),
@@ -5742,7 +5744,7 @@ function _perfBucketTip(b) {
   return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
     `<div style="color:#8b949e;margin-bottom:2px">${esc(b.bucket)} UTC</div>` +
     row('p50 / p95 / p99', `${fmtMs(b.p50)} / ${fmtMs(b.p95)} / ${fmtMs(b.p99)}`) +
-    row(`ok, ${fmt(b.errors)} errors (${_latPct(b.error_rate)}), ${fmt(b.abandoned || 0)} abandoned, ${fmt(b.retried || 0)} retried and recovered`, fmt(b.n)) +
+    row(`ok, ${fmt(b.errors)} errors (${_latPct(b.error_rate)}), ${fmt(b.abandoned || 0)} abandoned, ${fmt(b.retried || 0)} retried`, fmt(b.n)) +
     ttft +
     row('tok/s total-time', _latTps(b.tokens_per_second)) +
     row(`per call, cache hit ${_latPct(b.cache_hit_ratio)}`, fmtCost(b.cost_per_call)) +
@@ -5962,7 +5964,7 @@ const _PERF_COLS = [
   ['ttft_p50', 'First token p50', r => (r.ttft_n ? fmtMs(r.ttft_p50) : 'none'), 'Over the streaming calls only; none when nothing streamed'],
   ['ttft_coverage', 'First-token coverage', r => _latPct(r.ttft_coverage), 'Streaming calls over all successful calls'],
   ['tokens_per_second', 'Tokens/s', r => _latTps(r.tokens_per_second), 'Output tokens over the whole call (total-time)'],
-  ['error_rate', 'Errors', r => `<span style="color:${(r.error_rate || 0) > 0.05 ? 'var(--red)' : 'inherit'}">${_latPct(r.error_rate)}</span>`, 'Errors over calls that reached an outcome; abandons and recovered retries left out'],
+  ['error_rate', 'Errors', r => `<span style="color:${(r.error_rate || 0) > 0.05 ? 'var(--red)' : 'inherit'}">${_latPct(r.error_rate)}</span>`, 'Errors over calls that reached an outcome; abandons and retried calls left out, a failed retry counts as an error'],
   ['cost_per_call', 'Cost/call', r => fmtCost(r.cost_per_call), ''],
 ];
 
@@ -6727,7 +6729,7 @@ async function _loadErrors() {
   summaryEl.innerHTML =
     card('Total Errors', fmt(totalErrors), totalErrors > 0 ? 'red' : 'green') +
     card('Abandoned', fmt(data.abandoned || 0), '', 'client hung up before an outcome; not in the errors') +
-    card('Retried and recovered', fmt(data.retried || 0), '', 'failed once, then answered; not in the errors') +
+    card('Retried', fmt(data.retried || 0), '', 'calls that were retried; failures of a retry count as errors') +
     Object.entries(data.by_status).map(([s,c]) => card(s, fmt(c), s === 'error' ? 'red' : 'orange')).join('') +
     Object.entries(data.by_provider).map(([p,c]) => card(p + ' errors', fmt(c), 'red')).join('');
 

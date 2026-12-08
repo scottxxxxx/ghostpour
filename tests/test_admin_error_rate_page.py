@@ -26,12 +26,14 @@ def test_overview_shows_the_servers_rate_not_errors_over_requests():
     assert "2 abandoned" in h and "4 OK / 3 errors / 2 abandoned" in h
 
 
-def test_recovered_retries_are_a_quiet_count_of_their_own():
+def test_retried_is_a_neutral_count_of_its_own():
     h = _cards({"total_requests": 12, "successful": 4, "errors": 3, "abandoned": 2, "retried": 3,
                 "error_rate": 0.4286})
-    card = h.split("Retried and recovered")[1].split("</div></div>")[0]
+    card = h.split(">Retried<")[1].split("</div></div>")[0]
     assert '<div class="value ">3<' in card, "neutral class, not red or orange"
-    assert "42.9%" in h, "the server's rate, recovered retries already out of it"
+    assert "recovered" not in h.lower(), "a retry row does not say the retry worked"
+    assert "failures of a retry count as errors" in card
+    assert "42.9%" in h, "the server's rate, retried rows already out of it"
 
 
 def test_a_null_rate_reads_n_a_never_zero():
@@ -47,4 +49,4 @@ def test_performance_bucket_tip_names_abandons():
     js = "".join(_extract(n) + "\n" for n in _HELPERS + ("_perfBucketTip",)) + \
         f"console.log(JSON.stringify(_perfBucketTip({json.dumps(b)})));"
     h = _node(js)
-    assert "3 errors (42.9%), 2 abandoned, 1 retried and recovered" in h
+    assert "3 errors (42.9%), 2 abandoned, 1 retried" in h
