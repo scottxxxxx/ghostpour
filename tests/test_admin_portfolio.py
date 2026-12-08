@@ -155,6 +155,8 @@ def test_each_app_has_its_money_and_its_cost(seeded):
     assert body["ai_cost_scope"] == "all_stores"
     assert n4["money_in"]["app_purchases"] == {"USD": 29.99} and n4["ai_cost_usd"] == 0
     assert body["unattributed"] == [{"product_id": "com.nobody.configured", "money_in": {"USD": 2.0}}]
+    assert body["totals"]["money_in"] == {"USD": 46.97, "EUR": 14.99}, \
+        "the whole business holds the money no app claims, and keeps EUR apart"
     assert body["money_includes_stats_excluded"] is True
     days = [d["day"] for d in ss["daily"]]
     assert len(days) == 7 and days[-1] == datetime.now(timezone.utc).date().isoformat()
@@ -165,6 +167,7 @@ def test_the_app_filter_narrows_every_figure(seeded):
     body = _get(seeded, "&app=techrehearsal")
     assert [a["app"] for a in body["apps"]] == ["techrehearsal"]
     assert body["totals"] == {"ai_cost_usd": 1.0, "money_in": {"EUR": 14.99}}
+    assert body["unattributed"] == [], "money no app claims is not the filtered app's"
 
 
 def test_another_store_sees_none_of_apples_money(seeded):
@@ -267,7 +270,8 @@ def test_whole_business_row_sums_cards_and_unknown_sits_in_the_footnote():
     total = h.split("<article")[1]
     assert "pf-total" in total and "Whole business" in total
     # in 100 (the only USD money); cost 10 + 1 + 3 + 0.5 unknown; EUR present, so no margin
-    assert "$100" in total and "$14.50" in total and "margin n/a" in total and "EUR 9" in total
+    assert "$102" in total and "$14.50" in total and "margin n/a" in total and "EUR 9" in total
+    assert "No app: $2.00 of this" in total, "money with no app is a line in the whole business"
     assert "2 of 3 apps with money recorded" in total
     assert 'data-app="unknown"' not in h, "no lone unknown card"
     assert "Calls with no app id" in out["foot"] and "$0.50" in out["foot"]
@@ -325,3 +329,23 @@ let _STORES = [{id: 'apple', label: 'App Store'}, {id: 'google_play', label: 'Go
     assert ss.count("not recorded") == 1 and "$14.23" in ss
     assert tr.count("not recorded") == 2 and "n/a" in tr and "-$" not in tr and 'class="pf-dim"' in tr
     assert "Google Play" in h and ">AI cost<" in h
+
+
+def test_whole_business_margin_counts_no_app_money_but_never_mixes_currencies():
+    big = _CARDS["apps"][0]
+    usd = _render({"days": 7, "store_filter": [], "apps": [big],
+                   "unattributed": [{"product_id": "p", "money_in": {"USD": 2}}]})["h"].split("<article")[1]
+    assert "$102" in usd and "$92" in usd and "margin n/a" not in usd
+    pln = _render({"days": 7, "store_filter": [], "apps": [big],
+                   "unattributed": [{"product_id": "p", "money_in": {"PLN": 39}}]})
+    total = pln["h"].split("<article")[1]
+    assert "$100" in total and "$139" not in total and "margin n/a" in total
+    assert "plus PLN 39, not converted" in total and "No app: PLN 39 of this" in total
+    assert pln["foot"].count("<div>") == 2, "each note on its own line"
+
+
+def test_footnote_wraps_a_long_product_id():
+    css = open("app/static/admin.html").read()
+    rule = re.search(r"\.pf-quiet > div \{([^}]*)\}", css)
+    assert rule and "overflow-wrap: anywhere" in rule.group(1)
+

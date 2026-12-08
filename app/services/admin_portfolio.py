@@ -186,6 +186,8 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
     def money(app_id: str | None, product_id: str | None, kind: str, currency: str | None,
               amount: float, ts: str | None) -> None:
         if not app_id:
+            if apps_filter:
+                return      # an app filter is on, and this money is no app's
             u = unattributed.setdefault(product_id or "?", {"product_id": product_id, "money_in": {}})
             _add(u["money_in"], currency, amount)
             return
@@ -270,6 +272,11 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
     totals_money: dict[str, float] = {}
     for a in out_apps:
         for c, v in a["money_in"]["total"].items():
+            _add(totals_money, c, v)
+    # The whole business includes money no app claims (2026-12-08), still
+    # per currency: nothing is converted, so EUR never lands in a USD sum.
+    for u in unattributed.values():
+        for c, v in u["money_in"].items():
             _add(totals_money, c, v)
     return {
         "days": days,
