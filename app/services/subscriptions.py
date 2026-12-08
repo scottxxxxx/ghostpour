@@ -26,8 +26,24 @@ logger = logging.getLogger("ghostpour.subscriptions")
 # List price per paid tier (what the customer pays Apple), for the bookkeeping
 # report. This is the subscription price, NOT the tiers.yml budget cap. Apple
 # remits proceeds after its commission; NET_FACTOR is the small-business 15%.
-TIER_PRICE_USD: dict[str, float] = {"plus": 9.99, "pro": 14.99}
-APPLE_NET_FACTOR = 0.85  # proceeds after Apple's 15% commission
+#
+# Both values live in config/apps.yml now (2026-12-08, multi-store): the
+# prices on the tier app's `tier_prices_usd`, the commission as the store's
+# `net_factor` under the top-level `stores:` block. app_registry falls back
+# to exactly {"plus": 9.99, "pro": 14.99} and 0.85 when apps.yml cannot be
+# read, and tests/test_app_registry.py pins both.
+def _tier_prices() -> dict[str, float]:
+    from app.services.app_registry import tier_prices_usd
+    return tier_prices_usd()
+
+
+def _apple_net_factor() -> float:
+    from app.services.app_registry import store_net_factor
+    return store_net_factor("apple")
+
+
+TIER_PRICE_USD: dict[str, float] = _tier_prices()
+APPLE_NET_FACTOR = _apple_net_factor()  # proceeds after Apple's 15% commission
 
 # Normalized event types we record. Raw Apple notificationType is kept alongside.
 PAID_EVENT_TYPES = {"subscribed", "renewed", "upgraded"}

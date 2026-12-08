@@ -21,7 +21,13 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-APP = "shouldersurf"
+def _tier_app() -> str:
+    # The app that sells the users.tier subscription (apps.yml tier_app).
+    from app.services.app_registry import tier_app_id
+    return tier_app_id()
+
+
+APP = _tier_app()
 WINDOW_H = 72
 
 
