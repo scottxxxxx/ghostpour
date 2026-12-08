@@ -65,6 +65,12 @@ _handler = logging.StreamHandler()
 _handler.setFormatter(_ExtraRenderingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
 logging.basicConfig(level=logging.INFO, handlers=[_handler], force=True)
 
+# Outbound URLs can carry credentials (Amazon RVS puts the shared secret in
+# the path): quiet httpx/httpcore and redact known shapes in every record.
+from app import log_hygiene  # noqa: E402
+
+log_hygiene.install()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
