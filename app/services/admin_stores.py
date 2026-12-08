@@ -3,8 +3,8 @@ and Amazon Appstore later).
 
 The dashboard's store filter is DERIVED, the same way its app filter is: the
 list of stores comes from the app registry (config/apps.yml), never from
-markup. Apple is every app's store by definition, because until 2026-12 it
-was the only one; an app lists any other store under `stores:` in apps.yml
+markup. An app sells on Apple when it has a `bundle_id` (the registry's
+rule, #1294), and on any other store it lists under `stores:` in apps.yml
 (the shape the store layer's catalog reads):
 
     apps:
