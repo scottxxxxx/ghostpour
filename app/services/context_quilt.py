@@ -289,6 +289,34 @@ _REFRESH_AHEAD_SECONDS = 300
 _token_lifetimes: dict[str, float] = {}
 
 
+async def prewarm_tokens() -> int:
+    """Mint a token for every configured CQ identity, once, at startup.
+
+    Run as a background task from the app lifespan, never awaited by it, so
+    a slow or unreachable CQ cannot hold boot or /health. Its job is the one
+    mint the background refresh cannot cover: the first turn after a
+    restart, which would otherwise pay for the pbkdf2 hash inside its recall
+    budget. Uses the same single flight, so a turn arriving mid-prewarm
+    shares the mint instead of starting a second. Returns how many
+    identities it minted for (the tests read it)."""
+    identities = {_cq_identity(None)}
+    try:
+        from app.routers.config import load_apps
+        for gp_app in (load_apps().get("apps") or {}):
+            identities.add(_cq_identity(gp_app))
+    except Exception:  # noqa: BLE001 (the default identity is still worth warming)
+        logger.warning("cq_token_prewarm could not read apps.yml; default identity only")
+    tasks = [_start_mint(cq_app, secret) for cq_app, secret in sorted(identities)
+             if cq_app and secret]
+    if tasks:
+        # Shielded: cancelling the prewarm (shutdown) must not cancel a
+        # mint a turn is waiting on through the same single flight.
+        await asyncio.gather(*(asyncio.shield(t) for t in tasks),
+                             return_exceptions=True)
+    logger.info("cq_token_prewarm identities=%d", len(tasks))
+    return len(tasks)
+
+
 def _start_mint(cq_app: str, cq_secret: str) -> "asyncio.Task":
     """The mint in flight for this CQ app, starting one if there is none."""
     loop = asyncio.get_running_loop()
