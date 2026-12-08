@@ -1407,6 +1407,7 @@
     <p id="sub-store-scope" style="color:var(--text-dim);margin-bottom:12px;font-size:13px"></p>
     <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Money is recognised only where Apple reported a non-zero charge for the current period. A free trial or an offer code is not revenue, whatever tier it unlocks. "Refresh from Apple" pulls each subscription's status (trial, offer, auto-renew on or off, price) straight from Apple's subscription-status endpoint; Reconcile fixes tier drift.</p>
     <div class="cards" id="sub-kpis"></div>
+    <div class="card" id="sub-by-store" style="padding:16px;margin-top:16px;display:none"></div>
     <div class="card" style="padding:16px;margin-top:16px">
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">
         <h4 style="margin:0">Subscribers, as Apple sees them</h4>
@@ -2550,6 +2551,37 @@ function _renderSubStoreScope(rep) {
       : 'This server did not apply the store filter, so every number here is every store.');
 }
 
+// Production subscriptions by store and app, from truth.by_store (#1312):
+// one row per (store, app), a zero row for a store not selling yet. The
+// store filter narrows the rows; with no filter every store shows, so
+// Google Play and Amazon have a place before they carry money. The Apple
+// rows sum to the headline cards above (#1312 tests that). Hidden when the
+// server does not send by_store.
+function _subByStoreHtml(t, picked) {
+  const rows = (t.by_store || []).filter(r => !picked.length || picked.includes(r.store));
+  if (!t.by_store) return '';
+  const plans = {};
+  (t.app_plans_by_store || []).forEach(r => { plans[`${r.store}|${r.app_id || ''}`] = r; });
+  const app = id => appLabel(id || _DEFAULT_APP);
+  const money = v => v == null ? 'n/a' : '$' + Number(v).toLocaleString();
+  const body = rows.map(r => {
+    const p = plans[`${r.store}|${r.app_id || ''}`];
+    const empty = !(r.subscriptions || r.paying_now || r.trialing);
+    return `<tr${empty ? ' style="color:var(--text-dim)"' : ''}>
+      <td>${esc(storeLabel(r.store))}</td><td>${r.app_id || !empty ? esc(app(r.app_id)) : ''}</td>
+      <td>${esc((r.paying_now || 0).toLocaleString())}</td><td>${esc((r.trialing || 0).toLocaleString())}</td>
+      <td>${esc((r.on_offer || 0).toLocaleString())}</td><td>${esc((r.billing_retry || 0).toLocaleString())}</td>
+      <td>${esc((r.lapsed || 0).toLocaleString())}</td>
+      <td>${esc(money(r.mrr_recognized_usd))}</td>
+      <td title="${r.net_factor == null ? 'Commission for this store is not configured, so no net figure' : ''}">${esc(money(r.mrr_recognized_net_usd))}</td>
+      <td>${p ? esc(p.active_production.toLocaleString()) : ''}</td></tr>`;
+  }).join('');
+  return `<h4 style="margin:0 0 8px">By store</h4>
+    <div class="table-wrap"><table><thead><tr><th>Store</th><th>App</th><th>Paying now</th><th>Trialing</th><th>On offer</th>
+    <th>Payment failed</th><th>Lapsed</th><th>Recognised MRR</th><th>Net</th><th title="Active Production plans an app sells on its own (one-time unlocks and app plans)">App plans</th></tr></thead>
+    <tbody>${body || '<tr><td colspan="10" style="text-align:center;color:var(--text-dim)">No rows for this store.</td></tr>'}</tbody></table></div>`;
+}
+
 async function loadSubscriptions() {
   try {
     const [repResp, evResp] = await Promise.all([
@@ -2783,6 +2815,12 @@ function _renderSubscriptions(rep, events) {
   }).join('') || '<tr><td colspan="7" style="color:var(--text-dim)">No data yet</td></tr>';
 
   _renderSubscriberTruth(rep.truth || {});
+  const bs = document.getElementById('sub-by-store');
+  if (bs) {
+    const html = _subByStoreHtml(rep.truth || {}, rep.store_filter || []);
+    bs.innerHTML = html;
+    bs.style.display = html ? '' : 'none';
+  }
   const et = document.querySelector('#sub-events-table tbody');
   et.innerHTML = events.map(e =>
     `<tr><td>${esc((e.effective_at || '').replace('T', ' ').slice(0, 16))}</td><td>${esc(e.email || e.user_id || '—')}</td><td>${esc(e.event_type)}</td><td>${esc(e.from_tier || '—')} → ${esc(e.to_tier || '—')}</td><td>${esc(e.source || '')}</td><td>${esc(e.environment || '')}</td></tr>`
