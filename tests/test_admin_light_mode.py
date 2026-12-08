@@ -69,3 +69,17 @@ def test_light_steps_clear_three_to_one_on_white_except_flagged_ones():
     allowed_pale = {"#84b9f3", "#d28e05", "#f47230", "#9be9a8", "#40c463", "#d5dce6", "#ffffff", "#94a3b8"}
     weak = {v for v in steps.values() if (1.05) / (lum(v) + 0.05) < 3 and v not in allowed_pale}
     assert not weak, weak
+
+
+def test_markup_colours_come_from_theme_tokens():
+    """Inline markup colours follow the theme (qa-ux r4): a literal hex in a
+    style attribute stays the dark-mode value in light mode. White text on a
+    filled control is the one literal allowed."""
+    html = open("app/static/admin.html").read()
+    body = html[html.index("<body"):]
+    literal = [m.group(0) for m in re.finditer(r"(?<![-\w])(?:color|background|border)\s*:\s*[^;\"'`]*#[0-9a-fA-F]{3,6}", body)
+               if not re.fullmatch(r"color\s*:\s*#fff", m.group(0))]
+    literal = [x for x in literal if "${" not in x and "var(" not in x]
+    assert literal == [], literal
+    ch = re.search(r"const CH = \{[^}]*\}", body).group(0)
+    assert "#" not in ch, "the Channel badges use theme tokens"
