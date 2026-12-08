@@ -71,6 +71,34 @@ def test_startup_and_health_do_not_wait_on_the_prewarm(app_env, monkeypatch, _cl
         assert minted == ["ghostpour"], minted
 
 
+def test_shutdown_cancels_a_prewarm_still_running(app_env, monkeypatch, _clean):
+    """A deploy that stops the app while CQ is slow cancels the prewarm in
+    the app's own shutdown, not later when the loop is torn down.
+
+    Driven through the lifespan by hand and read right after shutdown, on a
+    loop that is still running: TestClient (and asyncio.run) cancel every
+    leftover task while closing the loop, so a check made after that goes
+    green whether or not shutdown did anything. That is how the first
+    version of this test passed with the cancel deleted."""
+    monkeypatch.setattr(cq, "_cq_identity", lambda a=None: ("ghostpour", "s1"))
+    minted: list = []
+    _mock_cq(monkeypatch, minted, delay=5.0)
+
+    from app.main import app
+
+    async def go():
+        async with app.router.lifespan_context(app):
+            task = app.state.cq_token_prewarm
+            assert not task.done(), "the prewarm finished first, so this proves nothing"
+        await asyncio.sleep(0)            # let a requested cancel land
+        state = task.cancelled()
+        task.cancel()                     # tidy up either way
+        await asyncio.gather(task, return_exceptions=True)
+        return state
+
+    assert asyncio.run(go()), "shutdown left the prewarm task running"
+
+
 def test_cancelling_the_prewarm_spares_a_mint_a_request_is_waiting_on(monkeypatch, _clean):
     """QA on #1302: removing the shield in prewarm_tokens left every test
     green. A live request shares the prewarm's mint through the single
