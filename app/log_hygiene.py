@@ -10,7 +10,9 @@ Two layers, installed once at startup (app/main.py):
 
 2. A LogRecord factory that redacts known secret-bearing URL shapes in the
    rendered message of EVERY record, whichever logger made it, so a future
-   INFO line or a third-party library cannot reintroduce the leak. A record
+   INFO line or a third-party library cannot reintroduce the leak. This
+   includes uvicorn's access log, so our own inbound links that carry a
+   token (`/unsubscribe?token=...`) are redacted there too. A record
    factory rather than a handler filter because it runs before any handler,
    pytest's capture included, sees the record.
 
@@ -63,9 +65,27 @@ def install() -> None:
             message = record.getMessage()
         except Exception:
             return record
-        cleaned = redact(message)
-        if cleaned != message:
-            record.msg, record.args = cleaned, None
+        if redact(message) == message:
+            return record
+        # Redact the parts in place and keep the args' SHAPE: uvicorn's
+        # access formatter unpacks record.args as a 5-tuple (client, method,
+        # full path, http version, status), so flattening them to None lost
+        # every access line that carried ?token= (/unsubscribe links).
+        if isinstance(record.msg, str):
+            record.msg = redact(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(redact(a) if isinstance(a, str) else a for a in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {k: (redact(v) if isinstance(v, str) else v)
+                           for k, v in record.args.items()}
+        try:
+            still = record.getMessage()
+        except Exception:
+            still = message
+        if redact(still) != still:
+            # A secret split across a format and its args, or hidden inside a
+            # non-string arg: fall back to the flattened, redacted message.
+            record.msg, record.args = redact(still), None
         return record
 
     logging.setLogRecordFactory(factory)
