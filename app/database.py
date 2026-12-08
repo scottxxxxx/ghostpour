@@ -1632,6 +1632,10 @@ MIGRATIONS = [
     # DOWNGRADE does not. NULL on rows from before this column: the ordering
     # query falls back to the type list for those.
     "ALTER TABLE apple_notification_log ADD COLUMN moves_plan INTEGER",
+    # When a pooled offer code stops working (QA H3, 2026-12-08), from the
+    # batch's expirationDate in App Store Connect. NULL = unknown, which
+    # dispenses as before; a code past it is never handed out.
+    "ALTER TABLE offer_code_pool ADD COLUMN expires_at TEXT",
 ]
 
 
