@@ -36,9 +36,15 @@ def _now() -> datetime:
 
 FILENAME_MAX_CHARS = 120
 DEFAULT_FILENAME_STEM = "file"
-# Bidi controls that can make "report\u202excod.exe" read as "report.docx".
-_BIDI = {"\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
-         "\u2066", "\u2067", "\u2068", "\u2069"}
+# Bidi controls that can make "report\u202excod.exe" read as "report.docx",
+# and the zero-width and format characters that make two names look alike
+# (U+200B to U+200F, U+2060 word joiner, U+FEFF byte order mark).
+_BIDI = {"\u200b", "\u200c", "\u200d", "\u200e", "\u200f",
+         "\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
+         "\u2060", "\u2066", "\u2067", "\u2068", "\u2069", "\ufeff"}
+# Device names Windows refuses as a file stem whatever the extension.
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL",
+                     *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 
 
 def safe_filename(name: object) -> str:
@@ -49,9 +55,10 @@ def safe_filename(name: object) -> str:
     `filename`), and QA round 4 sent `../../../Documents/x.xlsx` straight
     through. GP stores bytes by id, so the server never used it as a path,
     but a client that appends it to a directory would. So: basename only
-    (either separator), control and bidi characters removed, no leading
-    dots or spaces, at most FILENAME_MAX_CHARS with the extension kept, and
-    `file<ext>` when nothing usable is left. A name that is already safe
+    (either separator), control, bidi, zero-width and format characters
+    removed, no leading dots or spaces, at most FILENAME_MAX_CHARS with the
+    extension kept, a Windows device name (CON, NUL, COM1...) prefixed with
+    `_`, and `file<ext>` when nothing usable is left. A name that is already safe
     comes back byte-identical."""
     raw = name if isinstance(name, str) else ""
     base = raw.replace("\\", "/").rsplit("/", 1)[-1]
@@ -67,7 +74,21 @@ def safe_filename(name: object) -> str:
         return DEFAULT_FILENAME_STEM + ext
     if len(stem) + len(ext) > FILENAME_MAX_CHARS:
         stem = stem[: FILENAME_MAX_CHARS - len(ext)].rstrip(" .") or DEFAULT_FILENAME_STEM
+    if stem.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_RESERVED:
+        stem = "_" + stem
     return stem + ext
+
+
+def safe_file_entries(entries: list) -> list:
+    """A stored list of staged-file wire entries with each name made safe.
+    Rows staged before safe_filename existed (2026-12-08) still carry the
+    model's raw name; this cleans them when they are served again."""
+    out = []
+    for e in entries or []:
+        if isinstance(e, dict) and "name" in e:
+            e = {**e, "name": safe_filename(e["name"])}
+        out.append(e)
+    return out
 
 
 async def live_bytes_for_user(db: aiosqlite.Connection, user_id: str) -> int:

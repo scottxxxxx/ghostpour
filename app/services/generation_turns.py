@@ -23,6 +23,8 @@ from datetime import datetime, timedelta, timezone
 
 import aiosqlite
 
+from app.services.generated_files import safe_file_entries
+
 logger = logging.getLogger("ghostpour.generation_turns")
 
 EXPIRY_HOURS = 6  # a RUNNING row's horizon; a lost row cannot sit forever
@@ -175,7 +177,7 @@ async def lookup_terminal(
     out: dict = {"status": row["status"]}
     if row["status"] == "done":
         out["text"] = row["text"] or ""
-        out["generated_files"] = json.loads(row["files_json"] or "[]")
+        out["generated_files"] = safe_file_entries(json.loads(row["files_json"] or "[]"))
     else:
         out["error"] = json.loads(row["error_json"] or "{}")
     return out
@@ -195,7 +197,7 @@ def _entry(row) -> dict:
                  "expires_at": row["expires_at"], "acked_at": get("acked_at")}
     if row["status"] == "done":
         out["text"] = row["text"] or ""
-        out["generated_files"] = json.loads(row["files_json"] or "[]")
+        out["generated_files"] = safe_file_entries(json.loads(row["files_json"] or "[]"))
     elif row["status"] == "failed":
         out["error"] = json.loads(row["error_json"] or "{}")
     return out
