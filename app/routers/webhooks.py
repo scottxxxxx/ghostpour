@@ -1362,7 +1362,7 @@ async def admin_apps(request: Request, x_admin_key: str = Header(...)):
     _verify_admin(request, x_admin_key)
     from app.routers.config import load_apps
 
-    from app.services.admin_stores import registry_stores, stores_for_app
+    from app.services.admin_stores import registry_stores
 
     reg = load_apps()
     from app.services import app_registry
@@ -1375,7 +1375,8 @@ async def admin_apps(request: Request, x_admin_key: str = Header(...)):
         row = {"id": app_id, "label": (entry or {}).get("label") or app_id}
         if spec is not None:
             row.update(display_name=spec.display_name, bundle_id=spec.bundle_id,
-                       platforms=list(spec.platforms), stores=stores_for_app(entry))
+                       platforms=list(spec.platforms),
+                       stores=app_registry.spec_stores(spec))
         apps.append(row)
     apps.append({"id": "unknown", "label": "Unknown / unattributed"})
     # Top-level `stores` builds the dashboard's store filter: every store
@@ -4541,26 +4542,34 @@ async def telemetry_rich(
         for r in raw_devices
     ]
 
-    # --- Distinct devices by os_version -----------------------------------
+    # --- Devices by os_version and by iOS major ---------------------------
+    # One device, one version: each device counts under the version its
+    # LATEST event in the window reported (a non-null one when it sent any).
+    # Counting distinct devices per version put a device that updated
+    # 26.0 to 26.1 mid-window under both, so the columns summed past the
+    # device total (the Overview card read 69% + 63% + 56%, 2026-12-08).
+    # Now each list sums to distinct_devices.
+    latest_os = f"""
+        SELECT device_id, os_version FROM (
+            SELECT device_id, os_version,
+                   ROW_NUMBER() OVER (PARTITION BY device_id
+                                      ORDER BY os_version IS NULL, received_at DESC, rowid DESC) AS rn
+            FROM telemetry_events
+            WHERE {where}
+        ) WHERE rn = 1
+    """
     os_versions = await _all(f"""
         SELECT COALESCE(os_version, 'unknown') AS os_version,
-               COUNT(DISTINCT device_id) AS devices
-        FROM telemetry_events
-        WHERE {where}
-        GROUP BY os_version
+               COUNT(*) AS devices
+        FROM ({latest_os})
+        GROUP BY 1
         ORDER BY devices DESC
     """)
-
-    # --- Distinct devices by iOS major version -----------------------------
-    # The dashboard groups minor versions under their major. Summing the
-    # minor rows would count a device that updated 26.0.1 to 26.1 twice, so
-    # each major gets its own distinct count.
     os_majors = await _all(f"""
         SELECT CASE WHEN os_version IS NULL THEN 'unknown'
                     ELSE substr(os_version, 1, instr(os_version || '.', '.') - 1) END AS major,
-               COUNT(DISTINCT device_id) AS devices
-        FROM telemetry_events
-        WHERE {where}
+               COUNT(*) AS devices
+        FROM ({latest_os})
         GROUP BY major
         ORDER BY devices DESC
     """)
@@ -5141,7 +5150,10 @@ async def telemetry_cases(
     for app_id in apps:
         rows = await (await db.execute(case_stats.CASE_ROWS_SQL, (app_id, since))).fetchall()
         cur = await db.execute(
-            "SELECT * FROM app_purchases WHERE app_id = ? AND purchased_at >= ?", (app_id, since))
+            # A charge with no signed date yet is dated by when GP recorded
+            # it, the same rule the Portfolio uses (QA on #1319).
+            "SELECT * FROM app_purchases WHERE app_id = ? "
+            "AND COALESCE(purchased_at, recorded_at) >= ?", (app_id, since))
         purchases = [dict(r) for r in await cur.fetchall()]
         out.append({"app_id": app_id, **case_stats.summarize(
             [(r[0], r[1], r[2]) for r in rows], purchases)})
@@ -6718,6 +6730,9 @@ class LoadPoolRequest(BaseModel):
     environment: str                     # sandbox|production
     batch_id: str                        # ASC one-time-use batch id to pull values from
     product_id: str | None = None
+    # The batch's expiry ("YYYY-MM-DD"), when the caller knows it. Otherwise
+    # GP reads it off the batch in App Store Connect (QA H3, 2026-12-08).
+    expiration_date: str | None = None
 
 
 @router.post("/admin/offer-codes/load-pool")
@@ -6738,9 +6753,11 @@ async def load_offer_code_pool(
         codes = await offer_codes.fetch_code_values(body.batch_id)
     except offer_codes.OfferCodeError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    expiration = body.expiration_date or await offer_codes.fetch_batch_expiration(body.batch_id)
     result = await offer_dispense.load_pool(
         db, offer_id=body.offer_id, environment=body.environment,
         codes=codes, batch_id=body.batch_id, product_id=body.product_id,
+        expires_at=offer_codes.expiry_iso(expiration),
     )
     status = await offer_dispense.pool_status(
         db, offer_id=body.offer_id, environment=body.environment

@@ -82,18 +82,9 @@ def _signed_jwt() -> str:
 
 
 def _product_to_tier() -> dict[str, str]:
-    """Same mapping the webhook uses, rebuilt from tier config."""
-    from app.models.tier import load_tier_config
-    try:
-        tier_config = load_tier_config(get_settings().tier_config_path)
-    except Exception:
-        return {}
-    mapping: dict[str, str] = {}
-    for name, tier in tier_config.tiers.items():
-        for pid in tier.all_product_ids.values():
-            if pid:
-                mapping[pid] = name
-    return mapping
+    """Same mapping the webhook uses, from the one shared implementation."""
+    from app.services.stores.catalog import tier_product_map
+    return tier_product_map()
 
 
 def _ms_to_iso(ms) -> str | None:

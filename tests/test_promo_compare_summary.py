@@ -264,3 +264,27 @@ def test_upstream_failure_does_not_count_toward_the_cap(client, tmp_db_path):
     r = client.post("/v1/chat", headers=hdr, json=_summary())
     assert r.status_code == 200, r.text
     assert r.headers["X-Promo"] == "compare_summary; remaining=0"
+
+
+# --- the stream path never carries a promo (dev-orch round 2, 2026-12-08) ----
+
+def test_a_promo_call_type_never_takes_the_stream_path(client, tmp_db_path):
+    """Why the stream path's record_cost can omit `promo`: every promo is
+    honored on exactly one call_type (promo_metering.PROMOS), and today that
+    is only `summary`, which `should_stream` sends down the JSON path even
+    when the client asks for a stream. If a promo ever lands on a call type
+    that streams, `_record_completed` would charge the allowance for a call
+    meant to be free (its usage_log row would still say promo, from the
+    applied stamp), and this test goes red first."""
+    from app.services.promo_metering import PROMOS
+    hdr, _ = _user(tmp_db_path, monthly_used=0.0)
+    for code, rule in PROMOS.items():
+        req = _summary(promo=code, call_type=rule["call_type"])
+        req["stream"] = True
+        before = _meter(tmp_db_path, "promo-user")
+        r = client.post("/v1/chat", headers=hdr, json=req)
+        assert r.status_code == 200, r.text
+        assert not r.headers["content-type"].startswith("text/event-stream"), (
+            f"promo {code} on call_type {rule['call_type']} streamed")
+        assert r.json()["promo"]["applied"] is True
+        assert _meter(tmp_db_path, "promo-user") == before

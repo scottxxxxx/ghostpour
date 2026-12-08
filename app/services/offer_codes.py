@@ -164,6 +164,38 @@ async def fetch_code_values(batch_id: str) -> list[str]:
     return _parse_codes_csv(resp.text)
 
 
+def expiry_iso(expiration_date: str | None) -> str | None:
+    """Apple's batch `expirationDate` ("YYYY-MM-DD"; codes stop working at
+    12:00am Pacific that day) as an ISO-8601 UTC instant, or None."""
+    if not expiration_date:
+        return None
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    try:
+        day = datetime.strptime(str(expiration_date)[:10], "%Y-%m-%d")
+    except ValueError:
+        return None
+    return day.replace(tzinfo=ZoneInfo("America/Los_Angeles")).astimezone(
+        ZoneInfo("UTC")).isoformat()
+
+
+async def fetch_batch_expiration(batch_id: str) -> str | None:
+    """The batch's `expirationDate` attribute, or None when Apple does not
+    say or the read fails. Best effort: loading a pool never fails on it."""
+    if not is_configured():
+        return None
+    url = f"{_BASE}/v1/subscriptionOfferCodeOneTimeUseCodes/{batch_id}"
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(url, headers=_auth_headers())
+        if resp.status_code != 200:
+            return None
+        return ((resp.json().get("data") or {}).get("attributes") or {}).get("expirationDate")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("offer codes: batch expiry read failed: %s", type(e).__name__)
+        return None
+
+
 def _parse_codes_csv(text: str) -> list[str]:
     """Pull code strings from Apple's CSV. Drops a header row and blank lines.
 
