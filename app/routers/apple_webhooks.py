@@ -213,6 +213,37 @@ async def _renew_same_tier(
     await db.commit()
 
 
+def _is_other_subscription(matched_by_token: bool, user: dict,
+                           original_transaction_id: str | None) -> bool:
+    """True when an ENDING notification is about a subscription other than
+    the one this account's plan rests on (QA D2, 2026-12-08).
+
+    Only reachable through the appAccountToken fallback: the primary lookup
+    matched on the notification's own id, so it is by definition the
+    account's subscription. The token says WHOSE subscription it is, never
+    WHICH: one person can hold a lapsed Production subscription beside a
+    live one (2026-10-21, Scott's own account), or two subscriptions under
+    two Apple IDs. An EXPIRED or REFUND for the old one must not take the
+    plan the current one pays for. An account with NO subscription id on
+    file keeps the old behavior: nothing says its plan comes from another
+    subscription, and the token is the only link there is.
+    """
+    if not matched_by_token or not original_transaction_id:
+        return False
+    current = user.get("original_transaction_id")
+    return bool(current) and current != original_transaction_id
+
+
+def _kept_current_plan(user_id: str, old_tier: str, notification_type: str,
+                       original_transaction_id: str | None) -> dict:
+    logger.warning(
+        "Apple notification: %s for subscription %s is not the one user %s's %s "
+        "plan rests on; plan kept", notification_type, original_transaction_id,
+        user_id, old_tier)
+    return {"status": "received", "action": "none", "reason": "not_current_subscription",
+            "tier": old_tier}
+
+
 @router.post("/apple-notifications")
 async def apple_notifications(
     body: AppleNotificationRequest,
@@ -420,12 +451,14 @@ async def apple_notifications(
     # the column, keeps the primary key index.
     if not user and isinstance(app_account_token, str) and app_account_token:
         cursor = await db.execute(
-            "SELECT id, tier, is_trial, monthly_used_usd FROM users WHERE id = ?",
+            "SELECT id, tier, is_trial, monthly_used_usd, original_transaction_id "
+            "FROM users WHERE id = ?",
             (app_account_token.lower(),),
         )
         row = await cursor.fetchone()
         if row:
-            user = {"id": row[0], "tier": row[1], "is_trial": row[2], "monthly_used_usd": row[3]}
+            user = {"id": row[0], "tier": row[1], "is_trial": row[2], "monthly_used_usd": row[3],
+                    "original_transaction_id": row[4]}
             matched_by_token = True
 
     if not user:
@@ -595,6 +628,9 @@ async def apple_notifications(
         # EXPIRED, REVOKE, GRACE_PERIOD_EXPIRED — downgrade to free
         if old_tier == "free":
             return {"status": "received", "action": "none", "tier": "free"}
+        if _is_other_subscription(matched_by_token, user, original_transaction_id):
+            return _kept_current_plan(user_id, old_tier, notification_type,
+                                      original_transaction_id)
 
         new_tier = await _downgrade_to_free(db, user_id, tier_config)
         await _record(
@@ -614,6 +650,9 @@ async def apple_notifications(
         # REFUND — downgrade to free immediately
         if old_tier == "free":
             return {"status": "received", "action": "none", "tier": "free"}
+        if _is_other_subscription(matched_by_token, user, original_transaction_id):
+            return _kept_current_plan(user_id, old_tier, notification_type,
+                                      original_transaction_id)
 
         new_tier = await _downgrade_to_free(db, user_id, tier_config)
         await _record("refunded", from_tier=old_tier, to_tier=new_tier)
