@@ -541,7 +541,7 @@ class UsageTracker:
         # account (2026-09-22, see cost_alerts).
         if estimated_cost:
             from app.services.cost_alerts import check_whale_later
-            check_whale_later(user_id)
+            check_whale_later(user_id, estimated_cost)
 
     async def record_and_log(
         self,
