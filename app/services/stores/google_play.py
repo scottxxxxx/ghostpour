@@ -13,6 +13,18 @@ token, and the Google Play Developer API says what it is:
 https://developers.google.com/android-publisher/api-ref/rest/v3/purchases.subscriptionsv2/get
 https://developers.google.com/android-publisher/api-ref/rest/v3/purchases.products/get
 
+WHAT WAS CHARGED comes from neither resource: SubscriptionPurchaseV2's
+recurringPrice is the list price ("does not take into account discounts and
+does not include taxes") and ProductPurchase has no price. The charge is the
+order's `total` ("the final amount paid by the customer, taking into
+account discounts and taxes"), read from the Orders API by order id:
+
+    order          GET androidpublisher/v3/applications/{packageName}/orders/{orderId}
+
+https://developers.google.com/android-publisher/api-ref/rest/v3/orders/get
+The service account needs Play Console's financial data permission for it;
+without it the read is refused and no charge is recorded (the grant stands).
+
 ACKNOWLEDGEMENT MATTERS FOR MONEY. Google refunds a purchase that is not
 acknowledged within three days. So `acknowledge` is a separate step the
 caller takes only AFTER it has granted something; a purchase we verify but
@@ -322,6 +334,32 @@ class GooglePlayProvider(StoreProvider):
         except StoreError as e:
             logger.warning("google_play_acknowledge_failed reason=%s", e.reason)
             return False
+
+    async def order_charge(self, purchase: VerifiedPurchase) -> dict | None:
+        """What Google says the customer paid for this purchase's latest
+        order: {"price_milli", "currency", "charged_at"}, or None when there
+        is no order id, the read fails, or the answer has no total. Never
+        raises: the charge is bookkeeping and must not fail a grant."""
+        order_id = purchase.transaction_id
+        if not order_id or order_id == purchase.purchase_id:
+            return None   # no order id: transaction_id fell back to the token
+        pkg = quote(purchase.app_ref or "", safe="")
+        try:
+            body = await self._api("GET", f"{pkg}/orders/{quote(order_id, safe='')}")
+        except StoreError as e:
+            logger.warning("google_play_order_read_failed reason=%s", e.reason)
+            return None
+        total = body.get("total") if isinstance(body, dict) else None
+        if not isinstance(total, dict) or not total.get("currencyCode"):
+            return None
+        try:
+            # google.type.Money: units is an int64 (a string in JSON), nanos
+            # the 10^-9 part. price_milli matches Apple's milli-units.
+            milli = int(total.get("units") or 0) * 1000 + int(total.get("nanos") or 0) // 1_000_000
+        except (TypeError, ValueError):
+            return None
+        return {"price_milli": milli, "currency": str(total["currencyCode"]),
+                "charged_at": _iso(body.get("createTime"))}
 
     async def _google_keys(self) -> dict:
         if _jwks_cache.get("exp", 0) > time.time():

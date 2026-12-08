@@ -108,7 +108,8 @@ async def record_plan_charge(db: aiosqlite.Connection, *, app_id: str,
                              currency: str | None, purchased_at: str | None,
                              environment: str | None, storefront: str | None = None,
                              app_account_token: str | None = None,
-                             purchased_at_signed: bool = False) -> str:
+                             purchased_at_signed: bool = False,
+                             store: str = "apple") -> str:
     """One plan transaction, once. recorded | duplicate | none.
 
     `purchased_at` is kept only when the store signed it
@@ -126,11 +127,11 @@ async def record_plan_charge(db: aiosqlite.Connection, *, app_id: str,
         """INSERT OR IGNORE INTO app_purchases
              (transaction_id, original_transaction_id, app_id, bundle_id, product_id,
               app_account_token, purchased_at, price_milli, currency, storefront,
-              environment, recorded_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+              environment, recorded_at, store)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (str(transaction_id), original_transaction_id, app_id, bundle_id or "", product_id,
          (app_account_token or "").lower() or None, purchased_at, int(price_milli), currency,
-         storefront, environment, datetime.now(timezone.utc).isoformat()))
+         storefront, environment, datetime.now(timezone.utc).isoformat(), store))
     recorded = bool(cur.rowcount)
     if not recorded and purchased_at:
         await db.execute(

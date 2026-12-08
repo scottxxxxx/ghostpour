@@ -54,6 +54,30 @@ async def record_ledger(db: aiosqlite.Connection, *, app_id: str,
     return "recorded" if cur.rowcount else "duplicate"
 
 
+async def record_charge(db: aiosqlite.Connection, *, app_id: str,
+                        purchase: VerifiedPurchase, mapping: ProductMapping,
+                        charge: dict | None) -> str:
+    """One app_purchases row for a verified non-Apple app-plan transaction,
+    the row #1319 writes for an Apple plan: per transaction (Google's order
+    id), with the price and currency the STORE reported, its store, and the
+    store's own date for the charge. Idempotent on the transaction id.
+    recorded | duplicate | none. `charge` None (the store gave no price,
+    which is always the case for Amazon RVS) records nothing, because an
+    unknown price must never read as free."""
+    from app.services import app_purchases
+    if not charge:
+        return "none"
+    return await app_purchases.record_plan_charge(
+        db, app_id=app_id, bundle_id=purchase.app_ref,
+        transaction_id=purchase.transaction_id,
+        original_transaction_id=purchase.purchase_id,
+        product_id=mapping.canonical_product_id, price_milli=charge.get("price_milli"),
+        currency=charge.get("currency"), purchased_at=charge.get("charged_at"),
+        environment=purchase.environment,
+        app_account_token=purchase.account_ref,
+        purchased_at_signed=bool(charge.get("charged_at")), store=purchase.store)
+
+
 async def _end_linked(db, *, app_id: str, purchase: VerifiedPurchase) -> None:
     """Google: an upgrade or re-signup carries the OLD token in
     linkedPurchaseToken. The old row ends so one person never holds two
