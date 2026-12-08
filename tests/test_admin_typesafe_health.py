@@ -163,7 +163,8 @@ def test_each_judgment_carries_a_trend_aligned_to_the_buckets(with_marks):
     d = with_marks.get(URL, params={"days": 3, "bucket": "hour"}, headers=ADMIN).json()
     assert d["bucket"] == "hour"
     keys = [b["bucket"] for b in d["buckets"]]
-    assert len(keys) >= 3 * 24 and all(len(k) == 19 for k in keys)
+    # Three dates (QA D3): two full days of hours plus today's so far.
+    assert len(keys) >= 2 * 24 + 1 and all(len(k) == 19 for k in keys)
     for j in d["by_judgment"]:
         t = j["trend"]
         assert set(t) == {"n", "p50", "p95", "failed", "turns_with_a_mark"}
