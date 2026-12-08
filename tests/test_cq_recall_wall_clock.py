@@ -26,14 +26,16 @@ from app.services import context_quilt as cq
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    for d in (cq._tokens, cq._auth_failures, cq._auth_strikes, cq._mint_inflight):
+    for d in (cq._tokens, cq._auth_failures, cq._auth_strikes, cq._mint_inflight,
+              cq._token_lifetimes):
         d.clear()
     monkeypatch.setattr(cq, "get_settings", lambda: SimpleNamespace(
         cq_base_url="http://cq.test", cq_recall_timeout_ms=200))
     monkeypatch.setattr(cq, "_debug_dump_recall", lambda *_a, **_k: None)
     monkeypatch.setattr(cq, "_cq_identity", lambda _a=None: ("cq-app", "s3cret"))
     yield
-    for d in (cq._tokens, cq._auth_failures, cq._auth_strikes, cq._mint_inflight):
+    for d in (cq._tokens, cq._auth_failures, cq._auth_strikes, cq._mint_inflight,
+              cq._token_lifetimes):
         d.clear()
     monkeypatch.setattr(cq, "_client", None)
 
@@ -101,3 +103,54 @@ def test_concurrent_recalls_share_one_token_mint(monkeypatch):
     assert all(r.get("context") == "ctx" for r in results), results
     assert calls["mint"] == 1, calls
     assert calls["recall"] == 6
+
+
+def test_a_token_near_expiry_is_refreshed_in_the_background(monkeypatch):
+    """QA follow-up to #1283: the hourly mint ran inside some turn's budget.
+    A token in its last minutes is used as is while a background mint
+    replaces it, so the turn does not wait."""
+    calls = _install(monkeypatch, mint_delay=0.6)
+    cq._tokens["cq-app"] = ("old-tok", time.time() + 120)   # inside the 300 s window
+
+    async def run():
+        t = time.monotonic()
+        res = await cq.recall("u1", "hi", timeout_ms=200)
+        elapsed = time.monotonic() - t
+        await asyncio.sleep(0.9)                               # the refresh completes
+        return res, elapsed
+
+    res, elapsed = asyncio.run(run())
+    assert res.get("context") == "ctx", res
+    assert elapsed < 0.5, f"the turn waited {elapsed:.2f}s on a refresh"
+    assert calls["mint"] == 1, calls
+    assert cq._tokens["cq-app"][0] == "tok", "the background refresh must replace the token"
+
+
+def test_a_fresh_token_starts_no_refresh(monkeypatch):
+    calls = _install(monkeypatch)
+    cq._tokens["cq-app"] = ("tok", time.time() + 3000)
+
+    async def run():
+        res = await cq.recall("u1", "hi", timeout_ms=500)
+        await asyncio.sleep(0.05)
+        return res
+
+    assert asyncio.run(run()).get("context") == "ctx"
+    assert calls["mint"] == 0, calls
+
+
+def test_a_short_lived_token_does_not_mint_on_every_turn(monkeypatch):
+    """QA's guard: a token issued for 120 s would sit inside a 300 s window
+    from birth, so every turn would start a mint. The window is capped at
+    half the lifetime, so a fresh 120 s token starts none."""
+    calls = _install(monkeypatch)
+    cq._tokens["cq-app"] = ("tok", time.time() + 110)       # 10 s into 120
+    cq._token_lifetimes["cq-app"] = 120.0
+
+    async def run():
+        for i in range(3):
+            await cq.recall(f"u{i}", "hi", timeout_ms=500)
+        await asyncio.sleep(0.05)
+
+    asyncio.run(run())
+    assert calls["mint"] == 0, calls

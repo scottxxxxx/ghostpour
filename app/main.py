@@ -227,6 +227,14 @@ async def lifespan(app: FastAPI):
         from app.services.features.context_quilt_hook import ContextQuiltHook
         cq_feature_def = app.state.feature_config.features.get("context_quilt")
         feature_hooks["context_quilt"] = ContextQuiltHook(cq_feature_def)
+        # Mint the CQ tokens now, in the BACKGROUND, so the first turn after
+        # a restart does not pay for CQ's pbkdf2 hash inside its recall
+        # budget. Never awaited here: boot and /health must not wait on CQ.
+        try:
+            from app.services.context_quilt import prewarm_tokens
+            app.state.cq_token_prewarm = asyncio.create_task(prewarm_tokens())
+        except Exception as e:  # noqa: BLE001 (fail-soft like every daemon here)
+            logging.getLogger("app.main").warning("cq_token_prewarm failed to start: %s", e)
     app.state.feature_hooks = feature_hooks
 
     pricing = PricingService(
@@ -432,6 +440,9 @@ async def lifespan(app: FastAPI):
     _welcome_task.cancel()
     _gen_sweep_task.cancel()
     _retention_task.cancel()
+    _prewarm = getattr(app.state, "cq_token_prewarm", None)
+    if _prewarm is not None and not _prewarm.done():
+        _prewarm.cancel()
 
     # Stop the cert pin daemon cleanly on shutdown.
     daemon = getattr(app.state, "cert_pin_daemon", None)
