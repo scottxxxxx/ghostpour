@@ -1356,13 +1356,21 @@ async def admin_apps(request: Request, x_admin_key: str = Header(...)):
     _verify_admin(request, x_admin_key)
     from app.routers.config import load_apps
 
+    from app.services.admin_stores import registry_stores, stores_for_app
+
     reg = load_apps()
+    # `stores` (additive, 2026-12-08) is the same idea one level over: the
+    # dashboard's store filter is built from it, so an app that adds a
+    # Google Play or Amazon block in apps.yml brings that store into the
+    # filter with no dashboard change. Apple is every app's store.
     apps = [
-        {"id": app_id, "label": (entry or {}).get("label") or app_id}
+        {"id": app_id, "label": (entry or {}).get("label") or app_id,
+         "stores": stores_for_app(entry)}
         for app_id, entry in (reg.get("apps") or {}).items()
     ]
-    apps.append({"id": "unknown", "label": "Unknown / unattributed"})
-    return {"default_app": reg.get("default_app"), "apps": apps}
+    apps.append({"id": "unknown", "label": "Unknown / unattributed", "stores": []})
+    return {"default_app": reg.get("default_app"), "apps": apps,
+            "stores": registry_stores(reg)}
 
 
 def _apps_from_filter(app: str | None) -> tuple[str, ...]:
@@ -6226,21 +6234,32 @@ async def subscriptions_report(
     request: Request,
     db: aiosqlite.Connection = Depends(get_db),
     x_admin_key: str = Header(...),
+    store: str | None = Query(default=None),
 ):
     """Bookkeeping report: top-line summary + month-by-month tier history.
 
     Built from the append-only subscription_events log (users.tier is only the
-    current state). Powers the dashboard Subscriptions tab."""
+    current state). Powers the dashboard Subscriptions tab.
+
+    `store` is the dashboard's store filter (comma-separated ids, empty =
+    every store). It narrows `truth`, the per-subscription block. The other
+    three are replayed from account tiers, which carry no store, so they stay
+    every store; `store_scoped` names what the filter reached, so the page
+    can say so instead of implying all four moved."""
     _verify_admin(request, x_admin_key)
     from app.services import subscriptions as subs
+    from app.services.admin_stores import parse_store_filter
+    stores = parse_store_filter(store)
     return {
+        "store_filter": list(stores),
+        "store_scoped": ["truth"],
         "summary": await subs.summary(db),
         "monthly": await subs.monthly_aggregates(db),
         "mrr_trend": await subs.mrr_trend(db),
         # 2026-09-10: what Apple actually said, per subscription. The tab's
         # headline reads THIS; summary/mrr_trend are list-price run-rates
         # that count trials and offers until they lapse.
-        "truth": await subs.subscription_truth(db),
+        "truth": await subs.subscription_truth(db, stores),
     }
 
 
@@ -6250,11 +6269,16 @@ async def subscriptions_events(
     db: aiosqlite.Connection = Depends(get_db),
     x_admin_key: str = Header(...),
     limit: int = Query(default=200, ge=1, le=1000),
+    store: str | None = Query(default=None),
 ):
-    """Newest subscription events across all users (enriched with email/tier)."""
+    """Newest subscription events across all users (enriched with email/tier).
+    `store` narrows to the dashboard's store filter and is echoed back."""
     _verify_admin(request, x_admin_key)
     from app.services import subscriptions as subs
-    return {"events": await subs.recent_events(db, limit=limit)}
+    from app.services.admin_stores import parse_store_filter
+    stores = parse_store_filter(store)
+    return {"events": await subs.recent_events(db, limit=limit, stores=stores),
+            "store_filter": list(stores)}
 
 
 @router.get("/admin/subscriptions/unlocks")
@@ -6263,12 +6287,18 @@ async def subscriptions_unlocks(
     db: aiosqlite.Connection = Depends(get_db),
     x_admin_key: str = Header(...),
     days: int = Query(default=365, ge=1, le=3650),
+    store: str | None = Query(default=None),
 ):
     """One-time IAP unlock purchases (the purchases table), for the
-    Subscriptions tab. See app/services/unlocks.py report()."""
+    Subscriptions tab. See app/services/unlocks.py report(). `store` narrows
+    to the dashboard's store filter and is echoed back."""
     _verify_admin(request, x_admin_key)
     from app.services import unlocks
-    return await unlocks.report(db, days=days)
+    from app.services.admin_stores import parse_store_filter
+    stores = parse_store_filter(store)
+    out = await unlocks.report(db, days=days, stores=stores)
+    out["store_filter"] = list(stores)
+    return out
 
 
 @router.get("/admin/subscriptions/apple-cloud-users")
