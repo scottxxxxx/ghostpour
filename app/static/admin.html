@@ -4745,6 +4745,20 @@ function applyAppFilter(reload = true) {
 // open, because this always fetched the dashboard group below AND ran the
 // active tab's loader. The global Refresh button, login() and the save
 // handlers call refresh() with no argument and force the active view only.
+// Overview period cards. The server owns the error rule (#1313): errors
+// over the rows that reached an outcome, abandons (client hung up) counted
+// on their own. A null error_rate means nothing reached an outcome, so
+// there is no rate to show; the page never recomputes it.
+function _periodCards(u) {
+  const errRate = u.error_rate == null ? 'n/a' : (u.error_rate * 100).toFixed(1) + '%';
+  return card('Total Requests', fmt(u.total_requests), 'accent', `${fmt(u.successful)} OK / ${fmt(u.errors||0)} errors / ${fmt(u.abandoned||0)} abandoned`) +
+    card('Total Tokens', fmt(u.total_tokens), '', `${fmt(u.total_input_tokens)} in / ${fmt(u.total_output_tokens)} out`) +
+    card('Total Cost', fmtCost(u.total_cost_usd), 'green') +
+    card('Avg Latency', fmtMs(u.avg_latency_ms), 'orange', `Min ${fmtMs(u.min_latency_ms)} / Max ${fmtMs(u.max_latency_ms)}`) +
+    card('Error Rate', errRate, (u.error_rate || 0) > 0.05 ? 'red' : 'green',
+      `${fmt(u.abandoned||0)} abandoned, not counted as errors`);
+}
+
 async function refresh(filterChanged = false) {
   if (filterChanged) _markAllStale();
   _writeViewHash();
@@ -4865,13 +4879,7 @@ async function refresh(filterChanged = false) {
     card('Cost Today', fmtCost(t.cost_usd), 'green');
 
   // Period cards
-  const errRate = u.total_requests > 0 ? ((u.errors||0)/u.total_requests*100).toFixed(1)+'%' : '0%';
-  document.getElementById('period-cards').innerHTML =
-    card('Total Requests', fmt(u.total_requests), 'accent', `${fmt(u.successful)} OK / ${fmt(u.errors||0)} errors`) +
-    card('Total Tokens', fmt(u.total_tokens), '', `${fmt(u.total_input_tokens)} in / ${fmt(u.total_output_tokens)} out`) +
-    card('Total Cost', fmtCost(u.total_cost_usd), 'green') +
-    card('Avg Latency', fmtMs(u.avg_latency_ms), 'orange', `Min ${fmtMs(u.min_latency_ms)} / Max ${fmtMs(u.max_latency_ms)}`) +
-    card('Error Rate', errRate, (parseFloat(errRate) > 5 ? 'red' : 'green'));
+  document.getElementById('period-cards').innerHTML = _periodCards(u);
 
   // User summary cards
   document.getElementById('user-cards').innerHTML =
@@ -5671,7 +5679,8 @@ function renderPerfKpis(d) {
     _perfKpi('First token p50', ttftValue, '', hasTtft ? _perfDeltaHtml(perfDelta(c.ttft_p50, p.ttft_p50, true), ms) : '',
       hasTtft ? `${fmt(c.ttft_n)} streaming calls; the rest never stream` : 'no streaming calls in this window, so no first-token data') +
     _perfKpi('Error rate', _latPct(c.error_rate), (c.error_rate || 0) > 0.05 ? 'red' : '',
-      _perfDeltaHtml(perfDelta(c.error_rate, p.error_rate, true), pctAbs), 'non-success rows over all rows') +
+      _perfDeltaHtml(perfDelta(c.error_rate, p.error_rate, true), pctAbs),
+      `errors over calls that reached an outcome; ${fmt(c.abandoned || 0)} abandoned left out`) +
     _perfKpi('Tokens/s', tps(c.tokens_per_second), '', _perfDeltaHtml(perfDelta(c.tokens_per_second, p.tokens_per_second, false), tps),
       'total-time: output tokens over the whole call') +
     _perfKpi('Cache hit', _latPct(c.cache_hit_ratio), '', _perfDeltaHtml(perfDelta(c.cache_hit_ratio, p.cache_hit_ratio, false), pctAbs),
@@ -5730,7 +5739,7 @@ function _perfBucketTip(b) {
   return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
     `<div style="color:#8b949e;margin-bottom:2px">${esc(b.bucket)} UTC</div>` +
     row('p50 / p95 / p99', `${fmtMs(b.p50)} / ${fmtMs(b.p95)} / ${fmtMs(b.p99)}`) +
-    row(`ok, ${fmt(b.errors)} errors (${_latPct(b.error_rate)})`, fmt(b.n)) +
+    row(`ok, ${fmt(b.errors)} errors (${_latPct(b.error_rate)}), ${fmt(b.abandoned || 0)} abandoned`, fmt(b.n)) +
     ttft +
     row('tok/s total-time', _latTps(b.tokens_per_second)) +
     row(`per call, cache hit ${_latPct(b.cache_hit_ratio)}`, fmtCost(b.cost_per_call)) +
@@ -5950,7 +5959,7 @@ const _PERF_COLS = [
   ['ttft_p50', 'First token p50', r => (r.ttft_n ? fmtMs(r.ttft_p50) : 'none'), 'Over the streaming calls only; none when nothing streamed'],
   ['ttft_coverage', 'First-token coverage', r => _latPct(r.ttft_coverage), 'Streaming calls over all successful calls'],
   ['tokens_per_second', 'Tokens/s', r => _latTps(r.tokens_per_second), 'Output tokens over the whole call (total-time)'],
-  ['error_rate', 'Errors', r => `<span style="color:${(r.error_rate || 0) > 0.05 ? 'var(--red)' : 'inherit'}">${_latPct(r.error_rate)}</span>`, 'Non-success rows over all rows'],
+  ['error_rate', 'Errors', r => `<span style="color:${(r.error_rate || 0) > 0.05 ? 'var(--red)' : 'inherit'}">${_latPct(r.error_rate)}</span>`, 'Errors over calls that reached an outcome; abandons left out'],
   ['cost_per_call', 'Cost/call', r => fmtCost(r.cost_per_call), ''],
 ];
 
@@ -6714,6 +6723,7 @@ async function _loadErrors() {
   const totalErrors = Object.values(data.by_status).reduce((a,b) => a+b, 0);
   summaryEl.innerHTML =
     card('Total Errors', fmt(totalErrors), totalErrors > 0 ? 'red' : 'green') +
+    card('Abandoned', fmt(data.abandoned || 0), '', 'client hung up before an outcome; not in the errors') +
     Object.entries(data.by_status).map(([s,c]) => card(s, fmt(c), s === 'error' ? 'red' : 'orange')).join('') +
     Object.entries(data.by_provider).map(([p,c]) => card(p + ' errors', fmt(c), 'red')).join('');
 
