@@ -336,6 +336,7 @@
   .pf-matrix td .pf-payers { display: block; font-size: 11px; color: var(--text-dim); }
   .pf-matrix td.pf-nr { color: var(--text-dim); font-style: italic; }
   .pf-matrix tr.pf-dim td { color: var(--text-dim); }
+  @media (max-width: 520px) { .pf-matrix th, .pf-matrix td { padding: 6px 6px; white-space: normal; } .pf-matrix td { white-space: nowrap; } }
   .pf-total { grid-column: 1 / -1; }
   .pf-total .pf-name { font-size: 17px; }
   .pf-total-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: end; }
