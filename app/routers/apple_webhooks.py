@@ -295,7 +295,14 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
         seen = await (await db.execute(
             "SELECT 1 FROM apple_notification_log WHERE notification_uuid = ?",
             (uuid_,))).fetchone()
-        if seen:
+        if seen and uuid_ in _PENDING_RELEASE:
+            # A claim whose processing FAILED and whose release could not be
+            # written yet (the database was locked). The row is there but the
+            # notification was never applied: process it, never "duplicate".
+            logger.warning(
+                "Apple notification %s (%s) has an unreleased failed claim; "
+                "processing the redelivery", uuid_, ntype)
+        elif seen:
             logger.info("Apple notification %s (%s) already applied; ignored", uuid_, ntype)
             return {"status": "received", "action": "duplicate"}
     if otid and signed is not None:
@@ -323,15 +330,64 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
     return None
 
 
+# Claims whose processing failed but whose release could not be written,
+# usually "database is locked" past the busy timeout while another writer
+# held the lock (QA r6). Until the release lands, a redelivery of one of
+# these is processed rather than answered "duplicate", and a background task
+# keeps retrying the delete. Process memory is enough: the lock is transient
+# and Apple's first retry comes about an hour later.
+_PENDING_RELEASE: set[str] = set()
+_RELEASE_RETRY_DELAYS: tuple[float, ...] = (0.5, 2.0, 5.0, 15.0, 60.0)
+
+
+async def _delete_claim(db: aiosqlite.Connection, key: str) -> None:
+    await db.execute("DELETE FROM apple_notification_log WHERE notification_uuid = ?", (key,))
+    await db.commit()
+
+
+async def _release_later(key: str) -> None:
+    """Retry a failed release on its own connection, with backoff. Runs as a
+    detached task: the request's connection is gone by then."""
+    settings = get_settings()
+    db_path = settings.database_url.replace("sqlite+aiosqlite:///", "")
+    for delay in _RELEASE_RETRY_DELAYS:
+        await asyncio.sleep(delay)
+        if key not in _PENDING_RELEASE:
+            return  # a redelivery already processed it
+        try:
+            db = await aiosqlite.connect(db_path)
+            try:
+                await _delete_claim(db, key)
+            finally:
+                await db.close()
+        except Exception as e:
+            logger.warning("retrying release of Apple notification claim %s: %s", key, e)
+            continue
+        _PENDING_RELEASE.discard(key)
+        logger.info("released Apple notification claim %s after a failed attempt", key)
+        return
+    logger.error(
+        "could not release Apple notification claim %s after %d retries; a "
+        "redelivery to this process is still processed, but after a restart it "
+        "would be answered duplicate", key, len(_RELEASE_RETRY_DELAYS))
+
+
 async def _release_claim(db: aiosqlite.Connection, request: Request) -> None:
     key = getattr(request.state, "assn_claim", None)
     if not key:
         return
     try:
-        await db.execute("DELETE FROM apple_notification_log WHERE notification_uuid = ?", (key,))
-        await db.commit()
+        await _delete_claim(db, key)
+        _PENDING_RELEASE.discard(key)
+        return
     except Exception:
-        logger.exception("could not release Apple notification claim %s", key)
+        logger.exception("could not release Apple notification claim %s; retrying in the background", key)
+    try:
+        await db.rollback()
+    except Exception:
+        pass
+    _PENDING_RELEASE.add(key)
+    asyncio.create_task(_release_later(key))
 
 
 @router.post("/apple-notifications")
@@ -351,6 +407,8 @@ async def apple_notifications(
         raise
     if isinstance(result, JSONResponse) and result.status_code >= 400:
         await _release_claim(db, request)
+    elif request.state.assn_claim:
+        _PENDING_RELEASE.discard(request.state.assn_claim)
     return result
 
 

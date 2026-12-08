@@ -1,0 +1,149 @@
+"""An Apple notification whose processing fails on a locked database is
+applied on Apple's redelivery (QA r6, MED-HIGH).
+
+Before: the claim was committed first, processing hit "database is locked",
+the release hit the same lock, was only logged, and Apple's redelivery was
+answered "duplicate", so a paid SUBSCRIBED never upgraded anyone. Now a
+failed release is remembered and retried in the background, and until it
+lands a redelivery is processed rather than deduped.
+"""
+import asyncio
+import sqlite3
+import threading
+import time
+
+import pytest
+
+from tests.test_assn_order_and_dedupe import _n, _post, _row, _user
+
+
+@pytest.fixture(autouse=True)
+def _clean_pending(monkeypatch):
+    import app.routers.apple_webhooks as W
+    W._PENDING_RELEASE.clear()
+    yield
+    W._PENDING_RELEASE.clear()
+
+
+def _hold_write_lock(db_path, seconds):
+    ready = threading.Event()
+
+    def run():
+        c = sqlite3.connect(db_path, timeout=30, isolation_level=None)
+        c.execute("BEGIN IMMEDIATE")
+        ready.set()
+        time.sleep(seconds)
+        c.execute("ROLLBACK")
+        c.close()
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    ready.wait(10)
+    return t
+
+
+def _claims(db_path, key):
+    c = sqlite3.connect(db_path)
+    try:
+        return c.execute("SELECT COUNT(*) FROM apple_notification_log WHERE notification_uuid=?",
+                         (key,)).fetchone()[0]
+    finally:
+        c.close()
+
+
+def test_a_real_lock_past_the_busy_timeout_is_applied_on_apples_retry(
+        client, tmp_db_path, monkeypatch):
+    """QA's repro, verbatim in shape: a real second writer holds the lock past
+    the 5 s busy timeout, so processing AND the release both fail."""
+    import app.routers.apple_webhooks as W
+    otid = "4100000000000004"
+    uid = _user(tmp_db_path, "free", otid)
+    real = W._upgrade_to_tier
+    holder = {}
+
+    async def locked(db, *a, **k):
+        holder["t"] = _hold_write_lock(tmp_db_path, 6.5)
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(W, "_upgrade_to_tier", locked)
+    note = _n("SUBSCRIBED", otid, signed_ms=1_800_000_000_000, uuid_="u-locked")
+    r1 = _post(client, monkeypatch, note)
+    assert r1.status_code == 500          # non-2xx, so Apple redelivers
+    holder["t"].join(15)
+
+    monkeypatch.setattr(W, "_upgrade_to_tier", real)
+    r2 = _post(client, monkeypatch, note)
+    assert r2.status_code == 200, r2.text
+    assert r2.json().get("action") != "duplicate", r2.json()
+    assert _row(tmp_db_path, uid)[0] == "plus", (r2.json(), "paid, never upgraded")
+
+    r3 = _post(client, monkeypatch, note)  # once applied, a genuine duplicate is deduped
+    assert r3.json().get("action") == "duplicate", r3.json()
+
+
+def test_a_failed_release_is_retried_in_the_background_until_it_lands(
+        client, tmp_db_path, monkeypatch):
+    import app.routers.apple_webhooks as W
+    monkeypatch.setattr(W, "_RELEASE_RETRY_DELAYS", (0.01, 0.01, 0.01))
+    real_delete = W._delete_claim
+    fails = {"n": 2}   # the request's release and the first background try fail
+
+    async def flaky_delete(db, key):
+        if fails["n"] > 0:
+            fails["n"] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        await real_delete(db, key)
+    monkeypatch.setattr(W, "_delete_claim", flaky_delete)
+
+    async def boom(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(W, "_upgrade_to_tier", boom)
+    otid = "4300000000000004"
+    _user(tmp_db_path, "free", otid)
+    r1 = _post(client, monkeypatch, _n("SUBSCRIBED", otid, signed_ms=1_800_000_000_000,
+                                       uuid_="u-bg"))
+    assert r1.status_code == 500
+    deadline = time.time() + 5
+    while time.time() < deadline and (_claims(tmp_db_path, "u-bg") or "u-bg" in W._PENDING_RELEASE):
+        time.sleep(0.05)
+    assert _claims(tmp_db_path, "u-bg") == 0, "the background retry never released the claim"
+    assert "u-bg" not in W._PENDING_RELEASE
+    assert fails["n"] == 0
+
+
+def test_a_redelivery_before_the_release_lands_is_processed_not_deduped(
+        client, tmp_db_path, monkeypatch):
+    """The background retry has not succeeded yet (lock still held): the
+    claim row is still there, and the redelivery must still apply."""
+    import app.routers.apple_webhooks as W
+    monkeypatch.setattr(W, "_RELEASE_RETRY_DELAYS", (3600.0,))   # never fires in this test
+
+    async def locked_delete(db, key):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(W, "_delete_claim", locked_delete)
+    real = W._upgrade_to_tier
+
+    async def boom(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(W, "_upgrade_to_tier", boom)
+    otid = "4400000000000004"
+    uid = _user(tmp_db_path, "free", otid)
+    note = _n("SUBSCRIBED", otid, signed_ms=1_800_000_000_000, uuid_="u-early")
+    assert _post(client, monkeypatch, note).status_code == 500
+    assert _claims(tmp_db_path, "u-early") == 1      # the stale claim really is there
+
+    monkeypatch.setattr(W, "_upgrade_to_tier", real)
+    r2 = _post(client, monkeypatch, note)
+    assert r2.status_code == 200 and r2.json().get("action") != "duplicate", r2.json()
+    assert _row(tmp_db_path, uid)[0] == "plus"
+    assert "u-early" not in W._PENDING_RELEASE       # applied, so dedupe is back on
+    r3 = _post(client, monkeypatch, note)
+    assert r3.json().get("action") == "duplicate", r3.json()
+
+
+def test_a_genuine_duplicate_is_still_deduped(client, tmp_db_path, monkeypatch):
+    otid = "4500000000000004"
+    uid = _user(tmp_db_path, "free", otid)
+    note = _n("SUBSCRIBED", otid, signed_ms=1_800_000_000_000, uuid_="u-dup")
+    assert _post(client, monkeypatch, note).status_code == 200
+    assert _row(tmp_db_path, uid)[0] == "plus"
+    r2 = _post(client, monkeypatch, note)
+    assert r2.json().get("action") == "duplicate", r2.json()
