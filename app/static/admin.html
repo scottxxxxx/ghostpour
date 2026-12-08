@@ -919,7 +919,7 @@
       <th onclick="sortUserTable('app')" style="cursor:pointer" title="App version (build) from latest telemetry">App<span class="sa" data-sk="app"></span></th>
       <th onclick="sortUserTable('device')" style="cursor:pointer">Device<span class="sa" data-sk="device"></span></th>
       <th onclick="sortUserTable('events')" style="cursor:pointer" title="Lifetime telemetry events from this user's devices">Events<span class="sa" data-sk="events"></span></th>
-      <th onclick="sortUserTable('location')" style="cursor:pointer" title="Coarse location (city, region, country) from the user's latest telemetry — GeoIP-derived, never the raw IP">Location<span class="sa" data-sk="location"></span></th>
+      <th onclick="sortUserTable('location')" style="cursor:pointer" title="Coarse location (city, region, country) from the user's latest telemetry, GeoIP-derived, never the raw IP">Location<span class="sa" data-sk="location"></span></th>
       <th></th>
     </tr></thead><tbody></tbody></table></div>
     <div id="user-pagination" style="display:flex;justify-content:space-between;align-items:center;margin:8px 2px 0;font-size:13px;color:var(--text-dim)"></div>
@@ -1003,7 +1003,7 @@
       <h3>Tier Simulation</h3>
       <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px;">
         Simulate a tier to test the upgrade flow end-to-end.
-        <strong>Simulate (exhausted)</strong> makes the iOS app see an exhausted allocation — triggering the upgrade prompt on the next query.
+        <strong>Simulate (exhausted)</strong> makes the iOS app see an exhausted allocation, triggering the upgrade prompt on the next query.
         Your real tier and usage data are preserved.
       </p>
     </div>
@@ -1193,7 +1193,7 @@
       <!-- Targeting builder (Phase 1b) — writes the targeting JSON below. -->
       <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:14px">
         <div style="font-size:12px;font-weight:600;color:var(--text);margin-bottom:2px">Targeting builder</div>
-        <div style="font-size:11px;color:var(--text-dim);margin-bottom:12px">Fill what you want to constrain; blanks mean no constraint. Writes the <code style="color:var(--accent)">targeting</code> JSON below (which stays the source of truth — you can also edit it directly).</div>
+        <div style="font-size:11px;color:var(--text-dim);margin-bottom:12px">Fill what you want to constrain; blanks mean no constraint. Writes the <code style="color:var(--accent)">targeting</code> JSON below (which stays the source of truth, you can also edit it directly).</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px">
           <label class="cf"><span>Signed in</span><select id="tg-signed" onchange="_targetingFromFields()"><option value="">any</option><option value="true">signed-in only</option><option value="false">anonymous only</option></select></label>
           <label class="cf"><span>Tiers (comma)</span><input id="tg-tiers" placeholder="free, plus, pro" oninput="_targetingFromFields()"></label>
@@ -1296,7 +1296,7 @@
 
   <div id="tab-entitlements" class="section">
     <h3 style="margin:0 0 4px">Entitlements</h3>
-    <p style="color:var(--text-dim);font-size:13px;margin:0 0 14px">Everything that decides what a user may do: the features × tiers matrix, the config-shaped knobs outside it, and where each served value comes from. What the server actually does right now — defaults merged, overlay wins. Matrix cells and the Documents knobs are editable here and take effect immediately (the matrix is the persistent entitlements config, the single source enforcement reads).</p>
+    <p style="color:var(--text-dim);font-size:13px;margin:0 0 14px">Everything that decides what a user may do: the features × tiers matrix, the config-shaped knobs outside it, and where each served value comes from. What the server actually does right now: defaults merged, overlay wins. Matrix cells and the Documents knobs are editable here and take effect immediately (the matrix is the persistent entitlements config, the single source enforcement reads).</p>
     <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px">
       <select id="ent-app" class="period-select" onchange="loadEntitlements(this.value)"></select>
       <button class="refresh-btn" onclick="loadEntitlements(document.getElementById('ent-app').value)" style="background:var(--bg);color:var(--text);border:1px solid var(--border)">Refresh</button>
@@ -1348,7 +1348,7 @@
         <select id="tel-model" onchange="loadTelemetry()" class="period-select"><option value="">All models</option></select>
       </div>
     </div>
-    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Anonymous lifecycle events from iOS — app starts, meeting starts/stops, AI model used, device model, and OS version. Raw events are retained 30 days. Apply filters above to slice every chart.</p>
+    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Anonymous lifecycle events from iOS: app starts, meeting starts/stops, AI model used, device model, and OS version. Raw events are retained 30 days. Apply filters above to slice every chart.</p>
     <div class="card" style="padding:12px 14px;margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
         <h4 style="margin:0">Meetings in progress <span id="live-meetings-count" style="font-weight:400;color:var(--text-dim);font-size:0.8em"></span></h4>
@@ -1405,7 +1405,7 @@
       </div>
     </div>
     <h3 style="margin:28px 0 8px">Onboarding funnel</h3>
-    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">First-run onboarding outcomes from the <code>onboarding_completed</code> event. Booleans are end-state — name / voice / Apple sign-in reflect whether the user has done it at all, not just this run. Dev and TestFlight rows are included; the correlation view will filter by distribution when a real cohort matters.</p>
+    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">First-run onboarding outcomes from the <code>onboarding_completed</code> event. Booleans are end-state: name / voice / Apple sign-in reflect whether the user has done it at all, not just this run. Dev and TestFlight rows are included; the correlation view will filter by distribution when a real cohort matters.</p>
     <div class="cards" id="onb-kpis"></div>
     <div class="dash-grid">
       <div class="card dash-card"><h4>Completion (completed vs abandoned)</h4><div id="onb-chart-completion"></div></div>
@@ -1577,7 +1577,7 @@
   <div id="tab-alerts" class="section">
     <div id="tab-alerts-state" class="panel-state"><span id="tab-alerts-state-text"></span><button id="tab-alerts-state-retry" class="refresh-btn" onclick="panelRetry('tab-alerts')" style="display:none">Retry</button></div>
     <h3>Recipients</h3>
-    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Emails that receive operator alerts when a critical system failure is detected (CQ unreachable, managed-provider key rejected, managed-provider budget exhausted). Recipients with no category filter receive every category. Suppression is once-per-incident — re-fires only after 30 min of quiet.</p>
+    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Emails that receive operator alerts when a critical system failure is detected (CQ unreachable, managed-provider key rejected, managed-provider budget exhausted). Recipients with no category filter receive every category. Suppression is once-per-incident, re-fires only after 30 min of quiet.</p>
 
     <!-- Add new recipient -->
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:4px">
@@ -1855,7 +1855,7 @@ function handleAdminAuthFailure() {
     document.getElementById('dashboard').style.display = 'none';
     document.getElementById('auth-screen').style.display = '';
     document.getElementById('auth-error').textContent =
-      'Admin key was rejected — it may have been rotated. Paste the new key.';
+      'Admin key was rejected; it may have been rotated. Paste the new key.';
   }
 }
 
@@ -2743,7 +2743,7 @@ function _renderUnlocks(d) {
 
 function _renderSubscriptions(rep, events) {
   const s = rep.summary || {};
-  const tierStr = Object.entries(s.active_by_tier || {}).map(([t, n]) => `${n} ${t}`).join(', ') || '—';
+  const tierStr = Object.entries(s.active_by_tier || {}).map(([t, n]) => `${n} ${t}`).join(', ') || 'n/a';
   // Money figures are Production only. TestFlight testers cycle their own
   // renewals and would otherwise be counted as revenue, so Sandbox and
   // unclassified accounts are shown beside the number, never inside it.
@@ -2853,7 +2853,7 @@ function _renderSubscriptions(rep, events) {
 
   const mt = document.querySelector('#sub-monthly-table tbody');
   mt.innerHTML = months.slice().reverse().map(m => {
-    const bt = Object.entries(m.active_by_tier || {}).map(([t, n]) => `${n} ${t}`).join(', ') || '—';
+    const bt = Object.entries(m.active_by_tier || {}).map(([t, n]) => `${n} ${t}`).join(', ') || 'n/a';
     return `<tr><td>${esc(m.month)}</td><td>${esc(m.active_total)}</td><td>${bt}</td><td>${esc(m.new_subscriptions)}</td><td>${esc(m.churns)}</td><td>$${m.gross_usd.toFixed(2)}</td><td>$${m.net_usd.toFixed(2)}</td></tr>`;
   }).join('') || '<tr><td colspan="7" style="color:var(--text-dim)">No data yet</td></tr>';
 
@@ -2866,7 +2866,7 @@ function _renderSubscriptions(rep, events) {
   }
   const et = document.querySelector('#sub-events-table tbody');
   et.innerHTML = events.map(e =>
-    `<tr><td>${esc((e.effective_at || '').replace('T', ' ').slice(0, 16))}</td><td>${esc(e.email || e.user_id || '—')}</td><td>${esc(e.event_type)}</td><td>${esc(e.from_tier || '—')} → ${esc(e.to_tier || '—')}</td><td>${esc(e.source || '')}</td><td>${esc(e.environment || '')}</td></tr>`
+    `<tr><td>${esc((e.effective_at || '').replace('T', ' ').slice(0, 16))}</td><td>${esc(e.email || e.user_id || 'n/a')}</td><td>${esc(e.event_type)}</td><td>${esc(e.from_tier || 'n/a')} → ${esc(e.to_tier || 'n/a')}</td><td>${esc(e.source || '')}</td><td>${esc(e.environment || '')}</td></tr>`
   ).join('') || '<tr><td colspan="6" style="color:var(--text-dim)">No events yet</td></tr>';
 }
 
@@ -2928,7 +2928,7 @@ async function reconcileSubs() {
     const r = await fetch(`${BASE}/webhooks/admin/subscriptions/reconcile`, {method: 'POST', headers: {'X-Admin-Key': adminKey}});
     const d = await r.json();
     if (d.skipped) alert('Reconcile is dormant: App Store Server API key not configured.');
-    else alert(`Reconcile done — checked ${d.checked}, fixed ${d.fixed}.`);
+    else alert(`Reconcile done: checked ${d.checked}, fixed ${d.fixed}.`);
   } catch (e) {
     alert('Reconcile failed: ' + e.message);
   }
@@ -2964,7 +2964,7 @@ async function loadLiveMeetings() {
     body.innerHTML = `<div style="color:var(--red);font-size:12px">Could not load: ${esc(e.message)}</div>`;
     return;
   }
-  const fmt = (s) => s == null ? '—' : (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
+  const fmt = (s) => s == null ? 'n/a' : (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
   const ago = (iso) => iso ? fmt(Math.max(0, Math.round((new Date(d.now) - new Date(iso)) / 1000))) + ' ago' : 'never';
   const color = {live: 'var(--green)', paused: 'var(--orange)', early: 'var(--text-dim)', quiet: 'var(--red)'};
   const s = d.summary;
@@ -2982,7 +2982,7 @@ async function loadLiveMeetings() {
       d.meetings.map(m => `<tr>
         <td><span style="color:${esc(color[m.state] || 'inherit')};font-weight:600">${esc(m.state)}</span></td>
         <td>${m.email ? esc(m.email) : '<span style="color:var(--text-dim)">anonymous</span>'}</td>
-        <td>${esc(m.device_model || '—')}</td>
+        <td>${esc(m.device_model || 'n/a')}</td>
         <td>${esc(m.app_version || '?')}${m.app_build ? ' (' + esc(m.app_build) + ')' : ''}${m.signal !== 'heartbeat' && !m.build_heartbeats && m.running_seconds > 120 ? ' <span style="color:var(--text-dim)" title="This build has never sent a heartbeat, so no heartbeat means nothing here">no heartbeat on this build</span>' : ''}</td>
         <td>${new Date(m.started_at).toLocaleTimeString()}</td>
         <td><b>${fmt(m.running_seconds)}</b>${m.phone_seconds != null ? ` <span style="color:var(--text-dim)">(${fmt(m.phone_seconds)} on the phone)</span>` : ''}</td>
@@ -3488,7 +3488,7 @@ function _renderCases(d) {
 
 function _renderOnboarding(d) {
   const k = d.kpis || {};
-  const fmtDur = (s) => s == null ? '—' : (s >= 60 ? `${Math.round(s / 60)}m ${Math.round(s) % 60}s` : `${Math.round(s)}s`);
+  const fmtDur = (s) => s == null ? 'n/a' : (s >= 60 ? `${Math.round(s / 60)}m ${Math.round(s) % 60}s` : `${Math.round(s)}s`);
   document.getElementById('onb-kpis').innerHTML = [
     {label: 'Onboardings', value: (k.total || 0).toLocaleString(), hint: `last ${d.days}d`},
     {label: 'Completion rate', value: `${k.completion_rate || 0}%`, hint: `${(k.completed || 0).toLocaleString()} of ${(k.total || 0).toLocaleString()}`},
@@ -3688,7 +3688,7 @@ function _renderTelemetry(d, current) {
     // A row focuses its country on the map (its state, on the US view).
     locBody.innerHTML = (d.by_location || []).map(x => `<tr${/^[A-Z]{2}$/.test(x.country || '') ? ` class="heat-row" data-region="${esc(x.country)}" data-state="${(x.country === 'US' && usStateCode(x.region)) || ''}" onclick="focusHeatMapRegion('tel-world-map',${jsArg(x.country)},this.dataset.state)"` : ''}>
       <td>${esc(x.country)}</td>
-      <td>${x.region ? esc(x.region) : '<span style="color:var(--text-dim)">—</span>'}</td>
+      <td>${x.region ? esc(x.region) : '<span style="color:var(--text-dim)">n/a</span>'}</td>
       <td>${(x.devices || 0).toLocaleString()}</td>
       <td>${(x.users || 0).toLocaleString()}</td>
       <td>${(x.events || 0).toLocaleString()}</td>
@@ -3853,7 +3853,7 @@ function renderAlertIncidents(rows) {
       : '<span style="color:#16a34a">resolved</span>';
     const emailed = r.emailed_recipients && r.emailed_recipients.length
       ? `${r.emailed_recipients.length}`
-      : '<span style="color:var(--text-dim)">—</span>';
+      : '<span style="color:var(--text-dim)">n/a</span>';
     return `<tr>
       <td>${status}</td>
       <td>${esc(catLookup[r.category] || r.category)}</td>
@@ -3932,7 +3932,7 @@ async function testSendAlert() {
     return;
   }
   if (j.suppressed_reason === 'incident_already_open') {
-    resultEl.innerHTML = `<span style="color:#f59e0b">Test fingerprint already has an open incident — won't re-email until quiet window passes. Use a different subject or wait 30 min.</span>`;
+    resultEl.innerHTML = `<span style="color:#f59e0b">Test fingerprint already has an open incident, so it won't re-email until quiet window passes. Use a different subject or wait 30 min.</span>`;
   } else if (j.suppressed_reason === 'no_recipients') {
     resultEl.innerHTML = `<span style="color:#f59e0b">No active recipients matched. Add an address (or check subscription categories).</span>`;
   } else {
@@ -3961,7 +3961,7 @@ function signedOutTime(u) {
 function meetingTime(u) {
   const hrs = u.meeting_hours || 0;
   const n = u.meeting_count || 0;
-  if (!n) return '<span style="color:var(--text-dim)">—</span>' + signedOutTime(u);
+  if (!n) return '<span style="color:var(--text-dim)">n/a</span>' + signedOutTime(u);
   const label = hrs >= 1 ? hrs.toFixed(1) + ' hrs' : Math.round(hrs * 60) + ' min';
   // A start with no stop contributes zero seconds, so the total is a floor.
   const missing = u.meetings_unfinished || 0;
@@ -4033,7 +4033,7 @@ function _renderUserPagination(total) {
     }
     nums += btn(p, p, false, p === _userPage);
   }
-  el.innerHTML = `<span>Showing ${from}–${to} of ${total} users</span>` +
+  el.innerHTML = `<span>Showing ${from} to ${to} of ${total} users</span>` +
     `<span style="display:flex;gap:4px;align-items:center">` +
     btn('Prev', _userPage - 1, _userPage <= 1, false) + nums +
     btn('Next', _userPage + 1, _userPage >= pages, false) + `</span>`;
@@ -4052,7 +4052,7 @@ function renderUserRows() {
   _renderUserPagination(sortedAll.length);
   const sorted = sortedAll.slice((_userPage - 1) * _USER_PAGE_SIZE, _userPage * _USER_PAGE_SIZE);
   const utbody = document.querySelector('#user-table tbody');
-  const dimc = '<span style="color:var(--text-dim)">\u2014</span>';
+  const dimc = '<span style="color:var(--text-dim)">n/a</span>';
   const CH = {appstore: ['App Store', '#3fb950'], testflight: ['TestFlight', '#d29922'], dev: ['Dev', '#8b949e']};
   const chBadge = u => {
     const c = CH[u.channel];
@@ -4126,7 +4126,7 @@ function renderUserRows() {
     const resetRel = timeUntil(u.allocation_resets_at);
     const resets = u.allocation_resets_at
       ? `<span title="${new Date(u.allocation_resets_at).toUTCString()}"${resetRel === 'due' ? ' style="color:var(--orange)"' : ''}>${resetRel}</span>`
-      : '—';
+      : 'n/a';
     // Files-generated this period, with the tier cap as denominator when
     // one is configured (tierCaps loaded from the entitlements payload).
     const genCap = (window.tierGenCaps || {})[u.simulated_tier || u.tier];
@@ -4158,12 +4158,12 @@ function renderUserRows() {
     <td>${fmtCost(u.lifetime_cost_usd)}</td>
     <td>${timeAgo(u.last_request)}</td>
     <td>${mkt}</td>
-    <td>${u.language ? esc(u.language) : '<span style="color:var(--text-dim)">—</span>'}</td>
-    <td>${u.ios_version ? esc(u.ios_version) : '<span style="color:var(--text-dim)">—</span>'}</td>
+    <td>${u.language ? esc(u.language) : '<span style="color:var(--text-dim)">n/a</span>'}</td>
+    <td>${u.ios_version ? esc(u.ios_version) : '<span style="color:var(--text-dim)">n/a</span>'}</td>
     <td>${appCell(u)}</td>
-    <td>${u.device ? esc(u.device) : '<span style="color:var(--text-dim)">—</span>'}</td>
+    <td>${u.device ? esc(u.device) : '<span style="color:var(--text-dim)">n/a</span>'}</td>
     <td>${(u.telemetry_events || 0).toLocaleString()}</td>
-    <td>${u.location ? esc([u.location.city, u.location.region, u.location.country].filter(Boolean).join(', ')) : '<span style="color:var(--text-dim)">—</span>'}</td>
+    <td>${u.location ? esc([u.location.city, u.location.region, u.location.country].filter(Boolean).join(', ')) : '<span style="color:var(--text-dim)">n/a</span>'}</td>
     <td><div style="display:flex;gap:4px;align-items:center">
       <select class="period-select" style="font-size:11px;padding:3px 6px" onchange="changeTier(${jsArg(u.id)},this.value,${jsArg(u.tier)})" ${u.tier === 'admin' ? 'disabled' : ''}>
         ${tierNames.map(t => `<option value="${esc(t)}" ${t === u.tier ? 'selected' : ''}>${esc(t)}</option>`).join('')}
@@ -4953,7 +4953,7 @@ function timeAgo(iso) {
 // applies on the user's next call (or the startup sweep) — so surface that
 // as "due" instead of hiding it.
 function timeUntil(iso) {
-  if (!iso) return '—';
+  if (!iso) return 'n/a';
   const diff = (new Date(iso) - new Date()) / 1000;
   if (diff <= 0) return 'due';
   if (diff < 3600) return 'in ' + Math.max(1, Math.floor(diff/60)) + 'm';
@@ -6970,7 +6970,7 @@ async function loadSearchActivity(userId, days) {
   }
   const resetsAt = cur.resets_at
     ? new Date(cur.resets_at).toLocaleDateString([], {month:'short',day:'numeric',year:'numeric'})
-    : '—';
+    : 'n/a';
 
   document.getElementById('user-search-cards').innerHTML =
     card(
@@ -6992,10 +6992,10 @@ async function loadSearchActivity(userId, days) {
     const ts = new Date(r.timestamp);
     const timeStr = ts.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
     const dateStr = ts.toLocaleDateString([], {month:'short',day:'numeric'});
-    const modelShort = (r.model || '').split('/').pop() || r.model || '—';
+    const modelShort = (r.model || '').split('/').pop() || r.model || 'n/a';
     const meetingCell = r.meeting_id
       ? `<span class="mono" style="font-size:11px">${esc(r.meeting_id.slice(0, 8))}…</span>`
-      : '<span style="color:var(--text-dim)">—</span>';
+      : '<span style="color:var(--text-dim)">n/a</span>';
     // Anthropic's max_uses=5 — flag any row at the ceiling so the
     // operator can investigate whether the user is regularly maxing it.
     const countCell = r.searches_count >= 5
@@ -7030,8 +7030,8 @@ async function loadQueryLog(userId, offset) {
     const hasDetail = q.raw_request || q.raw_response;
     return `<tr style="cursor:${hasDetail ? 'pointer' : 'default'}" onclick="${hasDetail ? `showQueryDetail(${i})` : ''}">
       <td class="mono" style="font-size:11px">${dateStr} ${timeStr}</td>
-      <td><span class="badge ${q.call_type === 'summary' ? 'subscriber' : q.call_type === 'query' ? 'admin' : 'free'}">${esc(q.call_type || '—')}</span></td>
-      <td style="font-size:12px">${esc(q.prompt_mode || '—')}</td>
+      <td><span class="badge ${q.call_type === 'summary' ? 'subscriber' : q.call_type === 'query' ? 'admin' : 'free'}">${esc(q.call_type || 'n/a')}</span></td>
+      <td style="font-size:12px">${esc(q.prompt_mode || 'n/a')}</td>
       <td class="mono" style="font-size:11px">${esc((q.model || '').split('/').pop())}</td>
       <td>${fmt(q.input_tokens)}</td><td>${fmt(q.output_tokens)}</td>
       <td>${fmtCost(q.cost)}</td><td>${fmtMs(q.latency_ms)}</td>
@@ -7044,7 +7044,7 @@ async function loadQueryLog(userId, offset) {
   const pagEl = document.getElementById('query-log-pagination');
   const showing = Math.min(offset + data.limit, data.total);
   pagEl.innerHTML = `
-    <span style="color:var(--text-dim);font-size:13px">Showing ${offset + 1}–${showing} of ${esc(data.total)}</span>
+    <span style="color:var(--text-dim);font-size:13px">Showing ${offset + 1} to ${showing} of ${esc(data.total)}</span>
     ${offset > 0 ? `<button class="refresh-btn" onclick="loadQueryLog(${jsArg(userId)}, ${offset - 50})">← Prev</button>` : ''}
     ${offset + data.limit < data.total ? `<button class="refresh-btn" onclick="loadQueryLog(${jsArg(userId)}, ${offset + 50})">Next →</button>` : ''}
   `;
@@ -7091,7 +7091,7 @@ async function simulateTier(tierName, exhausted) {
   if (!currentUserId) { alert('No user found'); return; }
 
   const mode = exhausted ? 'exhausted allocation' : 'normal allocation';
-  const ok = confirm(`Simulate "${tierName}" tier (${mode}) for your account?\n\nYour real tier (${currentUserTier}) is preserved — this only affects what the iOS app sees.`);
+  const ok = confirm(`Simulate "${tierName}" tier (${mode}) for your account?\n\nYour real tier (${currentUserTier}) is preserved; this only affects what the iOS app sees.`);
   if (!ok) return;
 
   const resp = await fetch(`${BASE}/webhooks/admin/simulate-tier`, {
@@ -7230,7 +7230,7 @@ async function promptUpdateKey(provider, displayName) {
     if (data.persisted) {
       saved = `Saved to Secret Manager (${data.secret_name}). Survives restarts.`;
     } else {
-      saved = 'Active in memory only — will revert on container restart.';
+      saved = 'Active in memory only; it will revert on container restart.';
       if (data.detail) saved += `\n\nReason: ${data.detail}`;
     }
     alert(`Key updated for ${displayName} (${data.key_masked})\n\n${saved}`);
@@ -7365,7 +7365,7 @@ async function loadProjectChatCap(tierName) {
       headers: {'X-Admin-Key': adminKey}
     });
     if (!resp.ok) {
-      status.textContent = `No ${slug}.json yet — saving will create it.`;
+      status.textContent = `No ${slug}.json yet; saving will create it.`;
       status.style.color = 'var(--text-dim)';
       input.value = '';
       return;
@@ -7674,7 +7674,7 @@ async function _loadConfigs() {
       const drifted = baseVersion != null && lc.version !== baseVersion;
       const color = drifted ? 'var(--orange)' : 'var(--accent)';
       const title = drifted
-        ? `version ${lc.version} differs from base ${baseVersion} — locale drift`
+        ? `version ${lc.version} differs from base ${baseVersion}: locale drift`
         : '';
       return `<span onclick="event.stopPropagation();openConfig(${jsArg(lc.slug)})" title="${esc(title)}" style="cursor:pointer;display:inline-block;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:2px 8px;font-size:11px;color:${color};transition:border-color 0.2s" onmouseover="this.style.borderColor=${jsArg(color)}" onmouseout="this.style.borderColor='var(--border)'">${esc(lang.toUpperCase())} v${esc(lc.version)}${drifted ? ' ⚠' : ''}</span>`;
     }).join(' ');
@@ -7794,7 +7794,7 @@ async function openSyncFromBundle() {
       fetch(`${BASE}/webhooks/admin/config/${slug}`, {headers:{'X-Admin-Key':adminKey}}),
     ]);
     if (!b.ok) {
-      bodyEl.innerHTML = `<span style="color:var(--red)">No bundled file for slug "${esc(slug)}". Locale variants don't ship in the repo bundle by default — only the base file does.</span>`;
+      bodyEl.innerHTML = `<span style="color:var(--red)">No bundled file for slug "${esc(slug)}". Locale variants don't ship in the repo bundle by default; only the base file does.</span>`;
       return;
     }
     bundle = (await b.json()).data || {};
@@ -7871,7 +7871,7 @@ async function openSyncFromBundle() {
     </tbody>
   </table>
   <p style="font-size:11px;color:var(--text-dim);margin-top:10px">
-    Highlighted rows differ between bundle and persistent. Same-value rows are pre-disabled. Each row is a JSON pointer to a leaf — checking it copies only that leaf from bundle to persistent, preserving dashboard edits to sibling paths.
+    Highlighted rows differ between bundle and persistent. Same-value rows are pre-disabled. Each row is a JSON pointer to a leaf; checking it copies only that leaf from bundle to persistent, preserving dashboard edits to sibling paths.
   </p>`;
 }
 
@@ -7906,7 +7906,7 @@ async function applySyncFromBundle() {
     const synced = (data.changes || []).filter(c => c.status === 'synced').length;
     statusEl.textContent = synced > 0
       ? `Synced ${synced} key(s); persistent now at v${data.version}.`
-      : `No diffs — persistent already matched bundle.`;
+      : `No diffs: persistent already matched bundle.`;
     statusEl.style.color = 'var(--green)';
     // Refresh the editor + the config list
     await openConfig(slug);
@@ -8049,7 +8049,7 @@ async function showCampaignActivity(id) {
   const wrap = document.getElementById('campaign-activity-wrap');
   wrap.style.display = 'block';
   wrap.scrollIntoView({behavior: 'smooth', block: 'start'});
-  document.getElementById('campaign-activity-title').textContent = 'Funnel & activity — ' + id;
+  document.getElementById('campaign-activity-title').textContent = 'Funnel & activity: ' + id;
   const funnelEl = document.getElementById('campaign-funnel');
   const tableEl = document.getElementById('campaign-activity-table');
   funnelEl.innerHTML = '<span style="color:var(--text-dim)">Loading…</span>';
@@ -8071,8 +8071,8 @@ async function showCampaignActivity(id) {
     stat('Clicks', esc(rep.clicks ?? 0)) +
     stat('Dismisses', esc(rep.dismisses ?? 0)) +
     stat('Converts', esc(rep.converts ?? 0)) +
-    stat('CTR', rep.ctr==null ? '—' : (Math.round(rep.ctr*1000)/10)+'%') +
-    stat('Avg dwell', avgDwell==null ? '—' : avgDwell+'s') +
+    stat('CTR', rep.ctr==null ? 'n/a' : (Math.round(rep.ctr*1000)/10)+'%') +
+    stat('Avg dwell', avgDwell==null ? 'n/a' : avgDwell+'s') +
     stat('Devices', esc(rep.reach_devices ?? 0));
 
   if (!evs.length) {
@@ -8153,7 +8153,7 @@ function closeCampaignActivity() {
 function _txMid() { return document.getElementById('tx-meeting-id').value.trim(); }
 function _txRender(d) {
   document.getElementById('tx-raw').textContent = d.raw || '(empty)';
-  document.getElementById('tx-cleaned').textContent = d.cleaned || '(not cleaned yet — click “Clean now”)';
+  document.getElementById('tx-cleaned').textContent = d.cleaned || '(not cleaned yet: click “Clean now”)';
   document.getElementById('tx-raw-chars').textContent = d.raw_chars ? `(${d.raw_chars.toLocaleString()} chars)` : '';
   document.getElementById('tx-cleaned-chars').textContent = d.cleaned_chars
     ? `(${d.cleaned_chars.toLocaleString()} chars${d.cleaned_at ? ', ' + d.cleaned_at.slice(0,19).replace('T',' ') + ' UTC' : ''})` : '';
@@ -8259,12 +8259,12 @@ async function loadEntitlements(appId) {
 
   // Per-tier knobs
   const knobRow = (label, vals, fmt2) => `<tr><td>${label}</td>`
-    + d.tiers.map(t => `<td>${fmt2 ? fmt2(vals[t], t) : esc(vals[t] == null ? '—' : vals[t])}</td>`).join('') + '</tr>';
+    + d.tiers.map(t => `<td>${fmt2 ? fmt2(vals[t], t) : esc(vals[t] == null ? 'n/a' : vals[t])}</td>`).join('') + '</tr>';
   h += '<h4 style="margin:22px 0 8px">Per-tier knobs <span style="color:var(--text-dim);font-weight:400;font-size:12px">(config-shaped, outside the matrix)</span></h4>';
   h += '<div class="table-wrap"><table><thead><tr><th>Knob</th>'
     + d.tiers.map(t => `<th>${esc(t)}</th>`).join('') + '</tr></thead><tbody>';
   h += knobRow('Project Chat max input chars', k.project_chat_max_input_chars,
-    v => v == null ? '—' : (v === -1 ? 'uncapped' : Number(v).toLocaleString()));
+    v => v == null ? 'n/a' : (v === -1 ? 'uncapped' : Number(v).toLocaleString()));
   h += knobRow('Searches / month', Object.fromEntries(d.tiers.map(t => [t, k.search[t].searches_per_month])),
     v => v === 0 ? '<span style="color:var(--text-dim)">0 (disabled)</span>' : Number(v).toLocaleString());
   h += knobRow('Search soft threshold', Object.fromEntries(d.tiers.map(t => [t, k.search[t].searches_soft_threshold])));
@@ -8390,7 +8390,7 @@ async function loadTranscripts() {
   if (!r.ok) { st.textContent = r.status===404 ? 'No transcript for that meeting_id.' : `Error ${r.status}`; return; }
   const d = await r.json();
   _txRender(d);
-  st.textContent = d.cleaned ? 'Loaded — cleaned version present.' : 'Loaded — not cleaned yet. Click “Clean now”.';
+  st.textContent = d.cleaned ? 'Loaded: cleaned version present.' : 'Loaded: not cleaned yet. Click “Clean now”.';
 }
 async function cleanTranscript() {
   const id = _txMid();
