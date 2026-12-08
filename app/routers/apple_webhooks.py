@@ -293,18 +293,72 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
     ntype = notification.get("notificationType") or ""
     if uuid_:
         seen = await (await db.execute(
-            "SELECT 1 FROM apple_notification_log WHERE notification_uuid = ?",
+            "SELECT state, received_at FROM apple_notification_log WHERE notification_uuid = ?",
             (uuid_,))).fetchone()
+        if seen and seen[0] == _CLAIMED and uuid_ in _PENDING_MARK:
+            # Applied and answered 200; only the 'applied' write is still
+            # pending. It IS a duplicate.
+            logger.info("Apple notification %s (%s) already applied (mark pending); ignored",
+                        uuid_, ntype)
+            return {"status": "received", "action": "duplicate"}
+        if seen and seen[0] == _CLAIMED and uuid_ not in _PENDING_RELEASE:
+            # Claimed and never marked applied: either another request is
+            # processing it right now, or a process died (a deploy) between
+            # the claim and the outcome. Only age tells them apart.
+            if not _claim_is_stale(seen[1]):
+                logger.warning(
+                    "Apple notification %s (%s) is being processed by another request; "
+                    "answering 503 so Apple retries", uuid_, ntype)
+                return JSONResponse(status_code=503,
+                                    content={"status": "in_progress", "retry": True})
+            took = await db.execute(
+                "UPDATE apple_notification_log SET received_at = ? "
+                "WHERE notification_uuid = ? AND state = ? AND received_at = ?",
+                (datetime.now(timezone.utc).isoformat(), uuid_, _CLAIMED, seen[1]))
+            await db.commit()
+            if took.rowcount != 1:
+                return JSONResponse(status_code=503,
+                                    content={"status": "in_progress", "retry": True})
+            logger.warning(
+                "Apple notification %s (%s) has a stale unapplied claim from %s "
+                "(a restart before its outcome); processing the redelivery",
+                uuid_, ntype, seen[1])
+            request.state.assn_claim = uuid_
+            seen = None   # not applied: the ordering check below still runs
+        elif seen and uuid_ in _PENDING_RELEASE:
+            # A claim whose processing FAILED and whose release could not be
+            # written yet (the database was locked). The row is there but the
+            # notification was never applied. Take the key's lock first so the
+            # background release cannot delete the claim while (or after)
+            # this redelivery applies it, then look again.
+            lock = _claim_lock(uuid_)
+            await lock.acquire()
+            request.state.assn_claim_lock = lock
+            seen = await (await db.execute(
+                "SELECT state, received_at FROM apple_notification_log WHERE notification_uuid = ?",
+                (uuid_,))).fetchone()
+            if uuid_ in _PENDING_RELEASE and seen:
+                _PENDING_RELEASE.discard(uuid_)   # the background release stands down
+                logger.warning(
+                    "Apple notification %s (%s) has an unreleased failed claim; "
+                    "processing the redelivery", uuid_, ntype)
+                seen = None   # not applied: the ordering check below still runs
         if seen:
             logger.info("Apple notification %s (%s) already applied; ignored", uuid_, ntype)
             return {"status": "received", "action": "duplicate"}
     if otid and signed is not None:
+        # Applied rows, plus rows whose outcome committed but whose 'applied'
+        # write is still being retried (QA r6 on #1350): those guard the
+        # ordering exactly like applied ones.
+        marks = sorted(_PENDING_MARK)
+        pending_clause = (" OR notification_uuid IN (%s)" % ",".join("?" * len(marks))) if marks else ""
         newest = await (await db.execute(
             "SELECT MAX(signed_date_ms) FROM apple_notification_log "
-            "WHERE original_transaction_id = ? AND (moves_plan = 1 OR "
+            "WHERE original_transaction_id = ? AND (state IS NULL OR state = 'applied'%s) "
+            "AND (moves_plan = 1 OR "
             "(moves_plan IS NULL AND notification_type IN (%s)))"
-            % ",".join("?" * len(_ORDERING_TYPES)),
-            (otid, *_ORDERING_TYPES))).fetchone()
+            % (pending_clause, ",".join("?" * len(_ORDERING_TYPES))),
+            (otid, *marks, *_ORDERING_TYPES))).fetchone()
         if newest and newest[0] is not None and signed < newest[0]:
             logger.warning(
                 "Apple notification %s for %s signed %s is older than one already "
@@ -315,23 +369,172 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
         await db.execute(
             "INSERT OR IGNORE INTO apple_notification_log "
             "(notification_uuid, original_transaction_id, notification_type, "
-            " signed_date_ms, received_at, moves_plan) VALUES (?, ?, ?, ?, ?, ?)",
+            " signed_date_ms, received_at, moves_plan, state) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (key, otid, ntype, signed, datetime.now(timezone.utc).isoformat(),
-             1 if _moves_plan(ntype, notification.get("subtype")) else 0))
+             1 if _moves_plan(ntype, notification.get("subtype")) else 0, _CLAIMED))
         await db.commit()
         request.state.assn_claim = key
     return None
 
 
+# Claims whose processing failed but whose release could not be written,
+# usually "database is locked" past the busy timeout while another writer
+# held the lock (QA r6). Until the release lands, a redelivery of one of
+# these is processed rather than answered "duplicate", and a background task
+# keeps retrying the delete. Process memory is enough: the lock is transient
+# and Apple's first retry comes about an hour later.
+_PENDING_RELEASE: set[str] = set()
+
+# The claim row's lifecycle (QA r6 on #1350, b): written 'claimed' before
+# processing, set 'applied' once the outcome is committed. Only an applied
+# row (or a NULL one: every row from before this column was applied) is a
+# duplicate or counts in the ordering MAX. A 'claimed' row that outlives a
+# restart is taken over by the redelivery once it is older than this; a
+# younger one is another request mid-flight and gets a 503 so Apple retries.
+_CLAIMED = "claimed"
+_APPLIED = "applied"
+_CLAIM_STALE_SECONDS = 300
+
+
+def _claim_is_stale(received_at: str | None) -> bool:
+    try:
+        then = datetime.fromisoformat(received_at)
+    except (TypeError, ValueError):
+        return True
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - then).total_seconds() > _CLAIM_STALE_SECONDS
+
+
+# Claims whose outcome committed (Apple got 200) but whose 'applied' write
+# failed. Until the background retry lands they dedupe and guard the
+# ordering as if applied; otherwise the row would stay 'claimed' forever
+# after a 200 and a late older EXPIRED could take the plan (QA r6 on #1350).
+_PENDING_MARK: set[str] = set()
+
+
+async def _write_applied(db: aiosqlite.Connection, key: str) -> None:
+    await db.execute(
+        "UPDATE apple_notification_log SET state = ? WHERE notification_uuid = ?",
+        (_APPLIED, key))
+    await db.commit()
+
+
+async def _mark_later(key: str) -> None:
+    settings = get_settings()
+    db_path = settings.database_url.replace("sqlite+aiosqlite:///", "")
+    for delay in _RELEASE_RETRY_DELAYS:
+        await asyncio.sleep(delay)
+        if key not in _PENDING_MARK:
+            return
+        try:
+            db = await aiosqlite.connect(db_path)
+            try:
+                await _write_applied(db, key)
+            finally:
+                await db.close()
+        except Exception as e:
+            logger.warning("retrying 'applied' mark of Apple notification claim %s: %s", key, e)
+            continue
+        _PENDING_MARK.discard(key)
+        logger.info("marked Apple notification claim %s applied after a failed attempt", key)
+        return
+    logger.error(
+        "could not mark Apple notification claim %s applied after %d retries; it "
+        "guards the ordering in this process only until a restart", key,
+        len(_RELEASE_RETRY_DELAYS))
+
+
+async def _mark_applied(db: aiosqlite.Connection, key: str) -> None:
+    """The outcome is committed: this claim is now a duplicate for any
+    redelivery and counts in the ordering. If the write fails, the claim is
+    treated as applied in this process and the write retried in the
+    background, never left 'claimed' after a 200."""
+    try:
+        await _write_applied(db, key)
+        _PENDING_MARK.discard(key)
+        return
+    except Exception:
+        logger.exception("could not mark Apple notification claim %s applied; retrying in the background", key)
+    try:
+        await db.rollback()
+    except Exception:
+        pass
+    _PENDING_MARK.add(key)
+    asyncio.create_task(_mark_later(key))
+_RELEASE_RETRY_DELAYS: tuple[float, ...] = (0.5, 2.0, 5.0, 15.0, 60.0)
+_CLAIM_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _claim_lock(key: str) -> asyncio.Lock:
+    """One lock per pending claim, shared by its background release and any
+    redelivery, so the release never deletes a claim a redelivery applied."""
+    lock = _CLAIM_LOCKS.get(key)
+    if lock is None:
+        lock = _CLAIM_LOCKS[key] = asyncio.Lock()
+    return lock
+
+
+async def _delete_claim(db: aiosqlite.Connection, key: str) -> None:
+    await db.execute("DELETE FROM apple_notification_log WHERE notification_uuid = ?", (key,))
+    await db.commit()
+
+
+async def _release_later(key: str) -> None:
+    """Retry a failed release on its own connection, with backoff. Runs as a
+    detached task: the request's connection is gone by then."""
+    settings = get_settings()
+    db_path = settings.database_url.replace("sqlite+aiosqlite:///", "")
+    for delay in _RELEASE_RETRY_DELAYS:
+        await asyncio.sleep(delay)
+        async with _claim_lock(key):
+            if key not in _PENDING_RELEASE:
+                _CLAIM_LOCKS.pop(key, None)
+                return  # a redelivery took it over
+            try:
+                db = await aiosqlite.connect(db_path)
+                try:
+                    await _delete_claim(db, key)
+                finally:
+                    await db.close()
+            except Exception as e:
+                logger.warning("retrying release of Apple notification claim %s: %s", key, e)
+                continue
+            _PENDING_RELEASE.discard(key)
+            _CLAIM_LOCKS.pop(key, None)
+        logger.info("released Apple notification claim %s after a failed attempt", key)
+        return
+    logger.error(
+        "could not release Apple notification claim %s after %d retries; a "
+        "redelivery to this process is still processed, but after a restart it "
+        "would be answered duplicate", key, len(_RELEASE_RETRY_DELAYS))
+
+
 async def _release_claim(db: aiosqlite.Connection, request: Request) -> None:
     key = getattr(request.state, "assn_claim", None)
+    # Roll back FIRST (QA r6 on #1350, c). A failed delivery can leave its
+    # own writes pending on this connection, e.g. a renewal whose UPDATE ran
+    # and whose COMMIT hit the lock. Releasing on the same connection would
+    # commit that half-done renewal along with the DELETE, and Apple's
+    # redelivery would then renew a second time (usage reset twice).
+    try:
+        await db.rollback()
+    except Exception:
+        logger.exception("rollback before releasing Apple notification claim %s failed", key)
     if not key:
         return
     try:
-        await db.execute("DELETE FROM apple_notification_log WHERE notification_uuid = ?", (key,))
-        await db.commit()
+        await _delete_claim(db, key)
+        _PENDING_RELEASE.discard(key)
+        return
     except Exception:
-        logger.exception("could not release Apple notification claim %s", key)
+        logger.exception("could not release Apple notification claim %s; retrying in the background", key)
+    try:
+        await db.rollback()
+    except Exception:
+        pass
+    _PENDING_RELEASE.add(key)
+    asyncio.create_task(_release_later(key))
 
 
 @router.post("/apple-notifications")
@@ -344,13 +547,31 @@ async def apple_notifications(
     and in order (see `_claim_notification`). A failure or a 4xx releases the
     claim, so Apple's retry is processed."""
     request.state.assn_claim = None
+    request.state.assn_claim_lock = None
+    try:
+        return await _handle_apple_notification(body, request, db)
+    finally:
+        lock = request.state.assn_claim_lock
+        if lock is not None and lock.locked():
+            lock.release()
+
+
+async def _handle_apple_notification(body, request: Request, db: aiosqlite.Connection):
     try:
         result = await _process_apple_notification(body, request, db)
     except Exception:
+        # Logged HERE, before the claim release and the 500, so a failed
+        # delivery always leaves its cause in the log even if the release
+        # (or the error middleware) fails too. CI saw a bare 500 without it.
+        logger.exception(
+            "Apple notification processing failed (claim %s); answering 500 so Apple redelivers",
+            getattr(request.state, "assn_claim", None))
         await _release_claim(db, request)
         raise
     if isinstance(result, JSONResponse) and result.status_code >= 400:
         await _release_claim(db, request)
+    elif request.state.assn_claim:
+        await _mark_applied(db, request.state.assn_claim)
     return result
 
 
