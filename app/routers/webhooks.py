@@ -6381,6 +6381,43 @@ async def admin_portfolio(
                            default_app=default_app, product_apps=product_apps)
 
 
+@router.get("/admin/digest")
+async def admin_digest(
+    request: Request,
+    db: aiosqlite.Connection = Depends(get_db),
+    x_admin_key: str = Header(...),
+    since: str | None = Query(default=None, max_length=40),
+    app: str | None = Query(default=None),
+):
+    """What changed since `since` (the reader's last visit), else in the
+    last 24 hours, against the window of the same length before it
+    (2026-12-08). Read-only; app/services/admin_digest.py says what each
+    sentence counts."""
+    _verify_admin(request, x_admin_key)
+    from app.routers.config import load_apps
+    from app.services import unlocks as _unlocks
+    from app.services.admin_digest import digest
+    from app.services.admin_portfolio import product_app_map
+
+    parsed = None
+    if since:
+        try:
+            parsed = datetime.fromisoformat(since.replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(status_code=422, detail="since must be an ISO 8601 time")
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+    reg = load_apps()
+    default_app = reg.get("default_app") or next(iter(reg.get("apps") or {}), "unknown")
+    tier_products: set[str] = set()
+    for t in request.app.state.tier_config.tiers.values():
+        tier_products.update(v for v in t.all_product_ids.values() if v)
+    product_apps = product_app_map(reg, default_app, tier_products, set(_unlocks.products()))
+    labels = {k: (v or {}).get("label") or k for k, v in (reg.get("apps") or {}).items()}
+    return await digest(db, now=datetime.now(timezone.utc), since=parsed,
+                        apps_filter=_apps_from_filter(app), product_apps=product_apps, labels=labels)
+
+
 @router.get("/admin/subscriptions/unlocks")
 async def subscriptions_unlocks(
     request: Request,
