@@ -86,7 +86,7 @@ A store product id only grants something through the `products:` map in 1a, whic
    - Endpoint: `https://cz.shouldersurf.com/v1/stores/google_play/notifications`
    - Enable authentication with a service account (it can be the one from step 1, or a dedicated one). Note its email.
    - Audience: set one explicitly, for example `https://cz.shouldersurf.com/v1/stores/google_play/notifications`, and note it.
-5. Play Console, Monetization setup: paste the topic name under Real-time developer notifications and send a test notification. GP logs it and answers 200 (`event: test`).
+5. Play Console, Monetization setup: paste the topic name under Real-time developer notifications. Don't send the test notification yet: until 2b is done GP answers it `503 store_disabled`.
 
 Docs:
 - https://developers.google.com/android-publisher/api-ref/rest/v3/purchases.subscriptionsv2/get
@@ -105,6 +105,7 @@ Docs:
 2. Put the two env values in `.env.prod`.
 3. Restart.
 4. Check `GET /webhooks/admin/stores`. `google_play` should read `configured: true` and `notifications_configured: true`.
+5. Now go back to Play Console, Monetization setup, and send the test notification. GP answers 200 with `{"status": "received", "action": "test"}`.
 
 Notifications are refused (401) unless the push token's issuer is Google, the audience matches, and the email matches and is verified. With the audience or email unset, notifications stay off even when verification is on.
 
@@ -119,8 +120,7 @@ Notifications are refused (401) unless the push token's issuer is Google, the au
 ### 3a. In the Amazon developer console
 
 1. Shared Key page: copy the RVS shared secret.
-2. Real-time notifications: create an SNS topic subscription with the endpoint `https://cz.shouldersurf.com/v1/stores/amazon/notifications`, and note the topic ARN.
-3. SNS sends a SubscriptionConfirmation first. GP logs it with the token and does NOT follow the URL on its own. The log line is `amazon_rtn_subscription_confirmation topic=... token=...`. Paste that token into the Amazon developer console within 48 hours.
+2. Real-time notifications: note the SNS topic ARN Amazon gives the app. Don't register GP's endpoint yet: until 3b is done GP answers `503 store_disabled`, and with no ARN set it answers 401, so the SubscriptionConfirmation would be lost.
 
 Docs:
 - https://developer.amazon.com/docs/in-app-purchasing/iap-rvs-for-android-apps.html
@@ -141,7 +141,12 @@ Docs:
 
 The secret sits in the RVS URL path. #1301 keeps it out of every log line (request lines, extras and tracebacks), so don't turn Amazon on without #1301.
 
-### 3c. The client
+### 3c. Registering the endpoint (after 3b)
+
+1. In the Amazon developer console, subscribe the endpoint `https://cz.shouldersurf.com/v1/stores/amazon/notifications` to the topic from 3a step 2.
+2. SNS sends a SubscriptionConfirmation first. GP logs it with the token and does NOT follow the URL on its own. The log line is `amazon_rtn_subscription_confirmation topic=... token=...`. Paste that token into the Amazon developer console within 48 hours.
+
+### 3d. The client
 
 Verify with `POST /v1/stores/amazon/verify`, body `{"token": <receiptId>, "store_user_id": <Amazon userId>, "package_name": ..., "product_id": ...}`. An Amazon notification can't name a GP account, so the client's verify is what binds the purchase.
 
@@ -149,7 +154,7 @@ Verify with `POST /v1/stores/amazon/verify`, body `{"token": <receiptId>, "store
 
 - `GET /webhooks/admin/stores` shows each store's `configured`, `notifications_configured` and `apps`.
 - The Subscriptions truth (#1312) has two fields:
-  - `by_store[]` carries per store and app `subscriptions`, `paying_now`, `trialing`, `on_offer`, `billing_retry`, `lapsed`, `mrr_recognized_usd`, `mrr_recognized_net_usd` and `net_factor`. A store not selling yet shows a zero row.
+  - `by_store[]` carries per store and app `subscriptions` and every headline count under the headline's own name and rule (`paying_now`, `trialing_auto_renew_on`, `trialing_cancelled`, `on_offer`, `trials_lapsed`, `billing_retry`, `lapsed_other`), plus `active_unpriced`, the summary `trialing` (auto-renew on) and `lapsed` (trials_lapsed plus lapsed_other), `mrr_recognized_usd`, `mrr_recognized_net_usd` and `net_factor`. A store not selling yet shows a zero row.
   - `app_plans_by_store[]` carries `active_production` and `total` per store and app.
 - Users `channel` gains `play`, `play_testing`, `amazon` and `amazon_testing`.
 
