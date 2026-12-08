@@ -194,11 +194,6 @@ from app.services.entitlements import entitlement_state, resolved_features
 
 router = APIRouter()
 
-# How long after a plan_conflict merge a receipt with no transaction id is
-# read as StoreKit replaying the purchase the merge left behind. The replay
-# seen in prod arrived 2 s after the merge (verify-receipt, below).
-CONFLICT_REPLAY_WINDOW_S = 600
-
 
 _PROJECT_CHAT_FALLBACK_TEASER = (
     "Project Chat is a Plus feature. "
@@ -837,26 +832,23 @@ async def verify_receipt(
         _conflict = await (await db.execute(
             "SELECT 1 FROM anonymous_merges WHERE into_user_id = ? AND plan_conflict = 1 "
             "AND original_transaction_id = ? LIMIT 1", (user.id, _otid))).fetchone()
-    elif user.tier != "free" and user.tier != new_tier_name:
-        # The same replay with no id to recognise it by (prod 2026-12-04
-        # 16:40:23Z: Scott's Pro became Plus two seconds after a plan_conflict
-        # merge). A receipt whose signature was refused, and an Xcode one,
-        # carry no bindable id, so the anonymous account never held one and
-        # the merge recorded NULL. What is left to match on: a plan_conflict
-        # merge into this account in the last few minutes whose closed
-        # anonymous account holds the plan this receipt asks for. The window
-        # is short on purpose, since past it a no-id receipt for that plan
-        # cannot be told from the owner changing plans in a test build.
-        _since = (datetime.now(timezone.utc)
-                  - timedelta(seconds=CONFLICT_REPLAY_WINDOW_S)).isoformat()
-        _conflict = await (await db.execute(
-            "SELECT 1 FROM anonymous_merges m JOIN users a ON a.id = m.anonymous_user_id "
-            "WHERE m.into_user_id = ? AND m.plan_conflict = 1 "
-            "AND m.original_transaction_id IS NULL AND a.tier = ? AND m.merged_at >= ? "
-            "LIMIT 1", (user.id, new_tier_name, _since))).fetchone()
+    if not _conflict and not identity.verified:
+        # A receipt nobody signed never moves a paid plan DOWN. Prod
+        # 2026-12-04 16:40:23Z: two seconds after a plan_conflict merge the
+        # device replayed its Plus with a signature GP refuses, so it carried
+        # no id for the guard above, and Scott's Pro became Plus. The app
+        # posts every current entitlement at each launch (SS Dev, read in
+        # SubscriptionManager.checkCurrentEntitlements, 2026-12-08), so no
+        # time window after the merge covers it. A real downgrade arrives
+        # signed, or as Apple's own notice at renewal.
+        _rank = {"free": 0, "plus": 1, "pro": 2, "admin": 3}
+        if _rank.get(new_tier_name, 0) < _rank.get(user.tier, 0):
+            _conflict = ("unverified_lower",)
     if _conflict:
-        logger.info("verify-receipt: kept the existing plan for user=%s; the transaction "
-                    "belongs to a plan_conflict merge", user.id[:8])
+        logger.info("verify-receipt: kept the existing plan for user=%s; %s", user.id[:8],
+                    "an unverified receipt asked for a lower plan"
+                    if _conflict[0] == "unverified_lower"
+                    else "the transaction belongs to a plan_conflict merge")
         _cur_tier = tier_config.tiers.get(user.tier)
         return {
             "status": "ok",
