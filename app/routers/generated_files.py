@@ -32,6 +32,8 @@ async def serve_generated_file(
     return FileResponse(
         row["storage_path"],
         media_type=row["media_type"],
-        filename=row["name"],
+        # Cleaned again on the way out: rows staged before stage() cleaned
+        # names (2026-12-08) still hold the model's raw one.
+        filename=generated_files.safe_filename(row["name"]),
         headers={"Cache-Control": "private, no-store"},
     )
