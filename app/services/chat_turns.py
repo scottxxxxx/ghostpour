@@ -181,6 +181,22 @@ async def finish(
     await db.commit()
 
 
+async def replace_body(
+    db: aiosqlite.Connection, *, user_id: str, turn_id: str, body: dict
+) -> None:
+    """Swap the stored body of a FINISHED turn, leaving its times alone.
+
+    The token stream finishes its turn as soon as the provider is done (so
+    a client that leaves still gets a replay), and only afterwards builds
+    the done event's extras; this writes the fuller body over it."""
+    await db.execute(
+        "UPDATE chat_turns SET body_json = ? "
+        "WHERE turn_id = ? AND user_id = ? AND status = 'done'",
+        (json.dumps(body), turn_id, user_id),
+    )
+    await db.commit()
+
+
 async def lookup_terminal(
     db: aiosqlite.Connection, user_id: str, turn_id: str
 ) -> dict | None:
