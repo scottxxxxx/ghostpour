@@ -43,6 +43,12 @@
 #                                example_monthly: com.example.sub.monthly
 #                        A store product grants whatever its Apple product
 #                        grants; an unlisted product grants nothing.
+#   sign_in              per provider other than Sign in with Apple, the OAuth
+#                        client ids this app accepts. Unset = not offered
+#                        (403 sign_in_not_offered). Public ids, not secrets:
+#                          sign_in:
+#                            google:
+#                              client_ids: [1234-abc.apps.googleusercontent.com]
 # =============================================================================
 
 default_app: shouldersurf

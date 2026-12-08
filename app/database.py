@@ -1653,6 +1653,13 @@ MIGRATIONS = [
     # batch's expirationDate in App Store Connect. NULL = unknown, which
     # dispenses as before; a code past it is never handed out.
     "ALTER TABLE offer_code_pool ADD COLUMN expires_at TEXT",
+    # Which identity provider made the account (2026-12-08, Android and Fire
+    # TV sign-in). NULL on every row from before: those are Sign in with
+    # Apple, or anonymous when apple_sub starts with "anonymous:". Google
+    # and Amazon accounts set it, and their subject sits in apple_sub
+    # namespaced ("google:<sub>", "amazon:<user_id>"), so the UNIQUE index
+    # still holds and no provider's subject can collide with Apple's.
+    "ALTER TABLE users ADD COLUMN auth_provider TEXT",
 ]
 
 
