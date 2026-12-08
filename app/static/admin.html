@@ -4832,7 +4832,7 @@ function loadAppFilter(apps, defaultApp, stores) {
   _STORES = (stores && stores.length) ? stores : [{id: 'apple', label: 'App Store'}];
   const storeSel = document.getElementById('store');
   if (storeSel) storeSel.innerHTML = '<option value="">All stores</option>' +
-    _STORES.map(s => `<option value="${s.id}">${s.label || s.id}</option>`).join('');
+    _STORES.map(s => `<option value="${esc(s.id)}">${esc(s.label || s.id)}</option>`).join('');
   const list = document.getElementById('app-filter-list');
   if (!list) return;
   list.innerHTML = _APPS.map(a => `

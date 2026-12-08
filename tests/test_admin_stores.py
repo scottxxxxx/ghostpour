@@ -180,7 +180,7 @@ let location = {hash: ''};
 
 
 def _page(js_tail):
-    fns = ["loadAppFilter", "storeQuery", "storeLabel", "_viewHash", "_restoreViewState"]
+    fns = ["esc", "loadAppFilter", "storeQuery", "storeLabel", "_viewHash", "_restoreViewState"]
     return _node(_PAGE_STUB + "\n".join(_extract(f) for f in fns) + js_tail)
 
 
