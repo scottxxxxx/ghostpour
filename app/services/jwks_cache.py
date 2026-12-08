@@ -11,6 +11,9 @@ event loop. Here:
   whatever kids arrive, and an unknown kid inside that window is refused
   without fetching;
 - the fetch has a short timeout;
+- a failed fetch never locks anyone out (QA r5 edges): a cached kid keeps
+  being served (stale-if-error), the key age does not move, and the next
+  try comes after a short backoff, not a full window, even on a cold start;
 - callers verify through `asyncio.to_thread`, so even a permitted fetch
   never runs on the loop.
 """
@@ -25,24 +28,30 @@ import jwt
 
 FETCH_TIMEOUT_SECONDS = 5
 REFETCH_MIN_SECONDS = 60
+FAILURE_BACKOFF_SECONDS = 5
 KEYS_MAX_AGE_SECONDS = 6 * 3600
 
 
 class JWKSCache:
     def __init__(self, url: str, *, refetch_min_seconds: float = REFETCH_MIN_SECONDS,
                  max_age_seconds: float = KEYS_MAX_AGE_SECONDS,
-                 timeout_seconds: float = FETCH_TIMEOUT_SECONDS):
+                 timeout_seconds: float = FETCH_TIMEOUT_SECONDS,
+                 failure_backoff_seconds: float = FAILURE_BACKOFF_SECONDS):
         self.url = url
         self.refetch_min_seconds = refetch_min_seconds
         self.max_age_seconds = max_age_seconds
         self.timeout_seconds = timeout_seconds
+        self.failure_backoff_seconds = failure_backoff_seconds
         self._lock = threading.Lock()
         self._keys: dict[str, object] = {}
-        self._fetched_at = 0.0
+        self._keys_at = 0.0          # last SUCCESSFUL fetch: the key age
+        self._attempt_at = 0.0       # last attempt, successful or not
+        self._last_failed = False
 
     def reset(self) -> None:
         with self._lock:
-            self._keys, self._fetched_at = {}, 0.0
+            self._keys, self._keys_at, self._attempt_at = {}, 0.0, 0.0
+            self._last_failed = False
 
     def _fetch(self) -> dict[str, object]:
         with urllib.request.urlopen(self.url, timeout=self.timeout_seconds) as resp:
@@ -56,13 +65,27 @@ class JWKSCache:
     def key_for(self, kid: str):
         with self._lock:
             now = time.monotonic()
-            fresh = self._fetched_at and now - self._fetched_at < self.max_age_seconds
-            if kid in self._keys and fresh:
-                return self._keys[kid]
-            if self._fetched_at and now - self._fetched_at < self.refetch_min_seconds:
+            cached = self._keys.get(kid)
+            fresh = self._keys_at and now - self._keys_at < self.max_age_seconds
+            if cached is not None and fresh:
+                return cached
+            wait = self.failure_backoff_seconds if self._last_failed else self.refetch_min_seconds
+            if self._attempt_at and now - self._attempt_at < wait:
+                # Too soon to fetch again. A cached key (even an old one) is
+                # still the provider's key until a fetch says otherwise.
+                if cached is not None:
+                    return cached
                 raise jwt.InvalidTokenError("unknown key id")
-            self._fetched_at = now          # set first: a failed fetch also waits
-            self._keys = self._fetch()
+            self._attempt_at = now
+            try:
+                keys = self._fetch()
+            except Exception as e:  # noqa: BLE001: any fetch failure
+                self._last_failed = True
+                if cached is not None:
+                    return cached                      # stale-if-error
+                raise jwt.InvalidTokenError(
+                    f"key set unavailable: {type(e).__name__}") from None
+            self._keys, self._keys_at, self._last_failed = keys, now, False
             if kid not in self._keys:
                 raise jwt.InvalidTokenError("unknown key id")
             return self._keys[kid]

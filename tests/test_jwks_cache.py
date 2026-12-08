@@ -118,3 +118,35 @@ def test_a_wrong_audience_or_signature_is_still_refused(client, fresh_cache, fet
                        ).status_code == 401
     assert client.post("/auth/apple", json={"identity_token": _apple_token(key=other)}
                        ).status_code == 401
+
+
+def test_a_failed_fetch_retries_after_the_backoff_not_the_window(monkeypatch):
+    """QA r5 edges: a cold-start failure must not lock sign-in out for 60 s,
+    and a failure must not make old keys look fresh."""
+    now = [1000.0]
+    monkeypatch.setattr(jwks_cache.time, "monotonic", lambda: now[0])
+    fail = [True]
+    calls = []
+
+    def fetch():
+        calls.append(now[0])
+        if fail[0]:
+            raise TimeoutError("slow")
+        return {"k1": object()}
+    cache = jwks_cache.JWKSCache("https://example.test/keys")
+    cache._fetch = fetch
+    with pytest.raises(jwt.InvalidTokenError):
+        cache.key_for("k1")
+    now[0] += 1
+    with pytest.raises(jwt.InvalidTokenError):      # inside the backoff: no fetch
+        cache.key_for("k1")
+    assert len(calls) == 1
+    fail[0] = False
+    now[0] += jwks_cache.FAILURE_BACKOFF_SECONDS
+    assert cache.key_for("k1") is not None and len(calls) == 2
+    # Old keys plus a failing refetch: served, and the age does not move.
+    now[0] += jwks_cache.KEYS_MAX_AGE_SECONDS + 1
+    fail[0] = True
+    assert cache.key_for("k1") is not None and len(calls) == 3
+    now[0] += jwks_cache.FAILURE_BACKOFF_SECONDS
+    assert cache.key_for("k1") is not None and len(calls) == 4   # still stale: tries again
