@@ -6316,10 +6316,18 @@ async def _handle_stream(
             from app.services.native_actions import maybe_extract_native_action
 
             async def _meter_native(creq, cresp, cms):
-                await usage_tracker.record_and_log(
-                    stream_db, user=user, tier=tier, app_id=app_id,
-                    request=creq, response=cresp, elapsed_ms=cms,
-                    pricing=pricing)
+                # Its own connection. `stream_db` belongs to the bookkeeping
+                # loop above and is CLOSED by the time this runs (get_db
+                # exits its `async with` when that loop ends), so metering
+                # on it raised "no active connection": the extractor call
+                # went unrecorded and, because the raise lands inside
+                # maybe_extract_native_action's fail-open, the block was
+                # dropped from every streamed done event.
+                async for _native_db in _get_db():
+                    await usage_tracker.record_and_log(
+                        _native_db, user=user, tier=tier, app_id=app_id,
+                        request=creq, response=cresp, elapsed_ms=cms,
+                        pricing=pricing)
 
             _native_action = await maybe_extract_native_action(
                 provider_router, request.app.state.remote_configs,
