@@ -237,6 +237,33 @@
   .dq-row { font-size: 13px; color: var(--text-dim); padding: 3px 0; }
   /* Usage analytics, the top of Overview (Scott's mockup, 2026-11-07). */
   .ana-head { display: flex; align-items: baseline; gap: 12px; margin: 4px 0 16px; }
+  /* Portfolio (2026-12-08): money in against AI cost, one card per app, on
+     ONE shared scale so a big app and a small one compare by bar length.
+     Series hues are the dataviz reference dark steps, validated on --surface
+     (blue #338ced vs orange #e76624: CVD dE 27.5, normal 33.3, both >= 3:1). */
+  .pf { --pf-in: #338ced; --pf-cost: #e76624; margin: 0 0 28px; }
+  .pf-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-dim); margin: -8px 0 12px; }
+  .pf-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  .pf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .pf-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; min-width: 0; }
+  .pf-card header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 12px; }
+  .pf-name { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pf-margin { font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; color: var(--text-dim); }
+  .pf-margin b { font-size: 18px; color: var(--text); margin-left: 4px; }
+  .pf-margin.pos b::before { content: '\25B2 '; color: var(--green); font-size: 11px; }
+  .pf-margin.neg b::before { content: '\25BC '; color: var(--red); font-size: 11px; }
+  .pf-row { display: grid; grid-template-columns: 64px 1fr auto; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); margin: 6px 0; }
+  .pf-row b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; min-width: 56px; text-align: right; }
+  .pf-track { height: 8px; background: var(--surface-hover); border-radius: 4px; overflow: hidden; }
+  .pf-track i { display: block; height: 100%; border-radius: 0 4px 4px 0; min-width: 2px; }
+  .pf-track i.in { background: var(--pf-in); } .pf-track i.cost { background: var(--pf-cost); }
+  .pf-track i.zero { min-width: 0; }
+  .pf-extra { font-size: 12px; color: var(--text-dim); margin: 4px 0 0 72px; }
+  .pf-spark { display: block; width: 100%; height: 44px; margin-top: 12px; }
+  .pf-spark polyline { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+  .pf-spark rect { fill: transparent; } .pf-spark rect:hover { fill: rgba(148,163,184,.12); }
+  .pf-card footer { font-size: 12px; color: var(--text-dim); margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .pf-quiet { font-size: 12px; color: var(--text-dim); margin-top: 10px; }
   .ana-head h3 { margin: 0; font-size: 24px; text-transform: none; letter-spacing: 0; color: var(--text); }
   .ana-head span { color: var(--text-dim); font-size: 14px; }
   .ana .card { background: linear-gradient(165deg, #182238 0%, #121a28 70%); border: 1px solid #263149; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
@@ -532,7 +559,10 @@
       <h1>GhostPour</h1>
       <h2><span id="dash-subtitle">Admin Dashboard</span> <span id="build-badge" style="font-size:11px;color:var(--text-dim);font-weight:normal;margin-left:8px;"></span></h2>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;">
+    <!-- flex-wrap: with a store select beside the app and period ones the
+         row is wider than a phone, and without wrap Refresh fell off the
+         right edge at 390 px (2026-12-08). -->
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
       <!-- App filter. The visible control is a checkbox dropdown so more
            than one tenant can be selected at once; the hidden #app input
            still holds the comma-joined value, because several panels read
@@ -623,6 +653,12 @@
   <div id="panel-error-banner" style="display:none;margin:8px 0;padding:10px 14px;border:1px solid var(--red);border-radius:6px;color:var(--red);font-size:13px"></div>
   <div id="tab-overview" class="section active">
     <div id="tab-overview-state" class="panel-state"><span id="tab-overview-state-text"></span><button id="tab-overview-state-retry" class="refresh-btn" onclick="panelRetry('tab-overview')" style="display:none">Retry</button></div>
+    <section class="pf" id="pf" aria-labelledby="pf-title">
+      <div class="ana-head"><h3 id="pf-title">Portfolio</h3><span class="dash-note" id="pf-sub"></span></div>
+      <div class="pf-legend" aria-hidden="true"><span><i style="background:var(--pf-in)"></i>Money in (gross, USD)</span><span><i style="background:var(--pf-cost)"></i>AI cost</span></div>
+      <div class="pf-grid" id="pf-grid"><div class="share-empty">Loading...</div></div>
+      <div class="pf-quiet" id="pf-foot"></div>
+    </section>
     <div class="ana" id="ana">
       <div class="ana-head"><h3>Usage Analytics</h3><span id="ana-sub"></span></div>
       <div class="kpi-row" id="ana-kpis"></div>
@@ -4783,6 +4819,73 @@ function appQuery() {
 
 // Selected store as a URL suffix ('' = every store), the store twin of
 // appQuery(). Only endpoints whose rows carry a store take it.
+// --- Portfolio (2026-12-08) ---------------------------------------------
+// Money in against AI cost per app, from /admin/portfolio. Bars in every
+// card share one scale (the largest USD figure on screen), so the cards
+// compare by length. Money in other currencies is listed, never converted,
+// and margin is only shown when an app's money is all USD.
+function _pfMoney(v) {
+  const a = Math.abs(v);
+  return (v < 0 ? '-$' : '$') + (a >= 100 ? Math.round(a).toLocaleString() : a.toFixed(2));
+}
+function _pfOther(total) {
+  return Object.entries(total || {}).filter(([c]) => c !== 'USD')
+    .map(([c, v]) => `${esc(c)} ${esc(Number(v).toLocaleString())}`).join(', ');
+}
+function _pfSpark(daily) {
+  if (!daily || daily.length < 2) return '';
+  const W = 200, H = 40, n = daily.length;
+  const top = Math.max(0.01, ...daily.map(d => Math.max(d.money_in_usd, d.cost_usd)));
+  const x = i => (i / (n - 1)) * W, y = v => H - 2 - (v / top) * (H - 4);
+  const line = (k, color) => `<polyline stroke="${color}" points="${daily.map((d, i) => `${x(i).toFixed(1)},${y(d[k]).toFixed(1)}`).join(' ')}"/>`;
+  const cells = daily.map((d, i) => `<rect x="${(x(i) - W / (2 * (n - 1))).toFixed(1)}" y="0" width="${(W / (n - 1)).toFixed(1)}" height="${H}"><title>${esc(d.day)}: in ${_pfMoney(d.money_in_usd)}, AI cost ${_pfMoney(d.cost_usd)}</title></rect>`).join('');
+  return `<svg class="pf-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Daily money in and AI cost">${line('cost_usd', 'var(--pf-cost)')}${line('money_in_usd', 'var(--pf-in)')}${cells}</svg>`;
+}
+function renderPortfolio(p) {
+  const grid = document.getElementById('pf-grid');
+  const live = (p.apps || []).filter(a => a.calls || a.money_in_usd || Object.keys(a.money_in.total || {}).length);
+  const quiet = (p.apps || []).filter(a => !live.includes(a));
+  const scale = Math.max(0.01, ...live.map(a => Math.max(a.money_in_usd, a.ai_cost_usd)));
+  const pct = v => v > 0 ? Math.max(1, 100 * v / scale).toFixed(1) : 0;
+  const days = p.days;
+  document.getElementById('pf-sub').textContent =
+    `${days === 1 ? 'today' : 'last ' + days + ' days'}, money in against AI cost per app` +
+    (p.store_filter && p.store_filter.length ? `, ${p.store_filter.map(storeLabel).join(', ')} only` : '');
+  grid.innerHTML = live.length ? live.map(a => {
+    const other = _pfOther(a.money_in.total);
+    const m = a.margin_usd;
+    const margin = m == null
+      ? `<span class="pf-margin" title="Money in more than one currency; nothing here converts currencies">margin n/a</span>`
+      : `<span class="pf-margin ${m >= 0 ? 'pos' : 'neg'}">margin<b>${_pfMoney(m)}</b></span>`;
+    const prior = a.ai_cost_prior_usd > 0
+      ? ` · cost ${a.ai_cost_usd >= a.ai_cost_prior_usd ? 'up' : 'down'} ${Math.abs(Math.round(100 * (a.ai_cost_usd - a.ai_cost_prior_usd) / a.ai_cost_prior_usd))}% on the prior ${days === 1 ? 'day' : days + ' days'}` : '';
+    const per = a.callers ? ` · ${_pfMoney(a.ai_cost_usd / a.callers)} AI cost per caller` : '';
+    return `<article class="pf-card" data-app="${esc(a.app)}">
+      <header><span class="pf-name" title="${esc(a.label)}">${esc(a.label)}</span>${margin}</header>
+      <div class="pf-row"><span>Money in</span><div class="pf-track"><i class="in${a.money_in_usd > 0 ? '' : ' zero'}" style="width:${pct(a.money_in_usd)}%"></i></div><b>${_pfMoney(a.money_in_usd)}</b></div>
+      <div class="pf-row"><span>AI cost</span><div class="pf-track"><i class="cost${a.ai_cost_usd > 0 ? '' : ' zero'}" style="width:${pct(a.ai_cost_usd)}%"></i></div><b>${_pfMoney(a.ai_cost_usd)}</b></div>
+      ${other ? `<div class="pf-extra">plus ${other}, not converted</div>` : ''}
+      ${_pfSpark(a.daily)}
+      <footer>${(a.callers || 0).toLocaleString()} ${a.callers === 1 ? 'caller' : 'callers'} · ${(a.calls || 0).toLocaleString()} ${a.calls === 1 ? 'call' : 'calls'}${per}${prior}</footer>
+    </article>`;
+  }).join('') : '<div class="share-empty">No money in and no AI calls in this window.</div>';
+  const notes = [];
+  if (quiet.length) notes.push(`Nothing in this window: ${quiet.map(a => esc(a.label)).join(', ')}.`);
+  (p.unattributed || []).forEach(u => notes.push(
+    `Money with no app: ${Object.entries(u.money_in).map(([c, v]) => `${esc(c)} ${esc(v)}`).join(', ')} from ${esc(u.product_id)} (add it to the app's entitlement_products to place it).`));
+  notes.push('Money in is gross store charges in Production, before commission, and includes stats-excluded accounts; AI cost leaves them out, as Overview does.');
+  document.getElementById('pf-foot').innerHTML = notes.join(' ');
+}
+async function loadPortfolio(days) {
+  const grid = document.getElementById('pf-grid');
+  if (!grid) return;
+  try {
+    renderPortfolio(await adminFetch(`/webhooks/admin/portfolio?days=${days}${appQuery()}${storeQuery()}`));
+  } catch (e) {
+    grid.innerHTML = `<div class="share-empty">Portfolio did not load: ${esc(panelErrorText(e))}</div>`;
+  }
+}
+
 function storeQuery() {
   const store = document.getElementById('store')?.value || '';
   return store ? `&store=${encodeURIComponent(store)}` : '';
@@ -4926,6 +5029,9 @@ async function refresh(filterChanged = false) {
   // page showed headings over nothing for all of it. Retry from any of
   // them is a plain refresh().
   _DASH_TABS.forEach(t => panelState(`tab-${t}`, 'loading', 'Loading...', () => refresh()));
+  // Its own fetch, not awaited: the portfolio is cheap and paints while the
+  // slow dashboard group is still in flight, and its failure is its own.
+  loadPortfolio(days);
   // allSettled, not all: one 500 used to throw out of the await and leave
   // every panel silently stale. Each payload paints the panels it feeds
   // and a failed one marks only those (dashboard feeds Overview and

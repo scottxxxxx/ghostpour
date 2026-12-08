@@ -1,0 +1,203 @@
+"""Portfolio view for the admin dashboard: money in against AI cost, per app.
+
+The owner runs several apps on one gateway and, until this, had to read
+revenue on Subscriptions, purchases on two other cards and AI cost on
+Overview, then do the subtraction in their head per app. This puts the
+three side by side for one window, per app, from the same tables those
+cards already read. Nothing here changes what any other card counts.
+
+Every figure says where it came from:
+
+- AI cost: `usage_log.estimated_cost_usd` by `app_id`, stats-excluded
+  accounts left out (the same rule as Overview's cost cards).
+- Money in: GROSS charges in the window, Production only, before the
+  store's commission, by currency. Three sources:
+  * subscription charges (`subscription_events`, one per transaction, the
+    rule `subscription_truth` uses for "received to date");
+  * one-time unlocks (`purchases`, not refunded);
+  * paid-app purchases (`app_purchases`, not revoked, `price_milli`).
+  Money is NOT filtered by exclude_from_stats, matching the Subscriptions
+  tab; the response says so, because which way is right is the owner's call.
+- Margin is only computed in USD, and only when the app had no money in
+  another currency, because nothing here converts currencies. When it
+  cannot be computed it is null, never a guess.
+
+Attribution of a product to an app: the app's own `entitlement_products`
+in apps.yml; then the plan products in tiers.yml and the unlock products in
+unlocks.yml, which are the default app's; `app_purchases` rows carry their
+app. Anything else lands in `unattributed`, listed by product id, so money
+is never silently dropped or assigned by guess.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import aiosqlite
+
+from app.services.admin_stores import store_clause
+
+PRODUCTION = "Production"
+
+
+def window_start(now: datetime, days: int) -> datetime:
+    """First midnight UTC of an N-date window: today and the N - 1 dates
+    before it, the same window the Overview cards use."""
+    start = now - timedelta(days=max(int(days), 1) - 1)
+    return start.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def product_app_map(reg: dict, default_app: str, tier_products: set[str],
+                    unlock_products: set[str]) -> dict[str, str]:
+    """{product id: app id} for every product the configs name."""
+    out: dict[str, str] = {}
+    for pid in tier_products | unlock_products:
+        if pid:
+            out[pid] = default_app
+    for app_id, entry in ((reg or {}).get("apps") or {}).items():
+        table = (entry or {}).get("entitlement_products") or {}
+        if isinstance(table, dict):
+            for pid in table:
+                out[str(pid)] = app_id
+    return out
+
+
+def _add(bucket: dict, currency: str | None, amount: float) -> None:
+    c = currency or "?"
+    bucket[c] = round(bucket.get(c, 0.0) + amount, 2)
+
+
+async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[str, ...],
+                    stores: tuple[str, ...], reg: dict, default_app: str,
+                    product_apps: dict[str, str], now: datetime | None = None) -> dict:
+    now = now or datetime.now(timezone.utc)
+    start = window_start(now, days)
+    prior_start = start - timedelta(days=max(int(days), 1))
+    since, prior_since = start.isoformat(), prior_start.isoformat()
+    day_keys = [(start + timedelta(days=i)).date().isoformat() for i in range(max(int(days), 1))]
+
+    registry_ids = list(((reg or {}).get("apps") or {}).keys())
+    rows: dict[str, dict] = {}
+
+    def row(app_id: str) -> dict:
+        if app_id not in rows:
+            entry = ((reg or {}).get("apps") or {}).get(app_id) or {}
+            rows[app_id] = {
+                "app": app_id, "label": entry.get("label") or app_id,
+                "ai_cost_usd": 0.0, "ai_cost_prior_usd": 0.0, "calls": 0, "callers": 0,
+                "money_in": {"subscriptions": {}, "unlocks": {}, "app_purchases": {}, "total": {}},
+                "daily": {d: {"cost_usd": 0.0, "money_in_usd": 0.0} for d in day_keys},
+            }
+        return rows[app_id]
+
+    for app_id in registry_ids:
+        if not apps_filter or app_id in apps_filter:
+            row(app_id)
+
+    excluded = " AND (user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE exclude_from_stats = 1))"
+    app_where = (" AND COALESCE(app_id, 'unknown') IN (" + ",".join("?" * len(apps_filter)) + ")") if apps_filter else ""
+
+    # --- AI cost (a store does not apply: calls are not bought in a store)
+    async with db.execute(
+        "SELECT COALESCE(app_id, 'unknown') AS app, substr(request_timestamp, 1, 10) AS day, "
+        "COUNT(*) AS n, COALESCE(SUM(estimated_cost_usd), 0) AS cost "
+        "FROM usage_log WHERE request_timestamp >= ?" + excluded + app_where + " GROUP BY app, day",
+        (since, *apps_filter)) as cur:
+        async for r in cur:
+            a = row(r[0])
+            a["calls"] += r[2]
+            a["ai_cost_usd"] += r[3]
+            if r[1] in a["daily"]:
+                a["daily"][r[1]]["cost_usd"] += r[3]
+    async with db.execute(
+        "SELECT COALESCE(app_id, 'unknown') AS app, COUNT(DISTINCT user_id) FROM usage_log "
+        "WHERE request_timestamp >= ?" + excluded + app_where + " GROUP BY app",
+        (since, *apps_filter)) as cur:
+        async for r in cur:
+            row(r[0])["callers"] = r[1]
+    async with db.execute(
+        "SELECT COALESCE(app_id, 'unknown') AS app, COALESCE(SUM(estimated_cost_usd), 0) FROM usage_log "
+        "WHERE request_timestamp >= ? AND request_timestamp < ?" + excluded + app_where + " GROUP BY app",
+        (prior_since, since, *apps_filter)) as cur:
+        async for r in cur:
+            if r[0] in rows:
+                rows[r[0]]["ai_cost_prior_usd"] = r[1]
+
+    unattributed: dict[str, dict] = {}
+
+    def money(app_id: str | None, product_id: str | None, kind: str, currency: str | None,
+              amount: float, ts: str | None) -> None:
+        if not app_id:
+            u = unattributed.setdefault(product_id or "?", {"product_id": product_id, "money_in": {}})
+            _add(u["money_in"], currency, amount)
+            return
+        if apps_filter and app_id not in apps_filter:
+            return
+        a = row(app_id)
+        _add(a["money_in"][kind], currency, amount)
+        _add(a["money_in"]["total"], currency, amount)
+        day = (ts or "")[:10]
+        if (currency or "").upper() == "USD" and day in a["daily"]:
+            a["daily"][day]["money_in_usd"] += amount
+
+    # --- subscription charges: one per transaction, Production, paid > 0
+    s_where, s_params = await store_clause(db, "subscription_events", stores)
+    async with db.execute(
+        "SELECT product_id, currency, MAX(price_paid) AS p, MIN(effective_at) AS t "
+        "FROM subscription_events WHERE environment = ? AND price_paid > 0 AND effective_at >= ?"
+        + s_where + " GROUP BY COALESCE(transaction_id, id), currency, product_id",
+        (PRODUCTION, since, *s_params)) as cur:
+        async for r in cur:
+            money(product_apps.get(r[0] or ""), r[0], "subscriptions", r[1], r[2] or 0.0, r[3])
+
+    # --- one-time unlocks
+    p_where, p_params = await store_clause(db, "purchases", stores)
+    async with db.execute(
+        "SELECT product_id, currency, price_paid, COALESCE(purchased_at, recorded_at) "
+        "FROM purchases WHERE environment = ? AND revoked_at IS NULL AND price_paid > 0 "
+        "AND COALESCE(purchased_at, recorded_at) >= ?" + p_where,
+        (PRODUCTION, since, *p_params)) as cur:
+        async for r in cur:
+            money(product_apps.get(r[0] or ""), r[0], "unlocks", r[1], r[2] or 0.0, r[3])
+
+    # --- paid-app purchases: the row names its app
+    a_where, a_params = await store_clause(db, "app_purchases", stores)
+    async with db.execute(
+        "SELECT app_id, product_id, currency, price_milli, COALESCE(purchased_at, recorded_at) "
+        "FROM app_purchases WHERE environment = ? AND revoked_at IS NULL AND price_milli > 0 "
+        "AND COALESCE(purchased_at, recorded_at) >= ?" + a_where,
+        (PRODUCTION, since, *a_params)) as cur:
+        async for r in cur:
+            money(r[0], r[1], "app_purchases", r[2], (r[3] or 0) / 1000.0, r[4])
+
+    out_apps = []
+    for a in rows.values():
+        a["ai_cost_usd"] = round(a["ai_cost_usd"], 4)
+        a["ai_cost_prior_usd"] = round(a["ai_cost_prior_usd"], 4)
+        total = a["money_in"]["total"]
+        usd_only = set(total) <= {"USD"}
+        a["money_in_usd"] = round(total.get("USD", 0.0), 2)
+        a["margin_usd"] = round(a["money_in_usd"] - a["ai_cost_usd"], 2) if usd_only else None
+        a["daily"] = [{"day": d, "cost_usd": round(v["cost_usd"], 4),
+                       "money_in_usd": round(v["money_in_usd"], 2)} for d, v in a["daily"].items()]
+        out_apps.append(a)
+    order = {app_id: i for i, app_id in enumerate(registry_ids)}
+    out_apps.sort(key=lambda a: (-(a["money_in_usd"] + a["ai_cost_usd"]), order.get(a["app"], 99)))
+
+    totals_money: dict[str, float] = {}
+    for a in out_apps:
+        for c, v in a["money_in"]["total"].items():
+            _add(totals_money, c, v)
+    return {
+        "days": days,
+        "window": {"from": since, "to": now.isoformat()},
+        "app_filter": list(apps_filter),
+        "store_filter": list(stores),
+        "money_basis": "gross charges, Production, before store commission, by currency; not converted",
+        "money_includes_stats_excluded": True,
+        "apps": out_apps,
+        "unattributed": sorted(unattributed.values(), key=lambda u: u["product_id"] or ""),
+        "totals": {
+            "ai_cost_usd": round(sum(a["ai_cost_usd"] for a in out_apps), 4),
+            "money_in": totals_money,
+        },
+    }

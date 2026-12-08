@@ -6281,6 +6281,37 @@ async def subscriptions_events(
             "store_filter": list(stores)}
 
 
+@router.get("/admin/portfolio")
+async def admin_portfolio(
+    request: Request,
+    db: aiosqlite.Connection = Depends(get_db),
+    x_admin_key: str = Header(...),
+    days: int = Query(default=30, ge=1, le=365),
+    app: str | None = Query(default=None),
+    store: str | None = Query(default=None),
+):
+    """Money in against AI cost, per app, for one window (2026-12-08).
+
+    Read-only and built from the tables the other cards already read; see
+    app/services/admin_portfolio.py for where each figure comes from and how
+    a product is attributed to an app."""
+    _verify_admin(request, x_admin_key)
+    from app.routers.config import load_apps
+    from app.services import unlocks as _unlocks
+    from app.services.admin_portfolio import portfolio, product_app_map
+    from app.services.admin_stores import parse_store_filter
+
+    reg = load_apps()
+    default_app = reg.get("default_app") or next(iter(reg.get("apps") or {}), "unknown")
+    tier_products: set[str] = set()
+    for t in request.app.state.tier_config.tiers.values():
+        tier_products.update(v for v in t.all_product_ids.values() if v)
+    product_apps = product_app_map(reg, default_app, tier_products, set(_unlocks.products()))
+    return await portfolio(db, days=days, apps_filter=_apps_from_filter(app),
+                           stores=parse_store_filter(store), reg=reg,
+                           default_app=default_app, product_apps=product_apps)
+
+
 @router.get("/admin/subscriptions/unlocks")
 async def subscriptions_unlocks(
     request: Request,
