@@ -185,3 +185,51 @@ async def test_an_abandoned_id_reads_as_unknown(client, free_user, tmp_db_path):
         db.row_factory = aiosqlite.Row
         assert await chat_turns.lookup_terminal(
             db, free_user["user_id"], tid) is None
+
+
+# --- a refused request (2026-12-08) ---
+
+def _refused(status, message):
+    from fastapi import HTTPException
+
+    async def _boom(*a, **kw):
+        raise HTTPException(status_code=502, detail={
+            "code": "provider_error", "message": f"anthropic: {message}",
+            "details": {"status_code": status}})
+    return _boom
+
+
+def test_an_unbilled_REFUSAL_says_it_is_not_retryable_and_is_still_not_stored(
+    client, free_user, mock_provider, monkeypatch, tmp_db_path
+):
+    """The provider refused the request itself (its own 400), so resending
+    the same request is refused again: retryable is False on the live
+    error, matching the stream's error event. Nothing was billed, so the id
+    is still abandoned rather than stored."""
+    tid = str(uuid.uuid4())
+    monkeypatch.setattr(mock_provider, "side_effect",
+                        _refused(400, "prompt is too long: 210000 tokens"), raising=False)
+    resp = client.post("/v1/chat", json=_turn(tid), headers=_h(free_user))
+    detail = resp.json().get("detail")
+    assert isinstance(detail, dict), detail
+    assert detail.get("retryable") is False, detail
+    assert "prompt is too long" in detail.get("message", "")
+
+    async def _stored():
+        async with aiosqlite.connect(tmp_db_path) as db:
+            db.row_factory = aiosqlite.Row
+            return await chat_turns.lookup_terminal(db, free_user["user_id"], tid)
+    assert asyncio.run(_stored()) is None
+
+
+@pytest.mark.parametrize("status,message", [
+    (529, "overloaded_error: Overloaded"),
+    (429, "rate limited"),
+    (400, "You have reached your specified API usage limits."),
+])
+def test_recoverable_provider_failures_stay_retryable(
+    client, free_user, mock_provider, monkeypatch, status, message
+):
+    monkeypatch.setattr(mock_provider, "side_effect", _refused(status, message), raising=False)
+    resp = client.post("/v1/chat", json=_turn(str(uuid.uuid4())), headers=_h(free_user))
+    assert resp.json()["detail"].get("retryable") is True, (status, resp.json())

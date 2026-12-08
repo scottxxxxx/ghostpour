@@ -5621,10 +5621,19 @@ async def _chat_impl(
             # stored, a retry replays this and cannot. One property, one
             # source, nothing for the client to re-derive.
             _billed = _ct.upstream_was_billed()
+            # One exception to "retryable is the billed fact", and it is a
+            # provider fact, not a code list: when the provider refused the
+            # REQUEST itself (its own 4xx, not our key or quota; see
+            # provider_refused), the same request is refused again, so a
+            # retry button would be an affordance guaranteed to fail. The
+            # stream path says the same on its error event (2026-12-08).
+            # The id is still abandoned, not stored: nothing was billed.
+            from app.services.anthropic_or_fallback import provider_refused
+            _retryable = not _billed and not provider_refused(_e)
             _err = {"code": _d.get("code", "provider_error"),
                     "message": _d.get("message", "the turn failed"),
                     "http_status": _e.status_code,
-                    "retryable": not _billed}
+                    "retryable": _retryable}
             if _billed:
                 await _ct.finish(db, user_id=user.id, app_id=app_id,
                                  turn_id=_turn_id, status="failed", error=_err)
@@ -5649,7 +5658,7 @@ async def _chat_impl(
             if isinstance(_e.detail, dict):
                 raise HTTPException(
                     status_code=_e.status_code,
-                    detail={**_e.detail, "retryable": not _billed},
+                    detail={**_e.detail, "retryable": _retryable},
                 ) from _e
             raise
         except BaseException:
