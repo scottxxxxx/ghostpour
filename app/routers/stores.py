@@ -110,6 +110,8 @@ async def verify_store_purchase(
     acknowledged = purchase.acknowledged
     if result.get("granted") and hasattr(provider, "acknowledge"):
         acknowledged = await provider.acknowledge(purchase)
+    if result.get("granted"):
+        result["charge"] = await _record_charge(db, provider, mapping.app_id, purchase, mapping)
     logger.info("store_verify store=%s app=%s product=%s kind=%s granted=%s reason=%s",
                 provider.store, app_id, purchase.product_id, mapping.kind,
                 result.get("granted"), result.get("reason"))
@@ -125,6 +127,21 @@ async def verify_store_purchase(
         "acknowledged": acknowledged,
         **result,
     }
+
+
+async def _record_charge(db, provider, app_id, purchase, mapping) -> str:
+    """The charge row for a granted app plan, from what the store says was
+    paid. Best effort: a store with no price API (Amazon) or a refused read
+    records nothing and never fails the grant."""
+    if not hasattr(provider, "order_charge"):
+        return "none"
+    try:
+        charge = await provider.order_charge(purchase)
+        return await store_apply.record_charge(
+            db, app_id=app_id, purchase=purchase, mapping=mapping, charge=charge)
+    except Exception:  # noqa: BLE001 (bookkeeping never fails a purchase)
+        logger.exception("store_charge_record_failed store=%s app=%s", provider.store, app_id)
+        return "none"
 
 
 @router.post("/stores/{store}/notifications")
@@ -185,6 +202,9 @@ async def store_notification(
     if (result.get("action") == "entitlement_active" and purchase is not None
             and hasattr(provider, "acknowledge")):
         await provider.acknowledge(purchase)
+    if result.get("action") == "entitlement_active" and purchase is not None:
+        # A renewal carries a new order id, so each charge lands once.
+        await _record_charge(db, provider, app_id, purchase, mapping)
     logger.info("store_notification store=%s app=%s type=%s event=%s -> %s",
                 provider.store, app_id, note.raw_type, note.event, result)
     return {"status": "received", "event": note.event, **result}
