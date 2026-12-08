@@ -700,6 +700,24 @@ async def verify_receipt(
             trial=app_entitlements.is_trial(identity.money),
             environment=identity.environment, transaction_id=identity.transaction_id,
             source="verify_receipt")
+        # The charge, into the per-app ledger the revenue reads use (qa-ux,
+        # 2026-12-08). Same row Apple's notification writes, so whichever
+        # arrives first records it and the other is a duplicate.
+        try:
+            from app.services import app_purchases as _plan_ledger
+            _pp = identity.money.get("price_paid")
+            await _plan_ledger.record_plan_charge(
+                db, app_id=_plan_app, bundle_id=None,
+                transaction_id=identity.transaction_id,
+                original_transaction_id=identity.original_transaction_id,
+                product_id=identity.product_id,
+                price_milli=(int(round(_pp * 1000)) if _pp is not None else None),
+                currency=identity.money.get("currency"),
+                purchased_at=identity.purchased_at,
+                purchased_at_signed=identity.verified and bool(identity.purchased_at),
+                environment=identity.environment, app_account_token=None)
+        except Exception as e:
+            logger.warning("verify-receipt: plan charge record failed (app=%s): %s", _plan_app, e)
         _ent_plan = await app_entitlements.plan_for(db, user, _plan_app)
         logger.info("verify-receipt: %s plan user=%s product=%s plan=%s expires=%s env=%s",
                     _plan_app, user.id[:8], identity.product_id, _ent_plan,
@@ -1151,6 +1169,27 @@ async def verify_receipt(
     }
 
 
+async def _apple_signed_trial(db: aiosqlite.Connection, user_id: str,
+                              product_id: str | None) -> bool | None:
+    """Whether Apple's signed offer on this user's subscription to
+    `product_id` is a trial, or None when GP holds nothing Apple said about
+    it (no row, or a row written from an unsigned claim, whose offer and
+    price stay NULL). Trial: an introductory offer (offerType 1) whose
+    discount is FREE_TRIAL or whose charge is 0, the #1288 rule."""
+    if not product_id:
+        return None
+    row = await (await db.execute(
+        "SELECT offer_type, offer_discount_type, price_paid FROM subscription_status "
+        "WHERE user_id = ? AND product_id = ? ORDER BY checked_at DESC LIMIT 1",
+        (user_id, product_id))).fetchone()
+    if not row:
+        return None
+    offer_type, discount, price = row[0], row[1], row[2]
+    if offer_type is None and price is None:
+        return None
+    return offer_type == 1 and ((discount or "").upper() == "FREE_TRIAL" or price == 0)
+
+
 class SyncSubscriptionRequest(BaseModel):
     """Sent by iOS app on launch to reconcile subscription state."""
     active_product_id: str | None = None  # Current entitlement, or null if none
@@ -1235,8 +1274,24 @@ async def sync_subscription(
         return {"status": "ok", "action": "none", "tier": user.tier,
                 "warning": f"Unknown product: {body.active_product_id}"}
 
+    # Trial or paid: Apple's word when GP holds it, the client's otherwise
+    # (qa round 2, 2026-12-08, the #1288 rule applied here). This call
+    # carries no JWS, but the subscription_status row for the same product
+    # holds what Apple signed (ASSN, a signed verify-receipt, or the Server
+    # API). Without this a trial user flipped to paid by sending
+    # is_trial=false, and the conversion reset the allocation too.
+    is_trial = body.is_trial
+    _apple_trial = await _apple_signed_trial(db, user.id, body.active_product_id)
+    if _apple_trial is not None and _apple_trial != bool(body.is_trial):
+        logger.warning(
+            "sync-subscription: client is_trial=%s disagrees with Apple's signed offer "
+            "user=%s product=%s; Apple's word kept",
+            body.is_trial, user.id[:8], body.active_product_id)
+    if _apple_trial is not None:
+        is_trial = _apple_trial
+
     # Check if tier needs updating
-    if user.tier == expected_tier and user.is_trial == body.is_trial:
+    if user.tier == expected_tier and bool(user.is_trial) == bool(is_trial):
         return {"status": "ok", "action": "none", "tier": user.tier}
 
     # Tier mismatch — update (e.g., trial ended and converted to paid)
@@ -1256,7 +1311,7 @@ async def sync_subscription(
                 "warning": "purchase_not_verified"}
 
     new_tier = tier_config.tiers[expected_tier]
-    if body.is_trial and new_tier.trial_cost_limit_usd is not None:
+    if is_trial and new_tier.trial_cost_limit_usd is not None:
         limit = new_tier.trial_cost_limit_usd
     else:
         limit = new_tier.monthly_cost_limit_usd
@@ -1264,7 +1319,7 @@ async def sync_subscription(
     # Trial-to-paid conversion: reset allocation for the first paid month.
     # The user was on a reduced trial allocation — now they're paying,
     # so they get a fresh full-month allocation.
-    trial_converted = user.is_trial and not body.is_trial
+    trial_converted = user.is_trial and not is_trial
 
     if trial_converted:
         resets_at = compute_next_reset(now).isoformat()
@@ -1292,7 +1347,7 @@ async def sync_subscription(
                 is_trial = ?,
                 updated_at = ?
                WHERE id = ?""",
-            (expected_tier, limit, 1 if body.is_trial else 0, now.isoformat(), user.id),
+            (expected_tier, limit, 1 if is_trial else 0, now.isoformat(), user.id),
         )
 
     await db.commit()
@@ -1318,7 +1373,7 @@ async def sync_subscription(
         "action": "updated",
         "old_tier": user.tier,
         "new_tier": expected_tier,
-        "is_trial": body.is_trial,
+        "is_trial": is_trial,
     }
     if trial_converted:
         result["trial_converted"] = True
@@ -5621,10 +5676,19 @@ async def _chat_impl(
             # stored, a retry replays this and cannot. One property, one
             # source, nothing for the client to re-derive.
             _billed = _ct.upstream_was_billed()
+            # One exception to "retryable is the billed fact", and it is a
+            # provider fact, not a code list: when the provider refused the
+            # REQUEST itself (its own 4xx, not our key or quota; see
+            # provider_refused), the same request is refused again, so a
+            # retry button would be an affordance guaranteed to fail. The
+            # stream path says the same on its error event (2026-12-08).
+            # The id is still abandoned, not stored: nothing was billed.
+            from app.services.anthropic_or_fallback import provider_refused
+            _retryable = not _billed and not provider_refused(_e)
             _err = {"code": _d.get("code", "provider_error"),
                     "message": _d.get("message", "the turn failed"),
                     "http_status": _e.status_code,
-                    "retryable": not _billed}
+                    "retryable": _retryable}
             if _billed:
                 await _ct.finish(db, user_id=user.id, app_id=app_id,
                                  turn_id=_turn_id, status="failed", error=_err)
@@ -5649,7 +5713,7 @@ async def _chat_impl(
             if isinstance(_e.detail, dict):
                 raise HTTPException(
                     status_code=_e.status_code,
-                    detail={**_e.detail, "retryable": not _billed},
+                    detail={**_e.detail, "retryable": _retryable},
                 ) from _e
             raise
         except BaseException:
@@ -6143,19 +6207,48 @@ async def _handle_stream(
             if _turn_id:
                 from app.services import chat_turns as _ct
                 try:
-                    _body = (final_response.model_dump(mode="json")
-                             if final_response is not None else {})
-                    _body.pop("raw_request_json", None)
-                    _body.pop("raw_response_json", None)
-                    from app.services.ai_tier import tier_to_ai_tier
-                    _body["ai_tier"] = _body.get("ai_tier") or tier_to_ai_tier(
-                        user.effective_tier)
+                    _body = _turn_body(final_response)
                     async for _turn_db in _get_db():
                         await _ct.finish(_turn_db, user_id=user.id, app_id=app_id,
                                          turn_id=_turn_id, status="done", body=_body)
                 except Exception:  # noqa: BLE001 (never leave the id in flight)
                     logger.exception("stream_turn_finish_failed turn_id=%s", _turn_id)
                     _ct.abandon(user.id, _turn_id)
+
+    # The done event's extras a replay must carry too, under the JSON
+    # path's own key names (SS reads them in its JSON branch).
+    _REPLAY_EXTRAS = ("native_action", "search_state", "feature_state",
+                      "output_language")
+
+    def _turn_body(final_response, done_data=None, upsell=None):
+        """The stored body for a finished streamed turn: the JSON path's
+        shape. ChatResponse fields with the raw request and response removed
+        (exactly as the JSON path pops them), plus, once they exist, the done
+        event's extras and the upsell line appended to the text the way the
+        JSON path appends it."""
+        body_ = (final_response.model_dump(mode="json")
+                 if final_response is not None else {})
+        body_.pop("raw_request_json", None)
+        body_.pop("raw_response_json", None)
+        from app.services.ai_tier import tier_to_ai_tier
+        body_["ai_tier"] = body_.get("ai_tier") or tier_to_ai_tier(user.effective_tier)
+        for k in _REPLAY_EXTRAS:
+            if done_data and done_data.get(k) is not None:
+                body_[k] = done_data[k]
+        if upsell and body_.get("text"):
+            body_["text"] = body_["text"] + "\n\n" + upsell
+        return body_
+
+    async def _store_extras(final_response, done_data, upsell):
+        """Rewrite the finished turn's body with the done event's extras.
+        Best effort: the turn already replays the answer without them."""
+        try:
+            from app.services import chat_turns as _ct
+            async for _turn_db in _get_db():
+                await _ct.replace_body(_turn_db, user_id=user.id, turn_id=_turn_id,
+                                       body=_turn_body(final_response, done_data, upsell))
+        except Exception:  # noqa: BLE001
+            logger.exception("stream_turn_extras_failed turn_id=%s", _turn_id)
 
     def _price(final_response):
         """(request_cost, searches_performed) for a completed stream, and
@@ -6461,6 +6554,13 @@ async def _handle_stream(
         if effective_limit != -1:
             new_used = monthly_used + request_cost
             done_data["allocation_percent"] = min(100, new_used / effective_limit * 100)
+        if _turn_id and final_response is not None:
+            # The turn row was written when the provider finished; now that
+            # the extras exist, the replay gets them too (action chip,
+            # search CTA). Shielded like the bookkeeping, so a client that
+            # leaves right here still gets the fuller replay.
+            await asyncio.shield(_detach(_store_extras(
+                final_response, done_data, upsell_line)))
         yield f"data: {json.dumps(done_data)}\n\n"
 
     return StreamingResponse(

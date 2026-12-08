@@ -97,6 +97,14 @@ def provider_refused(exc: Exception) -> bool:
     """
     if not isinstance(exc, HTTPException) or not isinstance(exc.detail, dict):
         return False
+    # Anthropic's errors only. Other adapters put their provider's status in
+    # the same field, and their 4xx do not mean the same thing: Gemini
+    # answers a bad API key with 400 INVALID_ARGUMENT, so classifying it
+    # here would tell clients a GP-side key outage is not retryable (QA,
+    # 2026-12-08). The Anthropic adapter's messages, and only its, start
+    # with "anthropic" ("anthropic: ..." and "anthropic stream: ...").
+    if not str(exc.detail.get("message") or "").startswith("anthropic"):
+        return False
     upstream = (exc.detail.get("details") or {}).get("status_code")
     if not isinstance(upstream, int) or not 400 <= upstream < 500:
         return False
