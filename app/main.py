@@ -566,3 +566,8 @@ app.include_router(_diagnostics.admin_router, prefix="/webhooks", tags=["diagnos
 # (2026-11-26). No auth, its own daily budget.
 from app.routers import help as _help  # noqa: E402
 app.include_router(_help.router, prefix="/v1", tags=["help"])
+# Purchases from stores other than Apple (Google Play, Amazon), 2026-12-08.
+# Dark until each store's credential is provisioned: 503 store_disabled.
+from app.routers import stores as _stores  # noqa: E402
+app.include_router(_stores.router, prefix="/v1", tags=["stores"])
+app.include_router(_stores.admin_router, prefix="/webhooks", tags=["stores-admin"])

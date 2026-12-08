@@ -127,3 +127,39 @@ def map_product(store: str, product_id: str | None, *, tier_config=None,
 
     return ProductMapping(store=store, product_id=pid, canonical_product_id=canonical,
                           kind="unknown")
+
+
+def store_app_refs(store: str, apps_registry: dict | None = None) -> dict[str, str]:
+    """{store app identifier: app_id}: the bundle id (Apple) or package name
+    (Google Play, Amazon) each registered app uses in that store.
+
+    Apple reads the app's top-level `bundle_id`, as it always has. Other
+    stores read `apps.<id>.stores.<store>.package_name`. An app with no
+    entry for a store is not on that store, and a purchase or notification
+    naming an unregistered package is refused, never guessed at.
+    """
+    out: dict[str, str] = {}
+    for app_id, spec in _apps(apps_registry).items():
+        if not isinstance(spec, dict):
+            continue
+        if store == APPLE:
+            ref = spec.get("bundle_id")
+        else:
+            ref = ((spec.get("stores") or {}).get(store) or {}).get("package_name")
+        if isinstance(ref, str) and ref.strip():
+            out[ref.strip()] = app_id
+    return out
+
+
+def app_for_store_ref(store: str, ref: str | None,
+                      apps_registry: dict | None = None) -> str | None:
+    if not ref:
+        return None
+    return store_app_refs(store, apps_registry).get(ref.strip())
+
+
+def is_ledger_app(app_id: str | None, apps_registry: dict | None = None) -> bool:
+    """True for a client-gated app whose purchases are recorded, never granted
+    (apps.yml `purchase_ledger: true`, N-400 today)."""
+    spec = _apps(apps_registry).get(app_id or "") or {}
+    return bool(isinstance(spec, dict) and spec.get("purchase_ledger"))

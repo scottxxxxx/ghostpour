@@ -20,6 +20,9 @@ def _build(store: str) -> StoreProvider | None:
     if store == APPLE:
         from app.services.stores.apple import AppleProvider
         return AppleProvider()
+    if store == GOOGLE_PLAY:
+        from app.services.stores.google_play import GooglePlayProvider
+        return GooglePlayProvider()
     return None
 
 
