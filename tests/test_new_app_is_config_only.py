@@ -399,27 +399,44 @@ def test_portfolio_and_its_matrix_carry_demoapp_and_its_stores(demo, tmp_db_path
     assert {"google_play", "amazon"} <= set(row["cells"])
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "A verified Google Play or Amazon app plan writes app_entitlements only, with no "
-    "price, so Portfolio and the matrix (which read subscription_events, purchases and "
-    "app_purchases) show no money for it. Apple plan charges reach app_purchases since "
-    "#1319; the non-Apple store layer records none. Needs a store-side charge record."))
-def test_a_verified_play_plan_shows_as_money_in_the_matrix(demo, google, tmp_db_path):
+def test_a_verified_play_plan_shows_as_money_in_the_matrix(demo, registry, tmp_db_path,
+                                                          monkeypatch):
+    """A verified Play app plan records its charge (the Orders API total, the
+    store charge PR) and Portfolio's matrix shows it as money in. Amazon's
+    RVS reports no price, so only the Play half can be asserted."""
     if not _has("app.services.admin_portfolio"):
         pytest.skip("Portfolio is #1311 and #1330, not on this branch")
+    if not _has("tests.test_store_plan_charges"):
+        pytest.skip("recording a Play plan's charge is the store charge PR, not on this branch")
+    import httpx
+
+    from app.services import stores
+    from app.services.stores import google_play as gp
     from tests.test_store_google_play import (
         AUDIENCE, PUSH_EMAIL, SA_JSON_B64, TOKEN, _env, _sub,
     )
+    from tests.test_store_plan_charges import FakeGoogleOrders, _order
+    google = FakeGoogleOrders()
+    monkeypatch.setattr(gp, "_TRANSPORT", httpx.MockTransport(google.handler))
+    gp._reset_for_tests()
+    stores._reset_for_tests()
     _, hdr = _user(tmp_db_path)
-    google.subscriptions[TOKEN] = _sub(product=PLAY_SKU, priceAmountMicros="4990000")
+    google.subscriptions[TOKEN] = _sub(product=PLAY_SKU)
+    order_id = google.subscriptions[TOKEN]["lineItems"][0]["latestSuccessfulOrderId"]
+    google.orders[order_id] = _order(order_id, created=datetime.now(timezone.utc)
+                                     .strftime("%Y-%m-%dT%H:%M:%SZ"))
     with _env(CZ_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_B64=SA_JSON_B64,
               CZ_GOOGLE_PLAY_RTDN_AUDIENCE=AUDIENCE,
               CZ_GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT=PUSH_EMAIL):
         r = demo.post("/v1/stores/google_play/verify", headers=hdr,
                       json={"token": TOKEN, "package_name": PLAY_PKG, "product_id": PLAY_SKU})
     assert r.status_code == 200 and r.json()["granted"] is True, r.text
+    assert r.json()["charge"] == "recorded"
+    gp._reset_for_tests()
+    stores._reset_for_tests()
     row = next(r for r in _portfolio(demo)["matrix"]["rows"] if r["app"] == APP)
-    assert row["cells"]["google_play"]["recorded"] is True
+    cell = row["cells"]["google_play"]
+    assert cell["recorded"] is True and cell["money_in_usd"] == pytest.approx(4.99)
 
 
 # --- telemetry -----------------------------------------------------------------
