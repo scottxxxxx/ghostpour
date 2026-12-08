@@ -32,6 +32,44 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+# --- the filename that reaches the wire ---------------------------------------
+
+FILENAME_MAX_CHARS = 120
+DEFAULT_FILENAME_STEM = "file"
+# Bidi controls that can make "report\u202excod.exe" read as "report.docx".
+_BIDI = {"\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
+         "\u2066", "\u2067", "\u2068", "\u2069"}
+
+
+def safe_filename(name: object) -> str:
+    """The display name a staged file carries on the wire, made safe to use
+    as a single path component on the client.
+
+    The name is model-chosen (the sandbox's own filename, or the plan's
+    `filename`), and QA round 4 sent `../../../Documents/x.xlsx` straight
+    through. GP stores bytes by id, so the server never used it as a path,
+    but a client that appends it to a directory would. So: basename only
+    (either separator), control and bidi characters removed, no leading
+    dots or spaces, at most FILENAME_MAX_CHARS with the extension kept, and
+    `file<ext>` when nothing usable is left. A name that is already safe
+    comes back byte-identical."""
+    raw = name if isinstance(name, str) else ""
+    base = raw.replace("\\", "/").rsplit("/", 1)[-1]
+    base = "".join(ch for ch in base
+                   if ch not in _BIDI and ch >= " " and not ("\x7f" <= ch <= "\x9f"))
+    base = base.rstrip(" ")
+    stem, dot, ext = base.rpartition(".")
+    if not dot or not ext.isalnum() or len(ext) > 10:
+        stem, ext = base, ""
+    stem = stem.lstrip(". ")
+    ext = f".{ext}" if ext else ""
+    if not stem.strip(". "):
+        return DEFAULT_FILENAME_STEM + ext
+    if len(stem) + len(ext) > FILENAME_MAX_CHARS:
+        stem = stem[: FILENAME_MAX_CHARS - len(ext)].rstrip(" .") or DEFAULT_FILENAME_STEM
+    return stem + ext
+
+
 async def live_bytes_for_user(db: aiosqlite.Connection, user_id: str) -> int:
     row = await (await db.execute(
         "SELECT COALESCE(SUM(size_bytes), 0) AS n FROM generated_files "
@@ -53,6 +91,12 @@ async def stage(
     """Write one artifact into staging. Returns the row dict for the wire
     payload, or None when the per-user live cap would be exceeded (the
     generation's text answer still returns — files are best-effort)."""
+    # The one place a generated file's name enters the wire (both
+    # generation lanes and the template renderer stage through here).
+    safe = safe_filename(name)
+    if safe != name:
+        logger.warning("generated_files: unsafe filename rewritten %r -> %r", name, safe)
+        name = safe
     if await live_bytes_for_user(db, user_id) + len(content) > PER_USER_LIVE_CAP_BYTES:
         # Discovery keeps done files for 7 days, so a busy week can reach the
         # cap. Files the client has already ACKED (presented and ingested)
