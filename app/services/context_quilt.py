@@ -58,6 +58,9 @@ def _debug_dump_recall(body: dict, result: dict) -> None:
     except Exception as e:  # noqa: BLE001
         logger.warning("cq_recall_debug_dump_failed", extra={"error": str(e)})
 
+# In-flight recall dumps, held so they are not garbage collected mid-write.
+_DUMP_TASKS: set = set()
+
 # Shared HTTP client (created on first use)
 _client: httpx.AsyncClient | None = None
 
@@ -422,7 +425,18 @@ async def recall(
                 "recall_scope": merged_metadata.get("recall_scope", "full"),
             },
         )
-        _debug_dump_recall(body, result)
+        # Off the event loop (2026-12-08): the dump is a mkdir, a write, a
+        # glob, a sort and up to N unlinks, all synchronous, and it ran on
+        # the loop on every successful recall, stalling every other request
+        # in the process for as long as the disk took. Now it runs on a
+        # worker thread and the turn does not wait for it. Shallow copies,
+        # because `result` is stamped below while the thread may still be
+        # serialising it.
+        _dump_task = asyncio.get_running_loop().run_in_executor(
+            None, _debug_dump_recall, dict(body),
+            dict(result) if isinstance(result, dict) else result)
+        _DUMP_TASKS.add(_dump_task)
+        _dump_task.add_done_callback(_DUMP_TASKS.discard)
         # Stamped so the chat route can heal the per-scope incident on a
         # healthy recall (the degrade branches below stamp it too).
         if isinstance(result, dict):

@@ -101,3 +101,36 @@ def test_concurrent_recalls_share_one_token_mint(monkeypatch):
     assert all(r.get("context") == "ctx" for r in results), results
     assert calls["mint"] == 1, calls
     assert calls["recall"] == 6
+
+
+def test_the_recall_debug_dump_runs_off_the_event_loop(monkeypatch):
+    """The dump is synchronous file I/O; on the loop it stalled every other
+    request in the process. It must run on a worker thread, and the
+    recall must not wait for it."""
+    import threading
+
+    _install(monkeypatch)
+    cq._tokens["cq-app"] = ("tok", time.time() + 3600)
+    seen = {}
+    release = threading.Event()
+
+    def slow_dump(body, result):
+        seen["thread"] = threading.current_thread()
+        release.wait(2.0)                         # a slow disk
+        seen["result_keys"] = set(result)
+
+    monkeypatch.setattr(cq, "_debug_dump_recall", slow_dump)
+
+    async def run():
+        t = time.monotonic()
+        res = await cq.recall("u1", "hi", timeout_ms=1000)
+        elapsed = time.monotonic() - t
+        release.set()
+        await asyncio.gather(*list(cq._DUMP_TASKS))
+        return res, elapsed, threading.current_thread()
+
+    res, elapsed, loop_thread = asyncio.run(run())
+    assert res.get("context") == "ctx"
+    assert seen["thread"] is not loop_thread, "the dump ran on the event loop thread"
+    assert elapsed < 1.0, f"the recall waited {elapsed:.2f}s for the dump"
+    assert "duration_ms" not in seen["result_keys"], "the dump must get its own copy"
