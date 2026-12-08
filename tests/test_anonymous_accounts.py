@@ -11,6 +11,7 @@ Assertions are on STORED STATE and on what the client decodes, not on a 200.
 """
 
 import logging
+from datetime import datetime, timedelta, timezone
 import sqlite3
 import uuid
 from unittest.mock import patch
@@ -498,3 +499,68 @@ def test_the_replay_after_a_conflict_merge_never_replaces_the_apple_accounts_pla
     assert apple["original_transaction_id"] is None
     # The anonymous purchase stays where the conflict rule put it.
     assert _row(tmp_db_path, anon_id)["original_transaction_id"] == OTID
+
+
+# --- The same replay when the receipt carries no transaction id ----------------------------
+
+def _reject_signature(monkeypatch):
+    from app.services import receipt_verification as _rv
+
+    def _refuse(jws, bundle_ids):
+        raise ValueError("x5c chain too short: 1 certs (need >= 3)")
+    monkeypatch.setattr(_rv, "verify_signed_transaction", _refuse)
+
+
+def _pro_account_merged_from_a_no_id_plus(client, db_path, sub):
+    """A Pro Apple account that just absorbed an anonymous Plus whose
+    purchase never had a bindable transaction id (refused signature)."""
+    apple_id = _apple_signin(client, sub).json()["user"]["id"]
+    _exec(db_path, "UPDATE users SET tier='pro', original_transaction_id=NULL WHERE id=?", (apple_id,))
+    anon_id, token = _paid_anonymous(client, db_path, str(uuid.uuid4()))
+    _exec(db_path, "UPDATE users SET original_transaction_id=NULL WHERE id=?", (anon_id,))
+    merged = _apple_signin(client, sub, token).json()
+    assert merged["merge"] == "merged" and merged["plan_conflict"] is True
+    assert _q(db_path, "SELECT original_transaction_id FROM anonymous_merges WHERE into_user_id=?",
+              (apple_id,))[0]["original_transaction_id"] is None
+    return apple_id, {**SS, "Authorization": f"Bearer {merged['access_token']}"}
+
+
+def test_a_replay_with_no_transaction_id_never_replaces_the_apple_accounts_plan(
+        client, tmp_db_path, monkeypatch):
+    """Prod, 2026-12-04 16:40:23Z: two seconds after a plan_conflict merge the
+    device replayed its Plus with a signature GP refuses, so the receipt had
+    no id, the id-keyed guard above never ran, and Scott's Pro became Plus."""
+    apple_id, hdr = _pro_account_merged_from_a_no_id_plus(client, tmp_db_path, "sub-replay-noid")
+    _reject_signature(monkeypatch)
+    r = _restore(client, hdr, signed=True)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["new_tier"] == "pro" and body["kept_existing_plan"] is True
+    assert _row(tmp_db_path, apple_id)["tier"] == "pro"
+    assert not _q(tmp_db_path, "SELECT 1 FROM subscription_events WHERE user_id=? AND to_tier='plus'",
+                  (apple_id,))
+
+
+def test_past_the_window_a_no_id_receipt_is_the_owners_own_change(client, tmp_db_path, monkeypatch):
+    """The limit, stated as a test: with no id, an old merge cannot be told
+    from the owner switching plans in a test build, so it applies."""
+    from app.routers import chat
+    apple_id, hdr = _pro_account_merged_from_a_no_id_plus(client, tmp_db_path, "sub-replay-late")
+    old = (datetime.now(timezone.utc) - timedelta(seconds=chat.CONFLICT_REPLAY_WINDOW_S + 60)).isoformat()
+    _exec(tmp_db_path, "UPDATE anonymous_merges SET merged_at=? WHERE into_user_id=?", (old, apple_id))
+    _reject_signature(monkeypatch)
+    r = _restore(client, hdr, signed=True)
+    assert r.status_code == 200, r.text
+    assert r.json().get("kept_existing_plan") is not True
+    assert _row(tmp_db_path, apple_id)["tier"] == "plus"
+
+
+def test_a_no_id_receipt_with_no_conflict_merge_still_applies(client, tmp_db_path, monkeypatch):
+    apple = _apple_signin(client, "sub-noid-plain").json()
+    apple_id = apple["user"]["id"]
+    _exec(tmp_db_path, "UPDATE users SET tier='pro' WHERE id=?", (apple_id,))
+    _reject_signature(monkeypatch)
+    r = _restore(client, {**SS, "Authorization": f"Bearer {apple['access_token']}"}, signed=True)
+    assert r.status_code == 200, r.text
+    assert r.json().get("kept_existing_plan") is not True
+    assert _row(tmp_db_path, apple_id)["tier"] == "plus"
