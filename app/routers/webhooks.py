@@ -6627,6 +6627,9 @@ class LoadPoolRequest(BaseModel):
     environment: str                     # sandbox|production
     batch_id: str                        # ASC one-time-use batch id to pull values from
     product_id: str | None = None
+    # The batch's expiry ("YYYY-MM-DD"), when the caller knows it. Otherwise
+    # GP reads it off the batch in App Store Connect (QA H3, 2026-12-08).
+    expiration_date: str | None = None
 
 
 @router.post("/admin/offer-codes/load-pool")
@@ -6647,9 +6650,11 @@ async def load_offer_code_pool(
         codes = await offer_codes.fetch_code_values(body.batch_id)
     except offer_codes.OfferCodeError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    expiration = body.expiration_date or await offer_codes.fetch_batch_expiration(body.batch_id)
     result = await offer_dispense.load_pool(
         db, offer_id=body.offer_id, environment=body.environment,
         codes=codes, batch_id=body.batch_id, product_id=body.product_id,
+        expires_at=offer_codes.expiry_iso(expiration),
     )
     status = await offer_dispense.pool_status(
         db, offer_id=body.offer_id, environment=body.environment
