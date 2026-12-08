@@ -147,3 +147,41 @@ def test_a_genuine_duplicate_is_still_deduped(client, tmp_db_path, monkeypatch):
     assert _row(tmp_db_path, uid)[0] == "plus"
     r2 = _post(client, monkeypatch, note)
     assert r2.json().get("action") == "duplicate", r2.json()
+
+
+def test_a_background_release_mid_delete_cannot_erase_a_redelivery_that_applied(
+        client, tmp_db_path, monkeypatch):
+    """The race the real-lock test hit about one run in four: the background
+    release had already passed its "still pending?" check and was blocked on
+    the lock when the redelivery applied the notification; the late delete
+    then removed the applied claim, and a third delivery was processed again."""
+    import app.routers.apple_webhooks as W
+    monkeypatch.setattr(W, "_RELEASE_RETRY_DELAYS", (0.01,))
+    real_delete = W._delete_claim
+    calls = {"n": 0}
+
+    async def slow_then_real(db, key):
+        calls["n"] += 1
+        if calls["n"] == 1:                       # the request's own release: locked
+            raise sqlite3.OperationalError("database is locked")
+        await asyncio.sleep(0.6)                  # the background delete, mid-flight
+        await real_delete(db, key)
+    monkeypatch.setattr(W, "_delete_claim", slow_then_real)
+    real = W._upgrade_to_tier
+
+    async def boom(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(W, "_upgrade_to_tier", boom)
+    otid = "4600000000000004"
+    uid = _user(tmp_db_path, "free", otid)
+    note = _n("SUBSCRIBED", otid, signed_ms=1_800_000_000_000, uuid_="u-race")
+    assert _post(client, monkeypatch, note).status_code == 500
+    time.sleep(0.2)                               # background delete is now in flight
+    monkeypatch.setattr(W, "_upgrade_to_tier", real)
+    r2 = _post(client, monkeypatch, note)
+    assert r2.status_code == 200 and r2.json().get("action") != "duplicate", r2.json()
+    assert _row(tmp_db_path, uid)[0] == "plus"
+    time.sleep(1.0)                               # let any late delete land
+    assert _claims(tmp_db_path, "u-race") == 1, "the applied claim was erased"
+    r3 = _post(client, monkeypatch, note)
+    assert r3.json().get("action") == "duplicate", r3.json()

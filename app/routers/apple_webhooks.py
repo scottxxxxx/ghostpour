@@ -298,11 +298,22 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
         if seen and uuid_ in _PENDING_RELEASE:
             # A claim whose processing FAILED and whose release could not be
             # written yet (the database was locked). The row is there but the
-            # notification was never applied: process it, never "duplicate".
-            logger.warning(
-                "Apple notification %s (%s) has an unreleased failed claim; "
-                "processing the redelivery", uuid_, ntype)
-        elif seen:
+            # notification was never applied. Take the key's lock first so the
+            # background release cannot delete the claim while (or after)
+            # this redelivery applies it, then look again.
+            lock = _claim_lock(uuid_)
+            await lock.acquire()
+            request.state.assn_claim_lock = lock
+            seen = await (await db.execute(
+                "SELECT 1 FROM apple_notification_log WHERE notification_uuid = ?",
+                (uuid_,))).fetchone()
+            if uuid_ in _PENDING_RELEASE and seen:
+                _PENDING_RELEASE.discard(uuid_)   # the background release stands down
+                logger.warning(
+                    "Apple notification %s (%s) has an unreleased failed claim; "
+                    "processing the redelivery", uuid_, ntype)
+                seen = None   # not applied: the ordering check below still runs
+        if seen:
             logger.info("Apple notification %s (%s) already applied; ignored", uuid_, ntype)
             return {"status": "received", "action": "duplicate"}
     if otid and signed is not None:
@@ -338,6 +349,16 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
 # and Apple's first retry comes about an hour later.
 _PENDING_RELEASE: set[str] = set()
 _RELEASE_RETRY_DELAYS: tuple[float, ...] = (0.5, 2.0, 5.0, 15.0, 60.0)
+_CLAIM_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _claim_lock(key: str) -> asyncio.Lock:
+    """One lock per pending claim, shared by its background release and any
+    redelivery, so the release never deletes a claim a redelivery applied."""
+    lock = _CLAIM_LOCKS.get(key)
+    if lock is None:
+        lock = _CLAIM_LOCKS[key] = asyncio.Lock()
+    return lock
 
 
 async def _delete_claim(db: aiosqlite.Connection, key: str) -> None:
@@ -352,18 +373,21 @@ async def _release_later(key: str) -> None:
     db_path = settings.database_url.replace("sqlite+aiosqlite:///", "")
     for delay in _RELEASE_RETRY_DELAYS:
         await asyncio.sleep(delay)
-        if key not in _PENDING_RELEASE:
-            return  # a redelivery already processed it
-        try:
-            db = await aiosqlite.connect(db_path)
+        async with _claim_lock(key):
+            if key not in _PENDING_RELEASE:
+                _CLAIM_LOCKS.pop(key, None)
+                return  # a redelivery took it over
             try:
-                await _delete_claim(db, key)
-            finally:
-                await db.close()
-        except Exception as e:
-            logger.warning("retrying release of Apple notification claim %s: %s", key, e)
-            continue
-        _PENDING_RELEASE.discard(key)
+                db = await aiosqlite.connect(db_path)
+                try:
+                    await _delete_claim(db, key)
+                finally:
+                    await db.close()
+            except Exception as e:
+                logger.warning("retrying release of Apple notification claim %s: %s", key, e)
+                continue
+            _PENDING_RELEASE.discard(key)
+            _CLAIM_LOCKS.pop(key, None)
         logger.info("released Apple notification claim %s after a failed attempt", key)
         return
     logger.error(
@@ -400,6 +424,16 @@ async def apple_notifications(
     and in order (see `_claim_notification`). A failure or a 4xx releases the
     claim, so Apple's retry is processed."""
     request.state.assn_claim = None
+    request.state.assn_claim_lock = None
+    try:
+        return await _handle_apple_notification(body, request, db)
+    finally:
+        lock = request.state.assn_claim_lock
+        if lock is not None and lock.locked():
+            lock.release()
+
+
+async def _handle_apple_notification(body, request: Request, db: aiosqlite.Connection):
     try:
         result = await _process_apple_notification(body, request, db)
     except Exception:
@@ -413,8 +447,6 @@ async def apple_notifications(
         raise
     if isinstance(result, JSONResponse) and result.status_code >= 400:
         await _release_claim(db, request)
-    elif request.state.assn_claim:
-        _PENDING_RELEASE.discard(request.state.assn_claim)
     return result
 
 
