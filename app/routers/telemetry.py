@@ -250,6 +250,9 @@ class ConfigDecodeFailurePayload(BaseModel):
     byte_count: int | None = Field(default=None, ge=0)
 
 
+_APP_VERSION_PATTERN = r"^\d{1,4}(\.\d{1,4}){0,3}( ?\(\d{1,8}\)|[-+][0-9A-Za-z.]{1,16})?$"
+
+
 class PingEvent(BaseModel):
     # Allow, then REPORT: see _UNKNOWN_KEYS_SEEN.
     model_config = ConfigDict(extra="allow")
@@ -264,7 +267,12 @@ class PingEvent(BaseModel):
     user_id: str | None = Field(default=None, max_length=64)
     meeting_id: str | None = Field(default=None, max_length=64)
     model_id: str | None = Field(default=None, max_length=128)
-    app_version: str | None = Field(default=None, max_length=32)
+    # A marketing version: digits and dots, with an optional build or
+    # pre-release suffix ("1.20", "1.20.1", "1.20 (2617)", "1.21-beta2").
+    # Anything else is refused with 422 (2026-12-08): this endpoint takes no
+    # auth, and a value like "<img src=x onerror=...>" stored here reached
+    # the admin Users tab. The page escapes it too; this keeps it out.
+    app_version: str | None = Field(default=None, max_length=32, pattern=_APP_VERSION_PATTERN)
     # CFBundleVersion (numeric build string, e.g. "777"). Closes the
     # same-marketing-version blind spot (2026-07-22: builds 749 and 777
     # were both "1.14" and indistinguishable on the wire). Optional so
