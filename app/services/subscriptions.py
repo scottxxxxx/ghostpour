@@ -394,6 +394,80 @@ def classify_status(row: dict) -> str:
     return "active_unpriced"
 
 
+def _store_net_factor(store: str) -> float | None:
+    """What a store keeps of a sale, as the share GP receives. Apple's is the
+    long-standing APPLE_NET_FACTOR; another store's is unknown until Scott
+    sets it, and an unknown factor is None, never a guess."""
+    return APPLE_NET_FACTOR if store == "apple" else None
+
+
+def _blank_store_row(store: str, app_id: str | None) -> dict:
+    return {"store": store, "app_id": app_id, "subscriptions": 0, "paying_now": 0,
+            "trialing": 0, "on_offer": 0, "billing_retry": 0, "lapsed": 0,
+            "mrr_recognized_usd": 0.0, "mrr_recognized_net_usd": 0.0}
+
+
+def _add_store_row(acc: dict, store: str, app_id: str | None, state: str,
+                   list_price_usd: float) -> None:
+    row = acc.setdefault((store, app_id), _blank_store_row(store, app_id))
+    row["subscriptions"] += 1
+    if state in ("paying", "paying_cancelled"):
+        row["paying_now"] += 1
+        row["mrr_recognized_usd"] += list_price_usd
+    elif state in ("trialing", "trial_cancelled"):
+        row["trialing"] += 1
+    elif state in ("on_offer", "offer_cancelled"):
+        row["on_offer"] += 1
+    elif state == "billing_retry":
+        row["billing_retry"] += 1
+    else:
+        row["lapsed"] += 1
+
+
+def _store_rows(acc: dict) -> list[dict]:
+    from app.services.stores.base import STORES
+    for store in STORES:
+        if not any(k[0] == store for k in acc):
+            acc[(store, None)] = _blank_store_row(store, None)
+    out = []
+    for (store, app_id), row in acc.items():
+        factor = _store_net_factor(store)
+        row["mrr_recognized_usd"] = round(row["mrr_recognized_usd"], 2)
+        row["mrr_recognized_net_usd"] = (round(row["mrr_recognized_usd"] * factor, 2)
+                                         if factor is not None else None)
+        row["net_factor"] = factor
+        out.append(row)
+    order = {s: i for i, s in enumerate(STORES)}
+    out.sort(key=lambda r: (order.get(r["store"], 99), r["app_id"] or ""))
+    return out
+
+
+async def _app_plans_by_store(db: aiosqlite.Connection) -> list[dict]:
+    """Apps with their own plan (app_entitlements), by store and app:
+    Production plans active now, and all plans ever. Revenue is not
+    computed here (these rows carry no charge), and a store with no rows
+    gets a zero row so the layout is stable."""
+    from app.services.stores.base import STORES
+    acc: dict[tuple, dict] = {}
+    async with db.execute(
+            "SELECT store, app_id, status, expires_at, environment FROM app_entitlements") as cur:
+        async for r in cur:
+            store = r["store"] or "apple"
+            row = acc.setdefault((store, r["app_id"]), {
+                "store": store, "app_id": r["app_id"], "active_production": 0, "total": 0})
+            row["total"] += 1
+            exp = r["expires_at"]
+            live = r["status"] == "active" and (not exp or exp > _now_iso())
+            if live and (r["environment"] or "") == PRODUCTION:
+                row["active_production"] += 1
+    for store in STORES:
+        if not any(k[0] == store for k in acc):
+            acc[(store, None)] = {"store": store, "app_id": None,
+                                  "active_production": 0, "total": 0}
+    order = {s: i for i, s in enumerate(STORES)}
+    return sorted(acc.values(), key=lambda r: (order.get(r["store"], 99), r["app_id"] or ""))
+
+
 async def subscription_truth(db: aiosqlite.Connection) -> dict:
     """The headline the Subscriptions tab should quote, and the per-subscriber
     rows behind it. Production only; money recognised only where Apple
@@ -415,6 +489,7 @@ async def subscription_truth(db: aiosqlite.Connection) -> dict:
     counts: dict[str, int] = {}
     mrr = 0.0
     subscribers = []
+    by_store: dict[tuple, dict] = {}
     for r in rows:
         prod = (r.get("environment") or "") == PRODUCTION
         state = classify_status(r)
@@ -422,6 +497,8 @@ async def subscription_truth(db: aiosqlite.Connection) -> dict:
             counts[state] = counts.get(state, 0) + 1
             if state in ("paying", "paying_cancelled"):
                 mrr += TIER_PRICE_USD.get(r.get("tier") or "", 0)
+            _add_store_row(by_store, r.get("store") or "apple", r.get("app_id"), state,
+                           TIER_PRICE_USD.get(r.get("tier") or "", 0))
         subscribers.append({
             "email": r.get("email"), "user_id": r.get("user_id"), "tier": r.get("tier"),
             # The PLAN is what Apple's subscription is for; the account's tier
@@ -468,6 +545,12 @@ async def subscription_truth(db: aiosqlite.Connection) -> dict:
         "lapsed_other": counts.get("lapsed", 0) + counts.get("offer_lapsed", 0),
         "received_to_date": received,
         "by_state": counts,
+        # Additive (2026-12-08): the same Production rows split by store and
+        # app, plus a zero row for every store not selling yet, so the
+        # dashboard can lay out Google Play and Amazon before they carry
+        # money. The Apple rows sum to the headline numbers above.
+        "by_store": _store_rows(by_store),
+        "app_plans_by_store": await _app_plans_by_store(db),
         "subscribers": subscribers,
         "last_checked_at": last["t"] if last else None,
     }
