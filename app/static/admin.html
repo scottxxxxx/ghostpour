@@ -2264,7 +2264,7 @@ function _renderChart(divId, options) {
     chart: Object.assign({
       foreColor: light ? _cssVar('--text-dim') : _telForeground,
       toolbar: {show: false},
-      animations: {enabled: !_reducedMotion(), speed: 400, animateGradually: {enabled: false}},
+      animations: {enabled: true, speed: 400, animateGradually: {enabled: false}},
       background: 'transparent',
     }, options.chart || {}),
     grid: Object.assign({borderColor: _telGrid, strokeDashArray: 0}, options.grid || {}),
@@ -2272,6 +2272,7 @@ function _renderChart(divId, options) {
   });
   if (light) merged = _lightenOptions(merged);
   _escChartText(merged);
+  // Reduced motion wins over the default and over any caller's choice.
   if (_reducedMotion()) merged.chart.animations = Object.assign({}, merged.chart.animations, {enabled: false});
   _telCharts[divId] = new ApexCharts(el, merged);
   _telCharts[divId].render();
