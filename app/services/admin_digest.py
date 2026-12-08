@@ -12,9 +12,10 @@ What each line counts, and where:
 - Cancellations: `renewal_status_changed` with subtype AUTO_RENEW_DISABLED,
   that is, a subscriber turned off auto-renew (Production).
 - Refunds: `refunded` events (Production).
-- Error rate: usage_log rows whose status is not success, over the rows
-  that reached an outcome (client_disconnect left out of both), the rule
-  dev-orch's #1313 makes shared. Reported only when the window has at
+- Error rate: #1313's shared rule (SQL_IS_ERROR and error_rate in
+  app/routers/webhooks.py): errors over the rows that stand for a turn's
+  outcome, so client_disconnect and `_retry` rows are in neither side and
+  every `*_retry_failed` is an error. Reported only when the window has at
   least MIN_CALLS calls and the rate moved by at least one point.
 - Cost spikes: AI cost per app (usage_log, stats-excluded accounts left out
   as Overview does) at least SPIKE_RATIO times the prior window and at
@@ -98,13 +99,19 @@ async def digest(db: aiosqlite.Connection, *, now: datetime, since: datetime | N
     app_where = (" AND COALESCE(app_id, 'unknown') IN (" + ",".join("?" * len(apps_filter)) + ")"
                  ) if apps_filter else ""
 
+    # #1313's shared rule, imported so the digest cannot drift from the
+    # Errors page: a `_retry` row and an abandon are neither error nor turn.
+    from app.routers.webhooks import SQL_IS_ABANDONED, SQL_IS_ERROR, SQL_IS_RETRIED, error_rate
+
     async def rate(frm: str, to: str) -> tuple[int, float | None]:
         async with db.execute(
-                "SELECT COUNT(*), COALESCE(SUM(CASE WHEN status != 'success' THEN 1 ELSE 0 END), 0) "
-                "FROM usage_log WHERE request_timestamp >= ? AND request_timestamp < ? "
-                "AND status != 'client_disconnect'" + app_where, (frm, to, *apps_filter)) as cur:
-            total, errors = await cur.fetchone()
-        return total, (errors / total if total else None)
+                f"SELECT COUNT(*), COALESCE(SUM(CASE WHEN {SQL_IS_ERROR} THEN 1 ELSE 0 END), 0), "
+                f"COALESCE(SUM(CASE WHEN {SQL_IS_ABANDONED} THEN 1 ELSE 0 END), 0), "
+                f"COALESCE(SUM(CASE WHEN {SQL_IS_RETRIED} THEN 1 ELSE 0 END), 0) "
+                "FROM usage_log WHERE request_timestamp >= ? AND request_timestamp < ?" + app_where,
+                (frm, to, *apps_filter)) as cur:
+            total, errors, abandoned, retried = await cur.fetchone()
+        return total - abandoned - retried, error_rate(errors, total, abandoned, retried)
 
     calls, r_now = await rate(s, n)
     _, r_prior = await rate(p, s)

@@ -59,6 +59,8 @@ def _seed(db_path):
     for i in range(20):                            # 20 calls now, 4 errors: 20%
         call("a", "shouldersurf", 0.10, cur, "error" if i < 4 else "success")
     call("a", "shouldersurf", 0.0, cur, "client_disconnect")   # out of both sides of the rate
+    call("a", "shouldersurf", 0.0, cur, "envelope_retry")      # #1313: a retried call, not a turn
+    call("a", "shouldersurf", 0.0, cur, "envelope_retry_failed")   # #1313: an error
     for i in range(20):                            # 20 calls before, 1 error: 5%
         call("a", "shouldersurf", 0.01, prior, "error" if i < 1 else "success")
     call("b", "techrehearsal", 3.00, cur)          # spike: none before
@@ -97,10 +99,11 @@ def test_each_line_counts_its_window(seeded):
     assert items["cancellations"]["text"] == "1 subscriber turned off auto-renew, up from 0."
     assert (items["refunds"]["value"], items["refunds"]["prior"]) == (0, 1)
     assert items["refunds"]["tone"] == "neutral"
-    # 4 errors over the 22 rows that reached an outcome (20 SS, 1 TR, 1 N-400);
-    # the client_disconnect is in neither side.
-    assert (items["error_rate"]["value"], items["error_rate"]["prior"]) == (0.1818, 0.05)
-    assert items["error_rate"]["text"] == "Error rate rose to 18.2% from 5.0% over 22 calls."
+    # 5 errors (4 plus the retry that failed) over the 23 rows that stand
+    # for a turn (21 SS, 1 TR, 1 N-400); the abandon and the envelope_retry
+    # row are in neither side, as #1313's rule says.
+    assert (items["error_rate"]["value"], items["error_rate"]["prior"]) == (0.2174, 0.05)
+    assert items["error_rate"]["text"] == "Error rate rose to 21.7% from 5.0% over 23 calls."
     # TR $3.00 from none is the biggest spike; SS $2.00 from $0.20 is one too.
     spikes = [i for i in body["items"] if i["kind"] == "cost_spike"]
     assert [i["app"] for i in spikes] == ["techrehearsal", "shouldersurf"]
