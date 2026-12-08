@@ -92,7 +92,7 @@ def test_a_hidden_heat_map_is_deferred_not_built():
     body = _extract("_drawHeatMap")
     js = """
     let built = 0;
-    function _cssVar() { return ''; } function _isLight() { return false; } function _themeColor(c) { return c; }
+    function _cssVar() { return ''; } function _isLight() { return false; } function _themeColor(c) { return c; } function _reducedMotion() { return false; } function _chartTitle() { return ''; } function _chartSummary() { return ''; }
     function jsVectorMap() { built++; this.regions = {}; }
     const _heatMaps = {m: {view: 'world', countryValues: {US: 3}, stateValues: {}}};
     const el = {offsetWidth: 0, innerHTML: '', querySelector: () => null, classList: {toggle(){}}};
