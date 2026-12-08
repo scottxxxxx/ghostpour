@@ -16,7 +16,8 @@ from app.models.user import (
     RefreshRequest,
     UserPublic,
 )
-from app.routers.telemetry import _client_ip, _ip_hash, _UUID_RE
+from app.routers.telemetry import _ip_hash, _UUID_RE
+from app.services.client_ip import client_ip
 from app.services.jwt_service import JWTService
 
 router = APIRouter()
@@ -258,7 +259,7 @@ async def anonymous_auth(
         raise HTTPException(status_code=400, detail={
             "code": "invalid_request", "message": "install_id must be a UUID"})
 
-    ip_h = _ip_hash(_client_ip(request))
+    ip_h = _ip_hash(client_ip(request))
     if ip_h:
         allowed, retry_after = request.app.state.rate_limiter.check(
             f"anonymous:{ip_h}", _ANONYMOUS_RPM_PER_IP)

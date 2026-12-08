@@ -56,7 +56,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from app.database import get_db
-from app.routers.telemetry import _client_ip, _ip_hash
+from app.routers.telemetry import _ip_hash
+from app.services.client_ip import client_ip
 from app.routers.webhooks import _verify_admin
 from app.services.crash_signature import derive_signature
 
@@ -208,7 +209,7 @@ async def intake_crash(
     db: aiosqlite.Connection = Depends(get_db),
 ) -> dict:
     """Store one MetricKit crash or hang report. No auth by design."""
-    ip_h = _ip_hash(_client_ip(request))
+    ip_h = _ip_hash(client_ip(request))
     if ip_h:
         allowed, retry_after = request.app.state.rate_limiter.check(
             f"crash_hourly:{ip_h}", CRASH_REPORTS_PER_HOUR, window=_RATE_WINDOW_SECONDS)

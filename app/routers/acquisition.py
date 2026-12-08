@@ -36,7 +36,8 @@ from pydantic import BaseModel, Field
 from app.database import get_db
 from app.dependencies import get_current_user_optional
 from app.models.user import UserRecord
-from app.routers.telemetry import _client_ip, _ip_hash, _UUID_RE
+from app.routers.telemetry import _ip_hash, _UUID_RE
+from app.services.client_ip import client_ip
 
 router = APIRouter()
 
@@ -72,7 +73,7 @@ async def report_attribution(
         )
 
     rate_limiter = request.app.state.rate_limiter
-    ip_h = _ip_hash(_client_ip(request))
+    ip_h = _ip_hash(client_ip(request))
     if ip_h:
         allowed, retry_after = rate_limiter.check(
             f"attribution:{ip_h}", _ATTRIBUTION_RPM_PER_IP
