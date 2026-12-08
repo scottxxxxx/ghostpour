@@ -293,9 +293,33 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
     ntype = notification.get("notificationType") or ""
     if uuid_:
         seen = await (await db.execute(
-            "SELECT 1 FROM apple_notification_log WHERE notification_uuid = ?",
+            "SELECT state, received_at FROM apple_notification_log WHERE notification_uuid = ?",
             (uuid_,))).fetchone()
-        if seen and uuid_ in _PENDING_RELEASE:
+        if seen and seen[0] == _CLAIMED and uuid_ not in _PENDING_RELEASE:
+            # Claimed and never marked applied: either another request is
+            # processing it right now, or a process died (a deploy) between
+            # the claim and the outcome. Only age tells them apart.
+            if not _claim_is_stale(seen[1]):
+                logger.warning(
+                    "Apple notification %s (%s) is being processed by another request; "
+                    "answering 503 so Apple retries", uuid_, ntype)
+                return JSONResponse(status_code=503,
+                                    content={"status": "in_progress", "retry": True})
+            took = await db.execute(
+                "UPDATE apple_notification_log SET received_at = ? "
+                "WHERE notification_uuid = ? AND state = ? AND received_at = ?",
+                (datetime.now(timezone.utc).isoformat(), uuid_, _CLAIMED, seen[1]))
+            await db.commit()
+            if took.rowcount != 1:
+                return JSONResponse(status_code=503,
+                                    content={"status": "in_progress", "retry": True})
+            logger.warning(
+                "Apple notification %s (%s) has a stale unapplied claim from %s "
+                "(a restart before its outcome); processing the redelivery",
+                uuid_, ntype, seen[1])
+            request.state.assn_claim = uuid_
+            seen = None   # not applied: the ordering check below still runs
+        elif seen and uuid_ in _PENDING_RELEASE:
             # A claim whose processing FAILED and whose release could not be
             # written yet (the database was locked). The row is there but the
             # notification was never applied. Take the key's lock first so the
@@ -305,7 +329,7 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
             await lock.acquire()
             request.state.assn_claim_lock = lock
             seen = await (await db.execute(
-                "SELECT 1 FROM apple_notification_log WHERE notification_uuid = ?",
+                "SELECT state, received_at FROM apple_notification_log WHERE notification_uuid = ?",
                 (uuid_,))).fetchone()
             if uuid_ in _PENDING_RELEASE and seen:
                 _PENDING_RELEASE.discard(uuid_)   # the background release stands down
@@ -319,7 +343,8 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
     if otid and signed is not None:
         newest = await (await db.execute(
             "SELECT MAX(signed_date_ms) FROM apple_notification_log "
-            "WHERE original_transaction_id = ? AND (moves_plan = 1 OR "
+            "WHERE original_transaction_id = ? AND (state IS NULL OR state = 'applied') "
+            "AND (moves_plan = 1 OR "
             "(moves_plan IS NULL AND notification_type IN (%s)))"
             % ",".join("?" * len(_ORDERING_TYPES)),
             (otid, *_ORDERING_TYPES))).fetchone()
@@ -333,9 +358,9 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
         await db.execute(
             "INSERT OR IGNORE INTO apple_notification_log "
             "(notification_uuid, original_transaction_id, notification_type, "
-            " signed_date_ms, received_at, moves_plan) VALUES (?, ?, ?, ?, ?, ?)",
+            " signed_date_ms, received_at, moves_plan, state) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (key, otid, ntype, signed, datetime.now(timezone.utc).isoformat(),
-             1 if _moves_plan(ntype, notification.get("subtype")) else 0))
+             1 if _moves_plan(ntype, notification.get("subtype")) else 0, _CLAIMED))
         await db.commit()
         request.state.assn_claim = key
     return None
@@ -348,6 +373,43 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
 # keeps retrying the delete. Process memory is enough: the lock is transient
 # and Apple's first retry comes about an hour later.
 _PENDING_RELEASE: set[str] = set()
+
+# The claim row's lifecycle (QA r6 on #1350, b): written 'claimed' before
+# processing, set 'applied' once the outcome is committed. Only an applied
+# row (or a NULL one: every row from before this column was applied) is a
+# duplicate or counts in the ordering MAX. A 'claimed' row that outlives a
+# restart is taken over by the redelivery once it is older than this; a
+# younger one is another request mid-flight and gets a 503 so Apple retries.
+_CLAIMED = "claimed"
+_APPLIED = "applied"
+_CLAIM_STALE_SECONDS = 300
+
+
+def _claim_is_stale(received_at: str | None) -> bool:
+    try:
+        then = datetime.fromisoformat(received_at)
+    except (TypeError, ValueError):
+        return True
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - then).total_seconds() > _CLAIM_STALE_SECONDS
+
+
+async def _mark_applied(db: aiosqlite.Connection, key: str) -> None:
+    """The outcome is committed: this claim is now a duplicate for any
+    redelivery. If the write fails the row stays 'claimed', so a restart
+    leaves it to be taken over rather than lost; logged loudly."""
+    try:
+        await db.execute(
+            "UPDATE apple_notification_log SET state = ? WHERE notification_uuid = ?",
+            (_APPLIED, key))
+        await db.commit()
+    except Exception:
+        logger.exception("could not mark Apple notification claim %s applied", key)
+        try:
+            await db.rollback()
+        except Exception:
+            pass
 _RELEASE_RETRY_DELAYS: tuple[float, ...] = (0.5, 2.0, 5.0, 15.0, 60.0)
 _CLAIM_LOCKS: dict[str, asyncio.Lock] = {}
 
@@ -456,6 +518,8 @@ async def _handle_apple_notification(body, request: Request, db: aiosqlite.Conne
         raise
     if isinstance(result, JSONResponse) and result.status_code >= 400:
         await _release_claim(db, request)
+    elif request.state.assn_claim:
+        await _mark_applied(db, request.state.assn_claim)
     return result
 
 

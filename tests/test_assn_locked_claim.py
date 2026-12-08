@@ -212,3 +212,97 @@ def test_a_failed_commit_is_not_committed_by_the_release(client, tmp_db_path, mo
     r2 = _post(client, monkeypatch, note)        # Apple's redelivery applies it once
     assert r2.json().get("action") == "renewed", r2.json()
     assert _row(tmp_db_path, uid)[1] == 0.0
+
+
+# --- the claim row's state (QA r6 on #1350, b) --------------------------------
+
+def _claim_state(db_path, key):
+    c = sqlite3.connect(db_path)
+    try:
+        row = c.execute("SELECT state, received_at FROM apple_notification_log "
+                        "WHERE notification_uuid=?", (key,)).fetchone()
+        return row
+    finally:
+        c.close()
+
+
+def _age_claim(db_path, key, seconds):
+    from datetime import datetime, timedelta, timezone
+    c = sqlite3.connect(db_path)
+    c.execute("UPDATE apple_notification_log SET received_at=? WHERE notification_uuid=?",
+              ((datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat(), key))
+    c.commit()
+    c.close()
+
+
+def _stuck_claim(client, tmp_db_path, monkeypatch, otid, key, tier="free"):
+    """A delivery whose processing AND release fail, then a restart wipes
+    process memory: the 'claimed' row is all that is left."""
+    import app.routers.apple_webhooks as W
+    monkeypatch.setattr(W, "_RELEASE_RETRY_DELAYS", (3600.0,))
+    real_delete, real_up = W._delete_claim, W._upgrade_to_tier
+
+    async def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(W, "_delete_claim", locked)
+    monkeypatch.setattr(W, "_upgrade_to_tier", locked)
+    uid = _user(tmp_db_path, tier, otid)
+    note = _n("SUBSCRIBED", otid, signed_ms=1_800_000_000_000, uuid_=key)
+    assert _post(client, monkeypatch, note).status_code == 500
+    W._PENDING_RELEASE.clear()                                   # the restart
+    monkeypatch.setattr(W, "_delete_claim", real_delete)
+    monkeypatch.setattr(W, "_upgrade_to_tier", real_up)
+    assert _claim_state(tmp_db_path, key)[0] == "claimed"
+    return uid, note
+
+
+def test_a_restart_before_the_release_lands_does_not_lose_the_notification(
+        client, tmp_db_path, monkeypatch):
+    """QA's test_b. Apple's redelivery comes about an hour later; aged here."""
+    uid, note = _stuck_claim(client, tmp_db_path, monkeypatch, "5200000000000005", "u-b")
+    _age_claim(tmp_db_path, "u-b", 3600)
+    r2 = _post(client, monkeypatch, note)
+    assert r2.status_code == 200 and _row(tmp_db_path, uid)[0] == "plus", r2.json()
+    assert _claim_state(tmp_db_path, "u-b")[0] == "applied"
+    assert _post(client, monkeypatch, note).json().get("action") == "duplicate"
+
+
+def test_a_young_unapplied_claim_is_in_progress_and_answers_503(client, tmp_db_path, monkeypatch):
+    """Another request may be processing it right now: never apply it twice,
+    never answer duplicate (a 2xx would stop Apple retrying)."""
+    uid, note = _stuck_claim(client, tmp_db_path, monkeypatch, "5210000000000005", "u-young")
+    r2 = _post(client, monkeypatch, note)
+    assert r2.status_code == 503, r2.text
+    assert _row(tmp_db_path, uid)[0] == "free"
+    assert _claim_state(tmp_db_path, "u-young")[0] == "claimed"   # not released by the 503
+
+
+def test_a_stuck_claim_does_not_count_in_the_ordering(client, tmp_db_path, monkeypatch):
+    """A claimed-but-never-applied newer notification must not make an older,
+    real one look stale."""
+    import app.routers.apple_webhooks as W
+    otid = "5220000000000005"
+    uid = _user(tmp_db_path, "free", otid)
+    c = sqlite3.connect(tmp_db_path)
+    from datetime import datetime, timezone
+    c.execute("INSERT INTO apple_notification_log (notification_uuid, original_transaction_id, "
+              "notification_type, signed_date_ms, received_at, moves_plan, state) "
+              "VALUES ('u-stuck', ?, 'EXPIRED', 1800000500000, ?, 1, 'claimed')",
+              (otid, datetime.now(timezone.utc).isoformat()))
+    c.commit(); c.close()
+    r = _post(client, monkeypatch, _n("SUBSCRIBED", otid, signed_ms=1_800_000_000_000, uuid_="u-real"))
+    assert r.json().get("action") == "upgraded", r.json()
+    assert _row(tmp_db_path, uid)[0] == "plus"
+
+
+def test_an_applied_notification_is_marked_and_old_rows_still_dedupe(client, tmp_db_path, monkeypatch):
+    otid = "5230000000000005"
+    _user(tmp_db_path, "free", otid)
+    note = _n("SUBSCRIBED", otid, signed_ms=1_800_000_000_000, uuid_="u-mark")
+    assert _post(client, monkeypatch, note).json().get("action") == "upgraded"
+    assert _claim_state(tmp_db_path, "u-mark")[0] == "applied"
+    # A row from before the column (state NULL) is an applied one.
+    c = sqlite3.connect(tmp_db_path)
+    c.execute("UPDATE apple_notification_log SET state = NULL WHERE notification_uuid='u-mark'")
+    c.commit(); c.close()
+    assert _post(client, monkeypatch, note).json().get("action") == "duplicate"

@@ -1632,6 +1632,11 @@ MIGRATIONS = [
     # DOWNGRADE does not. NULL on rows from before this column: the ordering
     # query falls back to the type list for those.
     "ALTER TABLE apple_notification_log ADD COLUMN moves_plan INTEGER",
+    # The claim's lifecycle (QA r6 on #1350): 'claimed' before processing,
+    # 'applied' once the outcome committed. NULL on every row from before
+    # this column, and those were all applied, so NULL reads as applied and
+    # nothing is backfilled. Additive; a re-run is "duplicate column name".
+    "ALTER TABLE apple_notification_log ADD COLUMN state TEXT",
     # Which store a purchase or subscription row came from (multi-store,
     # 2026-12-08; app/services/stores). Every row written before this column
     # existed is Apple's, because Apple was the only store, so the default is
