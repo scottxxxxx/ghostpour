@@ -58,7 +58,17 @@ def scan(src):
                         j += 1
                     i = j + 1; continue
             if c == '`':
-                stack.append({'start': i, 'static': [], 'interps': []}); mode.append('tpl'); i += 1; continue
+                # A template opened inside another one's ${...} renders into
+                # it, so it inherits that template's markup context.
+                # Unless the interpolation hands it to esc() or jsArg(),
+                # which escape the whole result.
+                parent = None
+                if m == 'interp' and stack:
+                    prefix = src[stack[-1]['istart']:i]
+                    if not re.search(r"\b(esc|jsArg)\(", prefix):
+                        parent = stack[-1]['id']
+                stack.append({'start': i, 'static': [], 'interps': [], 'id': i, 'parent': parent})
+                mode.append('tpl'); i += 1; continue
             if m == 'interp':
                 if c == '{': stack[-1]['depth'] += 1
                 elif c == '}':
@@ -74,6 +84,7 @@ def scan(src):
             if c == '`':
                 stack.pop(); mode.pop()
                 out.append({'line': line(t['start']), 'static': ''.join(t['static']),
+                            'id': t['id'], 'parent': t['parent'],
                             'interps': [(line(p), e) for p, e in t['interps']], 'pos': [p for p, e in t['interps']]})
                 i += 1; continue
             if src.startswith('${', i):
@@ -93,7 +104,47 @@ _MARKUP_FIELDS = re.compile(r"^\s*(_ANA_ICONS|_PERF_ICONS|c\.delta|k\.delta|r\.g
 
 
 def _markup_templates():
-    return [t for t in scan(_src()) if re.search(r"<[a-zA-Z/]", t["static"])]
+    """Templates whose text is markup, plus every template nested inside
+    one's ${...}: `${ok ? `${r.currency} ${r.price}` : 'free'}` renders the
+    inner template into the outer markup though its own text has no tag
+    (QA round 3, the purchases table's price cell)."""
+    tpls = scan(_src())
+    by_id = {t["id"]: t for t in tpls}
+    def markup(t):
+        while t is not None:
+            if re.search(r"<[a-zA-Z/]", t["static"]):
+                return True
+            t = by_id.get(t["parent"])
+        return False
+    return [t for t in tpls if markup(t)]
+
+
+def _branches(expr):
+    """The value positions of an interpolation: the expression itself, and
+    when it is a top-level ternary, each branch (recursively), so
+    `${x ? r.field : ''}` is checked like `${r.field}`."""
+    depth = 0; q = None; qmark = colon = -1; nest = 0; i = 0
+    while i < len(expr):
+        c = expr[i]
+        if q:
+            if c == "\\": i += 2; continue
+            if c == q: q = None
+        elif c in "'\"`": q = c
+        elif c in "([{": depth += 1
+        elif c in ")]}": depth -= 1
+        elif depth == 0 and c == "?" and expr[i + 1:i + 2] not in (".", "?") and expr[i - 1:i] != "?":
+            if qmark < 0: qmark = i
+            else: nest += 1
+        elif depth == 0 and c == ":" and qmark >= 0:
+            if nest: nest -= 1
+            elif colon < 0: colon = i
+        i += 1
+    if qmark < 0 or colon < 0:
+        return [expr]
+    out = []
+    for part in (expr[qmark + 1:colon], expr[colon + 1:]):
+        out += _branches(part.strip().strip("()").strip()) if part.strip().startswith("(") else _branches(part)
+    return out
 
 
 def test_the_scanner_sees_the_page():
@@ -107,8 +158,10 @@ def test_no_row_field_reaches_markup_unescaped():
     bad = []
     for t in _markup_templates():
         for ln, e in t["interps"]:
-            if _MEMBER.match(e) and not _MARKUP_FIELDS.match(e):
-                bad.append(f"line {ln}: ${{{e.strip()}}}")
+            for b in _branches(e):
+                if _MEMBER.match(b) and not _MARKUP_FIELDS.match(b):
+                    bad.append(f"line {ln}: ${{{e.strip()}}}")
+                    break
     assert not bad, (
         "server values interpolated into markup without esc() "
         "(QA D1: ${s.scenario} ran script on Overview):\n" + "\n".join(bad[:40]))
