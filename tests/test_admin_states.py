@@ -105,6 +105,7 @@ process.on('unhandledRejection', (e) => { unhandled++; console.error('unhandled:
 function _markAllStale() {}
 function _writeViewHash() {}
 function refreshCertPinBanner() { calls.push('refreshCertPinBanner'); }
+function loadPortfolio() {}
 function appQuery() { return ''; }
 const _TAB_LOADERS = {};
 const card = (label, value, color, sub) => `<div class="card">${label}=${value}</div>`;

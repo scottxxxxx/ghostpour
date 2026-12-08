@@ -31,6 +31,9 @@
     --red: #fb7185;
     --orange: #fbbf24;
     --purple: #a78bfa;
+    /* Portfolio series (dataviz reference dark steps, validated on --surface). */
+    --pf-in: #338ced;
+    --pf-cost: #e76624;
     /* Aliases for names the panels reach for but nobody ever defined. An
        undefined custom property makes the declaration invalid at computed
        value time, so background:var(--bg-card) painted NOTHING and the app
@@ -241,7 +244,7 @@
      ONE shared scale so a big app and a small one compare by bar length.
      Series hues are the dataviz reference dark steps, validated on --surface
      (blue #338ced vs orange #e76624: CVD dE 27.5, normal 33.3, both >= 3:1). */
-  .pf { --pf-in: #338ced; --pf-cost: #e76624; margin: 0 0 28px; }
+  .pf { margin: 0 0 28px; }
   .pf-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-dim); margin: -8px 0 12px; }
   .pf-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
   .pf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
