@@ -519,8 +519,19 @@ async def _process_apple_notification(
             transaction_info=transaction_info,
             expires_at=_ms_to_iso(transaction_info.get("expiresDate")),
             trial=_app_ent.is_trial(_ent_money(transaction_info)))
-        logger.info("Apple notification: %s plan %s type=%s -> %s",
-                    _ent_app, product_id, notification_type, _ent_res)
+        # The money side (qa-ux, 2026-12-08): the plan's charge is written
+        # to the per-app ledger, so revenue per app is truthful. Bookkeeping
+        # never breaks the webhook.
+        try:
+            _charge = await _app_purchases.record_plan_notification(
+                db, app_id=_ent_app, bundle_id=_claimed,
+                notification_type=notification_type, transaction_info=transaction_info,
+                environment=data.get("environment"))
+        except Exception as e:
+            logger.warning("app plan charge record failed (app=%s): %s", _ent_app, e)
+            _charge = "failed"
+        logger.info("Apple notification: %s plan %s type=%s -> %s charge=%s",
+                    _ent_app, product_id, notification_type, _ent_res, _charge)
         return {"status": "received", **_ent_res}
 
     # Only ShoulderSurf's own subscription products may move users.tier
