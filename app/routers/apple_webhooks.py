@@ -403,6 +403,12 @@ async def apple_notifications(
     try:
         result = await _process_apple_notification(body, request, db)
     except Exception:
+        # Logged HERE, before the claim release and the 500, so a failed
+        # delivery always leaves its cause in the log even if the release
+        # (or the error middleware) fails too. CI saw a bare 500 without it.
+        logger.exception(
+            "Apple notification processing failed (claim %s); answering 500 so Apple redelivers",
+            getattr(request.state, "assn_claim", None))
         await _release_claim(db, request)
         raise
     if isinstance(result, JSONResponse) and result.status_code >= 400:

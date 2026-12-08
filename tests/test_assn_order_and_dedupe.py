@@ -6,9 +6,45 @@ reset usage twice.
 import sqlite3
 import uuid
 
+import pytest
+
 from tests.conftest import _insert_user
 
 PLUS = "com.weirtech.shouldersurf.sub.plus.monthly"
+
+
+@pytest.fixture(params=["released", "release_locked"])
+def release_mode(request):
+    """Every failed-then-retried case runs twice: once where the claim release
+    succeeds, and once where the release ITSELF hits "database is locked" (QA
+    r6, and what batch E's CI hit). The retry must apply either way."""
+    return request.param
+
+
+def _post_expecting_5xx(client, monkeypatch, n, release_mode="released"):
+    """The failing first delivery, on the SAME client. A second TestClient
+    ran the app's lifespan again (init_db plus the startup sweeps) against
+    the same database file while this request ran; in CI that cost each
+    POST the 5 s busy timeout and failed the retry."""
+    import app.routers.apple_webhooks as W
+    monkeypatch.setattr(W, "decode_notification", lambda payload, bid: n)
+    real_delete = W._delete_claim
+    if release_mode == "release_locked":
+        monkeypatch.setattr(W, "_RELEASE_RETRY_DELAYS", (3600.0,))  # background retry stays pending
+
+        async def locked(db, key):
+            raise sqlite3.OperationalError("database is locked")
+        monkeypatch.setattr(W, "_delete_claim", locked)
+    transport = client._transport
+    before = transport.raise_server_exceptions
+    transport.raise_server_exceptions = False
+    try:
+        r = client.post("/v1/apple-notifications", json={"signedPayload": "x.y.z"})
+    finally:
+        transport.raise_server_exceptions = before
+        monkeypatch.setattr(W, "_delete_claim", real_delete)
+    assert r.status_code >= 500, r.status_code
+    return r
 
 
 def _n(ntype, otid, *, subtype="", expires_ms=4102444800000, signed_ms=None, uuid_=None):
@@ -102,7 +138,8 @@ def test_a_redelivered_did_renew_does_not_reset_usage_twice(client, tmp_db_path,
     assert _row(tmp_db_path, uid)[1] == 3.0
 
 
-def test_a_failed_delivery_is_processed_on_apples_retry(client, tmp_db_path, monkeypatch):
+def test_a_failed_delivery_is_processed_on_apples_retry(client, tmp_db_path, monkeypatch,
+                                                        release_mode):
     """The claim is released when processing fails, so the retry applies."""
     import app.routers.apple_webhooks as W
     otid = "4100000000000004"
@@ -113,10 +150,7 @@ def test_a_failed_delivery_is_processed_on_apples_retry(client, tmp_db_path, mon
     async def boom(*a, **k):
         raise RuntimeError("db hiccup")
     monkeypatch.setattr(W, "_renew_same_tier", boom)
-    from fastapi.testclient import TestClient
-    with TestClient(client.app, raise_server_exceptions=False) as c2:
-        monkeypatch.setattr(W, "decode_notification", lambda payload, bid: n)
-        assert c2.post("/v1/apple-notifications", json={"signedPayload": "x.y.z"}).status_code == 500
+    assert _post_expecting_5xx(client, monkeypatch, n, release_mode).status_code == 500
     monkeypatch.setattr(W, "_renew_same_tier", real)
     assert _post(client, monkeypatch, n).json()["action"] == "renewed"
     assert _row(tmp_db_path, uid)[1] == 0.0
@@ -133,13 +167,12 @@ def test_notifications_without_uuid_or_date_are_processed_as_before(client, tmp_
 
 
 def test_a_failed_renewal_retried_after_a_later_status_change_is_still_applied(
-        client, tmp_db_path, monkeypatch):
+        client, tmp_db_path, monkeypatch, release_mode):
     """qa-backend round 2 on #1287 (their test_r2_d8_edges.py): DID_RENEW
     (signed T1) fails once, the user turns auto-renew off (signed T2 > T1),
     Apple retries the DID_RENEW. It is a real renewal and resets usage: a
     status-only notice never makes an older one stale."""
     import app.routers.apple_webhooks as W
-    from fastapi.testclient import TestClient
     otid = "8800000000000001"
     uid = _user(tmp_db_path, "plus", otid)
     _set_used(tmp_db_path, uid, 3.0)
@@ -153,9 +186,7 @@ def test_a_failed_renewal_retried_after_a_later_status_change_is_still_applied(
         return await real(*a, **k)
     monkeypatch.setattr(W, "_renew_same_tier", flaky)
     renew = _n("DID_RENEW", otid, signed_ms=1_800_000_000_000, uuid_="renew-1")
-    with TestClient(client.app, raise_server_exceptions=False) as c2:
-        monkeypatch.setattr(W, "decode_notification", lambda payload, bid: renew)
-        assert c2.post("/v1/apple-notifications", json={"signedPayload": "x.y.z"}).status_code >= 500
+    _post_expecting_5xx(client, monkeypatch, renew, release_mode)
     assert _row(tmp_db_path, uid)[1] == 3.0
     r2 = _post(client, monkeypatch, _n("DID_CHANGE_RENEWAL_STATUS", otid,
                                        subtype="AUTO_RENEW_DISABLED",
@@ -191,15 +222,10 @@ def _flaky_renew(monkeypatch):
     monkeypatch.setattr(W, "_renew_same_tier", flaky)
 
 
-def _post_expecting_5xx(client, monkeypatch, n):
-    import app.routers.apple_webhooks as W
-    from fastapi.testclient import TestClient
-    with TestClient(client.app, raise_server_exceptions=False) as c2:
-        monkeypatch.setattr(W, "decode_notification", lambda payload, bid: n)
-        assert c2.post("/v1/apple-notifications", json={"signedPayload": "x.y.z"}).status_code >= 500
 
 
-def test_a_plus_renewal_retried_after_a_pro_upgrade_keeps_pro(client, tmp_db_path, monkeypatch):
+def test_a_plus_renewal_retried_after_a_pro_upgrade_keeps_pro(client, tmp_db_path, monkeypatch,
+                                                             release_mode):
     """qa-backend round 2 (test_r2_d8_edges.py), the 2026-12-03 shape: a Plus
     DID_RENEW fails once, the subscriber upgrades to Pro (applied now since
     #1277), Apple retries the Plus DID_RENEW. It must not put them back on Plus."""
@@ -207,7 +233,7 @@ def test_a_plus_renewal_retried_after_a_pro_upgrade_keeps_pro(client, tmp_db_pat
     uid = _user(tmp_db_path, "plus", otid)
     _flaky_renew(monkeypatch)
     renew = _n("DID_RENEW", otid, signed_ms=1_800_000_000_000, uuid_="renew-p")
-    _post_expecting_5xx(client, monkeypatch, renew)
+    _post_expecting_5xx(client, monkeypatch, renew, release_mode)
     up = _n("DID_CHANGE_RENEWAL_PREF", otid, subtype="UPGRADE",
             signed_ms=1_800_000_100_000, uuid_="pref-up")
     up["data"]["signedTransactionInfo"]["productId"] = "com.weirtech.shouldersurf.sub.pro.monthly"
@@ -218,7 +244,8 @@ def test_a_plus_renewal_retried_after_a_pro_upgrade_keeps_pro(client, tmp_db_pat
     assert _row(tmp_db_path, uid)[0] == "pro"
 
 
-def test_a_downgrade_preference_does_not_block_an_older_renewal(client, tmp_db_path, monkeypatch):
+def test_a_downgrade_preference_does_not_block_an_older_renewal(client, tmp_db_path, monkeypatch,
+                                                                release_mode):
     """A DOWNGRADE waits for the next renewal, so the retried renewal applies."""
     otid = "8800000000000005"
     uid = _user(tmp_db_path, "pro", otid)
@@ -226,9 +253,35 @@ def test_a_downgrade_preference_does_not_block_an_older_renewal(client, tmp_db_p
     _flaky_renew(monkeypatch)
     renew = _n("DID_RENEW", otid, signed_ms=1_800_000_000_000, uuid_="renew-d")
     renew["data"]["signedTransactionInfo"]["productId"] = "com.weirtech.shouldersurf.sub.pro.monthly"
-    _post_expecting_5xx(client, monkeypatch, renew)
+    _post_expecting_5xx(client, monkeypatch, renew, release_mode)
     _post(client, monkeypatch, _n("DID_CHANGE_RENEWAL_PREF", otid, subtype="DOWNGRADE",
                                   signed_ms=1_800_000_100_000, uuid_="pref-down"))
     r = _post(client, monkeypatch, renew)
     assert r.json()["action"] == "renewed", r.json()
     assert _row(tmp_db_path, uid) == ("pro", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def _no_pending_claims_between_tests():
+    import app.routers.apple_webhooks as W
+    W._PENDING_RELEASE.clear()
+    yield
+    W._PENDING_RELEASE.clear()
+
+
+def test_a_failed_delivery_logs_its_cause_before_the_500(client, tmp_db_path, monkeypatch, caplog):
+    import logging
+
+    import app.routers.apple_webhooks as W
+
+    async def boom(*a, **k):
+        raise RuntimeError("the cause, by name")
+    monkeypatch.setattr(W, "_renew_same_tier", boom)
+    otid = "4100000000000009"
+    _user(tmp_db_path, "plus", otid)
+    with caplog.at_level(logging.ERROR, logger="ghostpour.apple_webhooks"):
+        _post_expecting_5xx(client, monkeypatch,
+                            _n("DID_RENEW", otid, uuid_="log-uuid", signed_ms=1_800_000_000_000))
+    hits = [r for r in caplog.records if "Apple notification processing failed" in r.getMessage()]
+    assert hits and hits[0].exc_info and "the cause, by name" in str(hits[0].exc_info[1]), \
+        [r.getMessage() for r in caplog.records]
