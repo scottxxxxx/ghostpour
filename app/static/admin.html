@@ -482,7 +482,31 @@
   .simulate-btn:hover { border-color: var(--accent); color: var(--accent); }
   .simulate-btn.active { border-color: var(--green); color: var(--green); background: rgba(63,185,80,0.1); }
 
+  /* Live Log rows. The seven fixed-width cells add up to about 420 px, so
+     on a phone the flexible path cell got zero width and every row showed
+     time, method and status with no path at all (2026-12-08 audit at
+     390 px). Under 600 px the path takes its own line and the IP goes. */
+  .ll-row { cursor: pointer; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; background: var(--surface); transition: background 0.1s; }
+  .ll-row:hover { background: var(--bg); }
+  .ll-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ll-time { color: var(--text-dim); min-width: 70px; }
+  .ll-method { color: var(--accent); min-width: 50px; font-weight: 600; }
+  .ll-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ll-status { font-weight: 600; min-width: 30px; }
+  .ll-num { color: var(--text-dim); min-width: 50px; text-align: right; }
+  .ll-small { font-size: 11px; }
+
   @media (max-width: 600px) {
+    /* Eighteen wrapped pills took five rows (about 210 px) above every tab
+       on a phone. One swipeable row instead; the fade on the right edge is
+       the hint that more tabs sit past it, and _showTab() scrolls the
+       active one into view. */
+    .tabs { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
+            -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tab { scroll-snap-align: start; padding: 8px 12px; }
+    .ll-path { order: 10; flex-basis: 100%; }
+    .ll-ip { display: none; }
     .cards { grid-template-columns: repeat(2, 1fr); }
     .tier-grid { grid-template-columns: 1fr; }
     body { padding: 12px; }
@@ -564,27 +588,27 @@
   <!-- Tabs. role/tabindex/aria-selected make the strip reachable by
        keyboard (2026-10-31); wireTabKeyboard() at the end of the script
        handles the keys and keeps aria-selected in step with .active, so
-       switchTab() is untouched. Label text is load-bearing: switchTab
-       matches the active tab by the first four letters of its label. -->
+       switchTab() is untouched. Every tab names its id in data-tab and
+       _showTab() matches on that alone, so a label can be renamed freely. -->
   <div class="tabs" role="tablist" aria-label="Dashboard sections">
-    <div class="tab active" role="tab" tabindex="0" aria-selected="true" onclick="switchTab('overview')">Overview</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('models')">Models</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('users')">Users</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('tiers')">Tiers</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('entitlements')">Entitlements</div>
+    <div class="tab active" role="tab" tabindex="0" aria-selected="true" data-tab="overview" onclick="switchTab('overview')">Overview</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="models" onclick="switchTab('models')">Models</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="users" onclick="switchTab('users')">Users</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="tiers" onclick="switchTab('tiers')">Tiers</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="entitlements" onclick="switchTab('entitlements')">Entitlements</div>
     <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="latency" onclick="switchTab('latency')">Performance</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('providers')">Providers</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('errors')">Errors</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('email')">Email</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('alerts')">Alerts</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('configs')">Configs</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('campaigns')">Campaigns</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('acquisition')">Acquisition</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('subscriptions')">Subscriptions</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('transcripts')">Transcripts</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('routing')">Model Routing</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('livelog')">Live Log</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('telemetry')">Telemetry</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="providers" onclick="switchTab('providers')">Providers</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="errors" onclick="switchTab('errors')">Errors</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="email" onclick="switchTab('email')">Email</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="alerts" onclick="switchTab('alerts')">Alerts</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="configs" onclick="switchTab('configs')">Configs</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="campaigns" onclick="switchTab('campaigns')">Campaigns</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="acquisition" onclick="switchTab('acquisition')">Acquisition</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="subscriptions" onclick="switchTab('subscriptions')">Subscriptions</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="transcripts" onclick="switchTab('transcripts')">Transcripts</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="routing" onclick="switchTab('routing')">Model Routing</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="livelog" onclick="switchTab('livelog')">Live Log</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="telemetry" onclick="switchTab('telemetry')">Telemetry</div>
   </div>
 
   <!-- Overview -->
@@ -948,7 +972,7 @@
         </div>
       </div>
       <div id="registry-testers" style="font-size:12px;color:var(--text-dim);margin-bottom:8px"></div>
-      <div id="registry-table"></div>
+      <div id="registry-table" class="table-wrap"></div>
     </div>
     <div id="config-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(300px,30%)),1fr));gap:12px;margin-bottom:16px"></div>
     <div id="config-editor-wrap" style="display:none">
@@ -1341,10 +1365,10 @@
 
   <!-- Live Log -->
   <div id="tab-livelog" class="section">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+    <div style="display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;margin-bottom:12px">
       <h3 style="margin:0">Live Request Log</h3>
-      <div style="display:flex;gap:8px;align-items:center">
-        <input type="text" id="livelog-filter" placeholder="Filter by path (e.g. config, chat, tiers)" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text);width:220px" oninput="filterLiveLog()">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <input type="text" id="livelog-filter" aria-label="Filter by path" placeholder="Filter by path (e.g. config, chat, tiers)" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text);width:220px;max-width:100%" oninput="filterLiveLog()">
         <label style="font-size:12px;color:var(--text-dim)">
           <input type="checkbox" id="livelog-auto" checked> Auto-refresh (5s)
         </label>
@@ -1710,7 +1734,7 @@ function login() {
       document.getElementById('auth-screen').style.display = 'none';
       document.getElementById('dashboard').style.display = 'block';
       document.getElementById('auth-error').textContent = '';
-      loadAppFilter(apps.apps || []);
+      loadAppFilter(apps.apps || [], apps.default_app);
       _restoreViewState();
       refresh();
     })
@@ -1800,10 +1824,13 @@ function _restoreViewState() {
 // not.
 function _showTab(name) {
   _activeTab = name;
-  // A tab whose label no longer starts with its id (Performance is
-  // 'latency') names its id in data-tab; the others still match by text.
-  document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active',
-    t.dataset.tab ? t.dataset.tab === name : t.textContent.toLowerCase().includes(name.slice(0,4))));
+  // Every tab names its id in data-tab and matches on it exactly. Until
+  // 2026-12-08 the others matched the first four letters of the label, so
+  // opening Models ('mode') also lit Model Routing and set aria-selected on
+  // both.
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  // On a phone the strip is one scrolling row; keep the open tab in it.
+  try { document.querySelector(`.tab[data-tab="${name}"]`)?.scrollIntoView({block: 'nearest', inline: 'nearest'}); } catch (e) {}
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
   document.getElementById('tab-' + name).classList.add('active');
   _writeViewHash();
@@ -1861,8 +1888,18 @@ function switchTab(name) {
   // after the tab is visible.)
   if (name === 'users') {
     const st = _heatMaps['users-world-map'];
-    if (st && st.map) { try { st.map.updateSize(); } catch (e) {} }
+    if (st && st.map && !st.deferred) { try { st.map.updateSize(); } catch (e) {} }
   }
+  _drawDeferredHeatMaps();
+}
+
+// Builds every heat map whose draw was put off because its tab was hidden
+// and that is now on screen (see the offsetWidth check in _drawHeatMap).
+function _drawDeferredHeatMaps() {
+  Object.entries(_heatMaps).forEach(([id, st]) => {
+    const el = document.getElementById(id);
+    if (st && st.deferred && el && el.offsetWidth) _drawHeatMap(id, true);
+  });
 }
 
 // A hash edited by hand, or a shared link pasted over an already open page,
@@ -4013,8 +4050,9 @@ let _panelErrors = [];
 // while hidden (or resized afterwards) needs an explicit re-measure.
 window.addEventListener('resize', () => {
   Object.values(_heatMaps).forEach(st => {
-    if (st.map) { try { st.map.updateSize(); } catch (e) {} }
+    if (st.map && !st.deferred) { try { st.map.updateSize(); } catch (e) {} }
   });
+  _drawDeferredHeatMaps();
 });
 
 
@@ -4295,6 +4333,13 @@ function _drawHeatMap(elId, keepViewport) {
   const st = _heatMaps[elId];
   const el = document.getElementById(elId);
   if (!st || !el) return;
+  // A map built while its tab is hidden measures a 0x0 box: it paints
+  // blank, and the updateSize() that runs when the tab opens then writes
+  // transform="scale(NaN) translate(NaN, NaN)" (two console errors on every
+  // first open of Users, 2026-12-08 audit). Build it when it is on screen
+  // instead: _drawDeferredHeatMaps() runs on every tab switch and resize.
+  if (!el.offsetWidth) { st.deferred = true; return; }
+  st.deferred = false;
 
   // The US view needs the vendored map to have registered itself.
   // jsVectorMap.maps is not public in the 1.6 build the CDN serves today
@@ -4707,14 +4752,34 @@ function appQuery() {
 // the same thing an empty `app` param means server-side. Narrowing is always
 // the deliberate act.
 let _APPS = [];
+let _DEFAULT_APP = 'shouldersurf';  // replaced by /admin/apps default_app on login
+
+// Display name for an app id, from the same /admin/apps registry the filter
+// is built from. Panels used to carry their own label maps (Configs,
+// Campaigns, Usage by Place), so a registered app showed as its raw id on
+// one screen and its label on the next, and a new app needed three edits.
+// 'shared' is a config bucket rather than an app, so it keeps a name here.
+function appLabel(id) {
+  const hit = _APPS.find(a => a.id === id);
+  if (hit && hit.label) return hit.label;
+  return id === 'shared' ? 'Shared / Internal' : (id || 'unknown');
+}
+// Registry order (apps.yml), then anything else alphabetically, then the
+// 'shared' bucket last. Used to order per-app sections.
+function appOrder(ids) {
+  const reg = _APPS.map(a => a.id);
+  const rank = id => id === 'shared' ? 1e6 : (reg.indexOf(id) >= 0 ? reg.indexOf(id) : 1e5);
+  return [...ids].sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
+}
 
 // Populates the filter from the /admin/apps body login() already fetched
 // as its key check (2026-10-31; this used to fetch /apps a second time).
 // Synchronous on purpose: login() calls refresh() right after, and
 // refresh() reads the #app value this sets, so there must be no await
 // between the two.
-function loadAppFilter(apps) {
+function loadAppFilter(apps, defaultApp) {
   _APPS = apps || [];
+  if (defaultApp) _DEFAULT_APP = defaultApp;
   const list = document.getElementById('app-filter-list');
   if (!list) return;
   list.innerHTML = _APPS.map(a => `
@@ -5167,11 +5232,10 @@ async function _loadUsageByPlace(days, app) {
   const byCountry = placeCountryCounts(d.by_ip_country, Object.values(byState).reduce((a, b) => a + b, 0));
   // Say which apps the map is counting (Scott, 2026-11-26: it read as an
   // unlabeled N-400 map). Named from the rows, so a filter shows in it.
-  const placeApps = {n400: 'N-400 Helper', i765: 'I-765', shouldersurf: 'Shoulder Surf', techrehearsal: 'Tech Rehearsal'};
   const inMap = [...new Set([...(d.by_ip_country || []), ...(d.by_jurisdiction || [])].map(x => x.app_id).filter(Boolean))];
   const appsEl = document.getElementById('place-map-apps');
   if (appsEl) appsEl.textContent = inMap.length
-    ? `${inMap.map(a => placeApps[a] || a).join(', ')} · accounts with a call in the last ${d.days} days`
+    ? `${inMap.map(appLabel).join(', ')} · accounts with a call in the last ${d.days} days`
     : 'no calls with a place in this window';
   // State-level data opens on the state-level view (first paint only; the
   // toggle is the operator's after that).
@@ -7032,9 +7096,8 @@ let currentConfigSlug = null;
 
 const LOCALE_NAMES = {en:'English',es:'Spanish',fr:'French',de:'German',pt:'Portuguese',it:'Italian',ja:'Japanese',ko:'Korean',zh:'Chinese',ar:'Arabic',hi:'Hindi',ru:'Russian'};
 
-// Display labels + render order for the per-app config sections (#249).
-const CONFIG_APP_LABELS = {shouldersurf: 'ShoulderSurf', techrehearsal: 'Tech Rehearsal', shared: 'Shared / Internal'};
-const CONFIG_APP_ORDER = ['shouldersurf', 'techrehearsal', 'shared'];
+// Labels and order for the per-app config and campaign sections come from
+// the app registry: appLabel() and appOrder(), next to the app filter.
 
 let _registry = null;
 
@@ -7159,12 +7222,10 @@ async function _loadConfigs() {
   };
 
   // One section per app, in a stable order, any unrecognized apps last.
-  const apps = CONFIG_APP_ORDER.filter(a => byApp[a]).concat(
-    Object.keys(byApp).filter(a => !CONFIG_APP_ORDER.includes(a)).sort()
-  );
+  const apps = appOrder(Object.keys(byApp));
   const listEl = document.getElementById('config-list');
   listEl.innerHTML = apps.map(app => {
-    const label = CONFIG_APP_LABELS[app] || app;
+    const label = esc(appLabel(app));
     const count = byApp[app].length;
     return `
     <div style="grid-column:1/-1;margin:8px 0 2px;display:flex;align-items:center;gap:8px">
@@ -7450,11 +7511,9 @@ async function _loadCampaigns() {
     const app = c.app_id || 'unknown';
     (byApp[app] = byApp[app] || []).push(i);
   });
-  const apps = CONFIG_APP_ORDER.filter(a => byApp[a]).concat(
-    Object.keys(byApp).filter(a => !CONFIG_APP_ORDER.includes(a)).sort()
-  );
+  const apps = appOrder(Object.keys(byApp));
   listEl.innerHTML = apps.map(app => {
-    const label = CONFIG_APP_LABELS[app] || app;
+    const label = esc(appLabel(app));
     const idxs = byApp[app];
     return `
     <div style="grid-column:1/-1;margin:8px 0 2px;display:flex;align-items:center;gap:8px">
@@ -7949,10 +8008,12 @@ function newCampaign() {
   idEl.disabled = false;
   _setCf('cf-id', '');
   _setCf('cf-name', '');
-  // Default to whatever app the global filter is on, else ShoulderSurf.
+  // Default to the app the global filter is on when exactly one is picked,
+  // else the registry's default app.
   const filterApp = document.getElementById('app')?.value;
-  const CAMPAIGN_APPS = ['shouldersurf', 'techrehearsal', 'n400', 'i765'];  // the cf-app options
-  document.getElementById('cf-app').value = CAMPAIGN_APPS.includes(filterApp) ? filterApp : 'shouldersurf';
+  const campaignApps = _fillCampaignAppSelect();
+  document.getElementById('cf-app').value = campaignApps.includes(filterApp) ? filterApp
+    : (campaignApps.includes(_DEFAULT_APP) ? _DEFAULT_APP : campaignApps[0]);
   document.getElementById('cf-status').value = 'draft';
   _setCf('cf-priority', '0');
   _setCf('cf-mxg', '');
@@ -7970,6 +8031,22 @@ function newCampaign() {
   _showCampaignEditor();
 }
 
+// The campaign editor's App select, built from the app registry so a newly
+// registered app can be targeted without an HTML edit (it was four
+// hardcoded <option> tags). The markup keeps those four as the fallback
+// for a page whose registry fetch failed. `keep` is an app id that must
+// stay selectable (an existing campaign for an app no longer registered).
+function _fillCampaignAppSelect(keep) {
+  const sel = document.getElementById('cf-app');
+  const reg = _APPS.filter(a => a.id !== 'unknown');
+  if (sel && reg.length) {
+    const opts = reg.map(a => [a.id, a.label || a.id]);
+    if (keep && !opts.some(o => o[0] === keep)) opts.push([keep, keep]);
+    sel.innerHTML = opts.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join('');
+  }
+  return sel ? Array.from(sel.options).map(o => o.value) : [];
+}
+
 function editCampaign(i) {
   const c = _campaigns[i];
   if (!c) return;
@@ -7978,7 +8055,8 @@ function editCampaign(i) {
   _setCf('cf-id', c.id);
   idEl.disabled = true;   // id is the primary key — immutable on edit
   _setCf('cf-name', c.name || '');
-  document.getElementById('cf-app').value = c.app_id || 'shouldersurf';
+  _fillCampaignAppSelect(c.app_id);
+  document.getElementById('cf-app').value = c.app_id || _DEFAULT_APP;
   document.getElementById('cf-status').value = c.status || 'draft';
   _setCf('cf-priority', c.priority ?? 0);
   _setCf('cf-mxg', c.mutual_exclusion_group || '');
@@ -8127,6 +8205,7 @@ function toggleLiveLogRow(head) {
   const detail = head.nextElementSibling;
   const open = detail.style.display === 'none';
   detail.style.display = open ? 'block' : 'none';
+  head.setAttribute('aria-expanded', String(open));
   const id = head.parentElement.dataset.rid;
   if (open) _livelogExpanded.add(id); else _livelogExpanded.delete(id);
   // data-detail is set only on rows keyed by a real request_id; a fallback
@@ -8217,15 +8296,15 @@ function renderLiveLogEntries(entries, expanded, details) {
       const pane = open ? renderLiveLogDetail(hasDetail, details && details.get(rid)) : '';
       return `
       <div data-rid="${esc(rid)}"${hasDetail ? ' data-detail="1"' : ''} style="border:1px solid var(--border);border-radius:6px;margin-bottom:6px;overflow:hidden">
-        <div onclick="toggleLiveLogRow(this)" style="cursor:pointer;padding:8px 12px;display:flex;gap:12px;align-items:center;background:var(--surface);transition:background 0.1s"
-             onmouseover="this.style.background='var(--bg)'" onmouseout="this.style.background='var(--surface)'">
-          <span style="color:var(--text-dim);min-width:70px">${time}</span>
-          <span style="color:var(--accent);min-width:50px;font-weight:600">${esc(e.method)}</span>
-          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.path)}${e.query ? '?' + esc(e.query) : ''}</span>
-          <span style="color:${statusColor};font-weight:600;min-width:30px">${esc(e.status)}</span>
-          <span style="color:var(--text-dim);min-width:50px;text-align:right">${esc(e.latency_ms)}ms</span>
-          <span style="color:var(--text-dim);font-size:11px;min-width:56px;text-align:right" title="bytes captured for this entry">${size}</span>
-          <span style="color:var(--text-dim);font-size:11px;min-width:90px;text-align:right">${esc(e.client_ip)}</span>
+        <div class="ll-row" role="button" tabindex="0" aria-expanded="${open}" onclick="toggleLiveLogRow(this)"
+             onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleLiveLogRow(this); }">
+          <span class="ll-time">${time}</span>
+          <span class="ll-method">${esc(e.method)}</span>
+          <span class="ll-path">${esc(e.path)}${e.query ? '?' + esc(e.query) : ''}</span>
+          <span class="ll-status" style="color:${statusColor}">${esc(e.status)}</span>
+          <span class="ll-num">${esc(e.latency_ms)}ms</span>
+          <span class="ll-num ll-small" title="bytes captured for this entry">${size}</span>
+          <span class="ll-num ll-small ll-ip">${esc(e.client_ip)}</span>
         </div>
         <div class="livelog-detail" style="display:${open ? 'block' : 'none'};padding:12px;background:var(--bg);border-top:1px solid var(--border)">${pane}</div>
       </div>`;

@@ -101,14 +101,24 @@ def test_tab_strip_is_a_tablist_and_every_tab_is_focusable():
         assert key in handler, f"the tab keydown handler does not handle {key}"
 
 
-def test_tab_labels_still_match_switch_tab_by_prefix():
-    # switchTab() picks the active tab by the first four letters of its
-    # label text unless data-tab names it. Adding attributes to the tabs must
-    # not have changed a label; this pins the text that the matcher reads.
-    _, inner = _tab_strip(_src())
-    labels = re.findall(r">([^<]+)</div>", inner)
-    for expected in ("Overview", "Model Routing", "Live Log", "Telemetry", "Performance"):
-        assert expected in labels, f"tab label {expected!r} is missing or changed"
+def test_every_tab_names_its_id_and_matches_exactly():
+    # Until 2026-12-08 switchTab() picked the active tab by the first four
+    # letters of its label, so opening Models ('mode') also lit Model Routing
+    # and set aria-selected on both. Now every tab carries data-tab equal to
+    # the id its onclick passes, and _showTab() compares that and nothing else.
+    src = _src()
+    _, inner = _tab_strip(src)
+    tabs = re.findall(r'<div class="tab[^"]*"[^>]*>', inner)
+    assert len(tabs) >= 18, "the tab strip lost tabs"
+    for t in tabs:
+        m_click = re.search(r"switchTab\('(\w+)'\)", t)
+        m_data = re.search(r'data-tab="(\w+)"', t)
+        assert m_click and m_data, f"tab without data-tab or onclick: {t}"
+        assert m_click.group(1) == m_data.group(1), f"data-tab and onclick disagree: {t}"
+    body = src[src.index("function _showTab("):src.index("function _loadTabIfStale(")]
+    assert "t.dataset.tab === name" in body
+    assert "slice(0,4)" not in body and "textContent" not in body, (
+        "_showTab must not match tabs by label text (Models lit Model Routing)")
 
 
 def test_component_classes_used_in_markup_have_a_rule():

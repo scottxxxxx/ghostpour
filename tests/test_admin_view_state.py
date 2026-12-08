@@ -41,6 +41,7 @@ _STUB = r"""
 const BASE = '';
 let adminKey = '';
 let _APPS = [];
+let _DEFAULT_APP = 'shouldersurf';
 let _activeTab = 'overview';
 let _tabFresh = {};
 let _dashInFlight = false;

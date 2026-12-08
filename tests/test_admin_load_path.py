@@ -89,6 +89,7 @@ _DOM_STUB = r"""
 const BASE = '';
 let adminKey = '';
 let _APPS = [];
+let _DEFAULT_APP = 'shouldersurf';
 const events = [];
 const fetched = [];
 const els = {};
