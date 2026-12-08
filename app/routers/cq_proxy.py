@@ -589,6 +589,12 @@ class PatchCreateRequest(BaseModel):
     # nothing 4xx'd and the row rendered correctly on the phone.
     client_id: str | None = None
     deadline_date: str | None = None
+    # CQ #517 (2026-12-08): the client's meeting UUID for a task made inside
+    # a meeting. A plain string on purpose: CQ matches origin ids exactly and
+    # SS mints them uppercase, so typing this as UUID would lowercase it here
+    # and the task would land on no meeting with a 200. extra="allow" already
+    # carried it; it is named so the contract is written down.
+    meeting_id: str | None = None
 
 
 @router.post("/quilt/{user_id}/patches")
