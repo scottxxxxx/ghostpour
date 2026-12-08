@@ -169,3 +169,18 @@ def test_install_channel(dist, env, want):
     assert app_registry.install_channel(dist, env) == want
     if old is not None:
         assert want == old   # every value the old map produced is unchanged
+
+
+def test_app_stores_is_apple_only_with_a_bundle_id_plus_the_listed_stores(monkeypatch):
+    """The one rule /admin/apps and dev-ux's store views read (2026-12-08)."""
+    from app.routers import config as config_router
+    reg = {"default_app": "a", "apps": {
+        "a": {"label": "A", "bundle_id": "com.x.a", "stores": {"google_play": {}}},
+        "b": {"label": "B", "stores": {"amazon": {}, "google_play": {}}},
+        "c": {"label": "C"}}}
+    monkeypatch.setattr(config_router, "_apps_cache", reg)
+    monkeypatch.setattr(config_router, "load_apps", lambda force=False: reg)
+    assert app_registry.app_stores("a") == ["apple", "google_play"]
+    assert app_registry.app_stores(" B ") == ["amazon", "google_play"]
+    assert app_registry.app_stores("c") == []
+    assert app_registry.app_stores("nope") == [] and app_registry.app_stores(None) == []

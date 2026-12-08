@@ -1372,9 +1372,9 @@ async def admin_apps(request: Request, x_admin_key: str = Header(...)):
         spec = specs.get(app_id)
         row = {"id": app_id, "label": (entry or {}).get("label") or app_id}
         if spec is not None:
-            stores = ({"apple"} if spec.bundle_id else set()) | set(spec.stores)
             row.update(display_name=spec.display_name, bundle_id=spec.bundle_id,
-                       platforms=list(spec.platforms), stores=sorted(stores))
+                       platforms=list(spec.platforms),
+                       stores=app_registry.spec_stores(spec))
         apps.append(row)
     apps.append({"id": "unknown", "label": "Unknown / unattributed"})
     return {"default_app": reg.get("default_app"), "apps": apps}
