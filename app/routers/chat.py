@@ -89,6 +89,11 @@ _title_modes = _meeting_title.TITLE_PROMPT_MODES
 # us fabricating a completion fraction we can't actually know.
 _STREAM_HEARTBEAT_SECONDS = 10
 
+# Post-stream bookkeeping tasks still running. A client that disconnects
+# cancels the SSE generator; the rows a billed call owes are written on these
+# tasks instead, which the generator only awaits through a shield.
+_STREAM_BOOKKEEPING: set = set()
+
 
 def _with_recall_echo(content: dict, hook_results: dict) -> dict:
     """Carry the recall echo on an envelope that returns BEFORE the model call.
@@ -6022,6 +6027,83 @@ async def _handle_stream(
                 headers[k] = v
 
     start = time.monotonic()
+    _turn_id = (body.turn_id or "").strip() or None
+
+    def _detach(coro) -> asyncio.Task:
+        """Run `coro` on a task that outlives this request. Held in a module
+        set so the event loop keeps a strong reference until it finishes."""
+        task = asyncio.ensure_future(coro)
+        _STREAM_BOOKKEEPING.add(task)
+        task.add_done_callback(_STREAM_BOOKKEEPING.discard)
+        return task
+
+    async def _log_row(response, elapsed_ms, *, status):
+        try:
+            async for _db in _get_db():
+                await usage_tracker.log_usage(
+                    _db, user.id, body, response, elapsed_ms, status=status, app_id=app_id)
+        except Exception:  # noqa: BLE001 (a log row must not raise into a dead request)
+            logger.exception("stream_usage_row_failed status=%s", status)
+
+    async def _record_completed(final_response, request_cost, searches_performed,
+                                elapsed_ms, ttft_ms):
+        """Meter, log, count searches and run after_llm for a stream whose
+        provider call completed. Owns its connection."""
+        async for stream_db in _get_db():
+            await usage_tracker.record_cost(stream_db, user.id, request_cost, tier,
+                                            user=user, app_id=app_id)
+            await usage_tracker.log_usage(
+                stream_db, user.id, body, final_response, elapsed_ms,
+                app_id=app_id, ttft_ms=ttft_ms,
+            )
+
+            if searches_performed > 0:
+                try:
+                    await stream_db.execute(
+                        "UPDATE users SET searches_used = searches_used + ? WHERE id = ?",
+                        (searches_performed, user.id),
+                    )
+                    # Mirror the non-streaming path: bump search_state.used
+                    # so the SSE done event carries the post-increment count.
+                    if (
+                        search_state is not None
+                        and search_state.get("used") is not None
+                    ):
+                        search_state["used"] = (
+                            search_state["used"] + searches_performed
+                        )
+                    import uuid as _uuid
+                    await stream_db.execute(
+                        """INSERT INTO search_usage
+                           (id, user_id, request_timestamp, meeting_id, provider,
+                            model, searches_count, search_cost_usd, app_id)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            str(_uuid.uuid4()),
+                            user.id,
+                            datetime.now(timezone.utc).isoformat(),
+                            body.get_meta("meeting_id"),
+                            body.provider,
+                            body.model,
+                            searches_performed,
+                            searches_performed * 0.01,
+                            app_id if app_id != "unknown" else None,
+                        ),
+                    )
+                    await stream_db.commit()
+                except Exception as e:
+                    logger.warning(
+                        "stream search_usage tracking failed for user %s: %s — "
+                        "search ran, counter not incremented (fail-open)",
+                        user.id, e,
+                    )
+
+            for feature_name, hook in feature_hooks.items():
+                state = entitlement_state(
+                request.app.state.remote_configs, user.effective_tier,
+                feature_name, _app(request))
+                if feature_name in hook_results:
+                    await hook.after_llm(user, body, final_response, hook_results[feature_name], state, app_id=app_id)
 
     async def event_stream():
         final_response = None
@@ -6143,12 +6225,38 @@ async def _handle_stream(
             yield f"data: {error_data}\n\n"
             return
 
+        except (asyncio.CancelledError, GeneratorExit):
+            # The client went away mid-stream. Starlette cancels this
+            # generator (or closes it), and nothing below ran: no usage row,
+            # so the call was invisible on every dashboard though the
+            # provider had billed its input. Record that it happened, on a
+            # task of its own, because any await here would be cancelled
+            # too. No cost: the adapter never reached its done event, so
+            # there is no usage to price, and a guessed number would sit
+            # beside real ones with nothing to tell them apart.
+            _elapsed = int((time.monotonic() - start) * 1000)
+            logger.info("stream_client_disconnect user=%s elapsed_ms=%d", user.id, _elapsed)
+            _detach(_log_row(None, _elapsed, status="client_disconnect"))
+            raise
+
         finally:
             # Cancel any in-flight upstream read so an abandoned stream
             # (wall-clock timeout, provider error, or client disconnect)
             # doesn't leak the task or hold the upstream connection open.
             if pending is not None and not pending.done():
                 pending.cancel()
+            # The upstream call is over on every road out of here, so the
+            # turn id is no longer in flight. The route wrapper deliberately
+            # leaves a StreamingResponse's id alone ("its turn is still
+            # running"), and before this nothing released it afterwards:
+            # every streamed turn sent with a turn_id read `in_progress`
+            # until the 240s leak valve, so a retry after a stream error was
+            # answered `turn_in_progress` for four minutes. Nothing is
+            # stored, so a resend runs fresh, which is what a cancelled or
+            # failed turn should get (the same rule _run_turn_tracked uses).
+            if _turn_id:
+                from app.services import chat_turns as _ct
+                _ct.abandon(user.id, _turn_id)
 
         elapsed_ms = int((time.monotonic() - start) * 1000)
 
@@ -6183,61 +6291,14 @@ async def _handle_stream(
         if search_state is not None:
             search_state["was_used"] = searches_performed > 0
 
-        async for stream_db in _get_db():
-            await usage_tracker.record_cost(stream_db, user.id, request_cost, tier,
-                                            user=user, app_id=app_id)
-            await usage_tracker.log_usage(
-                stream_db, user.id, body, final_response, elapsed_ms,
-                app_id=app_id, ttft_ms=ttft_ms,
-            )
-
-            if searches_performed > 0:
-                try:
-                    await stream_db.execute(
-                        "UPDATE users SET searches_used = searches_used + ? WHERE id = ?",
-                        (searches_performed, user.id),
-                    )
-                    # Mirror the non-streaming path: bump search_state.used
-                    # so the SSE done event carries the post-increment count.
-                    if (
-                        search_state is not None
-                        and search_state.get("used") is not None
-                    ):
-                        search_state["used"] = (
-                            search_state["used"] + searches_performed
-                        )
-                    import uuid as _uuid
-                    await stream_db.execute(
-                        """INSERT INTO search_usage
-                           (id, user_id, request_timestamp, meeting_id, provider,
-                            model, searches_count, search_cost_usd, app_id)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (
-                            str(_uuid.uuid4()),
-                            user.id,
-                            datetime.now(timezone.utc).isoformat(),
-                            body.get_meta("meeting_id"),
-                            body.provider,
-                            body.model,
-                            searches_performed,
-                            searches_performed * 0.01,
-                            app_id if app_id != "unknown" else None,
-                        ),
-                    )
-                    await stream_db.commit()
-                except Exception as e:
-                    logger.warning(
-                        "stream search_usage tracking failed for user %s: %s — "
-                        "search ran, counter not incremented (fail-open)",
-                        user.id, e,
-                    )
-
-            for feature_name, hook in feature_hooks.items():
-                state = entitlement_state(
-                request.app.state.remote_configs, user.effective_tier,
-                feature_name, _app(request))
-                if feature_name in hook_results:
-                    await hook.after_llm(user, body, final_response, hook_results[feature_name], state, app_id=app_id)
+        # The provider has answered and billed. Everything that records that
+        # runs on a task of its own: a client that disconnects now (it has
+        # the whole text, and nothing makes it wait for `done`) cancels this
+        # generator, and before this the cancel landed inside these awaits,
+        # so a delivered answer could leave no usage row and no charge.
+        # The shield lets this generator be cancelled while the task runs on.
+        await asyncio.shield(_detach(_record_completed(
+            final_response, request_cost, searches_performed, elapsed_ms, ttft_ms)))
 
         if upsell_line:
             # Below-tier upsell rides the stream as a synthetic LAST text
@@ -6296,10 +6357,18 @@ async def _handle_stream(
             from app.services.native_actions import maybe_extract_native_action
 
             async def _meter_native(creq, cresp, cms):
-                await usage_tracker.record_and_log(
-                    stream_db, user=user, tier=tier, app_id=app_id,
-                    request=creq, response=cresp, elapsed_ms=cms,
-                    pricing=pricing)
+                # Its own connection. `stream_db` belongs to the bookkeeping
+                # loop above and is CLOSED by the time this runs (get_db
+                # exits its `async with` when that loop ends), so metering
+                # on it raised "no active connection": the extractor call
+                # went unrecorded and, because the raise lands inside
+                # maybe_extract_native_action's fail-open, the block was
+                # dropped from every streamed done event.
+                async for _native_db in _get_db():
+                    await usage_tracker.record_and_log(
+                        _native_db, user=user, tier=tier, app_id=app_id,
+                        request=creq, response=cresp, elapsed_ms=cms,
+                        pricing=pricing)
 
             _native_action = await maybe_extract_native_action(
                 provider_router, request.app.state.remote_configs,

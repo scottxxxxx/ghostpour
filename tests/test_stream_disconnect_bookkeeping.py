@@ -1,0 +1,225 @@
+"""The token stream's bookkeeping survives the client leaving, and its turn id
+is released when the upstream call ends.
+
+Three defects in `_handle_stream`, each pinned below:
+
+  1. A client that disconnects AFTER the provider finished (it has the whole
+     text; nothing makes it wait for `done`) cancelled the generator inside
+     the post-stream awaits, so a delivered, billed answer could leave no
+     usage row and no allowance charge.
+  2. A client that disconnects MID-stream left no row at all, so abandoned
+     streams were uncountable though the provider had billed their input.
+  3. A streamed turn's turn_id was registered and never released: the route
+     wrapper leaves a StreamingResponse's id alone, and nothing released it
+     afterwards, so a same-id retry read `turn_in_progress` for up to 240s.
+
+The disconnect is driven through the real ASGI app with the ASGI 2.3
+receive/send contract uvicorn 0.34 speaks, which is what makes Starlette
+cancel the generator when `http.disconnect` arrives. TestClient never sends
+a disconnect, so a TestClient-only test could not see 1 or 2.
+"""
+
+import asyncio
+import json
+import sqlite3
+import time
+from unittest.mock import patch
+
+from app.models.chat import ChatResponse
+
+_MODEL = "claude-haiku-4-5-20251001"
+
+
+def _resp(text: str) -> ChatResponse:
+    return ChatResponse(text=text, input_tokens=10, output_tokens=5, model=_MODEL,
+                        provider="anthropic",
+                        usage={"input_tokens": 10, "output_tokens": 5,
+                               "finish_reason": "end_turn"})
+
+
+def _payload(turn_id: str | None = None) -> dict:
+    p = {"provider": "anthropic", "model": _MODEL, "system_prompt": "s",
+         "user_content": "What did Bob say?", "stream": True,
+         "metadata": {"prompt_mode": "PostMeetingChat", "call_type": "query"}}
+    if turn_id:
+        p["turn_id"] = turn_id
+    return p
+
+
+def _drive_and_disconnect(client, headers: dict, payload: dict,
+                          delay: float = 0.0) -> list[dict]:
+    """POST through the ASGI app and send http.disconnect `delay` seconds
+    after the first text frame has gone out. Runs on the TestClient's loop."""
+    async def drive():
+        sent: list[dict] = []
+        first_text = asyncio.Event()
+        state = {"requested": False}
+        raw = json.dumps(payload).encode()
+
+        async def receive():
+            if not state["requested"]:
+                state["requested"] = True
+                return {"type": "http.request", "body": raw, "more_body": False}
+            await first_text.wait()
+            await asyncio.sleep(delay)
+            return {"type": "http.disconnect"}
+
+        async def send(msg):
+            sent.append(msg)
+            if msg["type"] == "http.response.body" and b'"type": "text"' in msg.get("body", b""):
+                first_text.set()
+
+        hdrs = [(b"content-type", b"application/json"), (b"host", b"testserver")]
+        hdrs += [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+        scope = {
+            "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1", "method": "POST", "scheme": "http",
+            "path": "/v1/chat", "raw_path": b"/v1/chat", "query_string": b"",
+            "root_path": "", "headers": hdrs,
+            "client": ("127.0.0.1", 50000), "server": ("testserver", 80),
+        }
+        await client.app(scope, receive, send)
+        return sent
+
+    return client.portal.call(drive)
+
+
+def _rows(db_path: str) -> list[tuple]:
+    conn = sqlite3.connect(db_path)
+    try:
+        return conn.execute(
+            "SELECT call_type, status, estimated_cost_usd FROM usage_log "
+            "ORDER BY request_timestamp").fetchall()
+    finally:
+        conn.close()
+
+
+def _monthly_used(db_path: str, user_id: str) -> float:
+    conn = sqlite3.connect(db_path)
+    try:
+        return conn.execute("SELECT monthly_used_usd FROM users WHERE id = ?",
+                            (user_id,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _wait_for(pred, seconds: float = 5.0):
+    """Bookkeeping now runs on a detached task; give it a moment."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = pred()
+        if value:
+            return value
+        time.sleep(0.05)
+    return pred()
+
+
+def test_disconnect_after_the_answer_still_meters_and_logs_it(
+        client_with_cq, free_user, tmp_db_path):
+    """Defect 1. The disconnect comes 0.3s after the text, by which time the
+    done event has been read, and record_cost is slowed to 1.5s so the
+    cancel lands inside the bookkeeping, where it used to kill it."""
+    from app.services.usage_tracker import UsageTracker
+
+    original = UsageTracker.record_cost
+
+    async def slow_record_cost(self, *a, **k):
+        await asyncio.sleep(1.5)
+        return await original(self, *a, **k)
+
+    async def fake_stream(_body):
+        yield {"type": "text", "text": "Bob said ship it.", "done": False}
+        yield {"type": "text", "text": "", "done": True, "response": _resp("Bob said ship it.")}
+
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: fake_stream(b)), \
+            patch.object(UsageTracker, "record_cost", slow_record_cost):
+        sent = _drive_and_disconnect(client_with_cq, free_user["headers"], _payload(),
+                                     delay=0.3)
+        assert any(b"Bob said ship it." in m.get("body", b"") for m in sent)
+        rows = _wait_for(lambda: [r for r in _rows(tmp_db_path) if r[0] == "query"])
+        used = _wait_for(lambda: _monthly_used(tmp_db_path, "test-free-user") > 0)
+
+    assert rows == [("query", "success", 0.001)], rows
+    assert used, "the delivered answer's cost never reached the allowance meter"
+
+
+def test_disconnect_mid_stream_leaves_a_client_disconnect_row(
+        client_with_cq, free_user, tmp_db_path):
+    """Defect 2. The upstream is still generating when the client leaves."""
+    async def slow_stream(_body):
+        yield {"type": "text", "text": "Bob said", "done": False}
+        await asyncio.sleep(30)
+        yield {"type": "text", "text": "", "done": True, "response": _resp("Bob said")}
+
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: slow_stream(b)):
+        t0 = time.monotonic()
+        _drive_and_disconnect(client_with_cq, free_user["headers"], _payload())
+        elapsed = time.monotonic() - t0
+        rows = _wait_for(lambda: [r for r in _rows(tmp_db_path) if r[0] == "query"])
+
+    assert elapsed < 20, "the request should end at the disconnect, not wait out the upstream"
+    assert rows == [("query", "client_disconnect", None)], rows
+
+
+def test_a_disconnected_stream_releases_its_turn_id(client_with_cq, free_user):
+    """Defect 3 on the disconnect road."""
+    from app.services import chat_turns
+
+    async def slow_stream(_body):
+        yield {"type": "text", "text": "Bob said", "done": False}
+        await asyncio.sleep(30)
+        yield {"type": "text", "text": "", "done": True, "response": _resp("Bob said")}
+
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: slow_stream(b)):
+        _drive_and_disconnect(client_with_cq, free_user["headers"], _payload("turn-disc-1"))
+    assert chat_turns.running_info("test-free-user", "turn-disc-1") is None
+
+
+def test_a_completed_stream_releases_its_turn_id(client_with_cq, free_user):
+    """Defect 3 on the success road: a resend of the same id is not told
+    `turn_in_progress` once the stream has ended."""
+    from app.services import chat_turns
+
+    async def fake_stream(_body):
+        yield {"type": "text", "text": "done", "done": False}
+        yield {"type": "text", "text": "", "done": True, "response": _resp("done")}
+
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: fake_stream(b)):
+        r = client_with_cq.post("/v1/chat", headers=free_user["headers"],
+                                json=_payload("turn-ok-1"))
+    assert r.status_code == 200 and '"type": "done"' in r.text
+    assert chat_turns.running_info("test-free-user", "turn-ok-1") is None
+
+
+def test_a_failed_stream_releases_its_turn_id_so_a_retry_runs(client_with_cq, free_user):
+    """Defect 3 on the error road, the one a retry button actually meets."""
+    from fastapi import HTTPException
+
+    from app.services import chat_turns
+
+    async def failing_stream(_body):
+        raise HTTPException(status_code=502, detail={"code": "provider_error",
+                                                     "message": "anthropic stream: boom"})
+        yield  # pragma: no cover
+
+    async def ok_stream(_body):
+        yield {"type": "text", "text": "second try", "done": False}
+        yield {"type": "text", "text": "", "done": True, "response": _resp("second try")}
+
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: failing_stream(b)):
+        r1 = client_with_cq.post("/v1/chat", headers=free_user["headers"],
+                                 json=_payload("turn-err-1"))
+    assert '"type": "error"' in r1.text
+    assert chat_turns.running_info("test-free-user", "turn-err-1") is None
+
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: ok_stream(b)):
+        r2 = client_with_cq.post("/v1/chat", headers=free_user["headers"],
+                                 json=_payload("turn-err-1"))
+    assert "second try" in r2.text, r2.text[:300]
+    assert "turn_in_progress" not in r2.text
