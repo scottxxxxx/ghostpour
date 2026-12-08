@@ -27,8 +27,11 @@ Every figure says where it came from:
 Attribution of a product to an app: the app's own `entitlement_products`
 in apps.yml; then the plan products in tiers.yml and the unlock products in
 unlocks.yml, which are the default app's; `app_purchases` rows carry their
-app. Anything else lands in `unattributed`, listed by product id, so money
-is never silently dropped or assigned by guess.
+app. A product none of those name goes to the app whose apps.yml bundle id
+it starts with: the full bundle id, or its vendor prefix (com.shouldersurf)
+when only that one app uses it, so a shared com.weirtech places nothing.
+Anything else lands in `unattributed`, listed by product id, so money is
+never silently dropped or assigned by guess.
 """
 from __future__ import annotations
 
@@ -61,6 +64,60 @@ def product_app_map(reg: dict, default_app: str, tier_products: set[str],
             for pid in table:
                 out[str(pid)] = app_id
     return out
+
+
+def bundle_prefixes(reg: dict) -> list[tuple[str, str]]:
+    """[(prefix, app id)] from apps.yml bundle ids, longest prefix first.
+
+    Each app's full bundle id is a prefix of its own products. Its vendor
+    prefix (the first two labels, "com.shouldersurf") counts only when no
+    other app shares it, so com.weirtech, which several apps use, never
+    places a product on its own.
+    """
+    full: dict[str, str] = {}
+    vendors: dict[str, set[str]] = {}
+    for app_id, entry in ((reg or {}).get("apps") or {}).items():
+        bid = str((entry or {}).get("bundle_id") or "").strip().lower()
+        if not bid:
+            continue
+        full[bid] = app_id
+        parts = bid.split(".")
+        if len(parts) >= 3:
+            vendors.setdefault(".".join(parts[:2]), set()).add(app_id)
+    pairs = dict(full)
+    for vendor, apps in vendors.items():
+        if len(apps) == 1 and vendor not in pairs:
+            pairs[vendor] = next(iter(apps))
+    return sorted(pairs.items(), key=lambda kv: -len(kv[0]))
+
+
+class ProductApps(dict):
+    """{product id: app id} that falls back to the bundle prefix.
+
+    The explicit map (registry entitlement products, tier and unlock
+    products) wins. A product id it does not name goes to the app whose
+    bundle prefix it starts with; anything still unmatched is None.
+    """
+
+    def __init__(self, explicit: dict[str, str], prefixes: list[tuple[str, str]]):
+        super().__init__(explicit)
+        self._prefixes = prefixes
+
+    def get(self, key, default=None):  # type: ignore[override]
+        if key in self:
+            return self[key]
+        pid = str(key or "").lower()
+        for prefix, app_id in self._prefixes:
+            if pid.startswith(prefix + "."):
+                return app_id
+        return default
+
+
+def attribute_products(reg: dict, default_app: str, tier_products: set[str],
+                       unlock_products: set[str]) -> ProductApps:
+    """The map every admin view uses: registry first, then bundle prefix."""
+    return ProductApps(product_app_map(reg, default_app, tier_products, unlock_products),
+                       bundle_prefixes(reg))
 
 
 def _add(bucket: dict, currency: str | None, amount: float) -> None:
@@ -181,13 +238,13 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
         + s_where, (PRODUCTION, *s_params)) as cur:
         async for r in cur:
             if product_apps.get(r[0] or ""):
-                recorded.add(product_apps[r[0]])
+                recorded.add(product_apps.get(r[0] or ""))
     async with db.execute(
         "SELECT DISTINCT product_id FROM purchases WHERE environment = ? AND price_paid > 0" + p_where,
         (PRODUCTION, *p_params)) as cur:
         async for r in cur:
             if product_apps.get(r[0] or ""):
-                recorded.add(product_apps[r[0]])
+                recorded.add(product_apps.get(r[0] or ""))
     async with db.execute(
         "SELECT DISTINCT app_id FROM app_purchases WHERE environment = ? AND price_milli > 0" + a_where,
         (PRODUCTION, *a_params)) as cur:

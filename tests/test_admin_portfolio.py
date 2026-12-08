@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.services.admin_portfolio import product_app_map, window_start
+from app.services.admin_portfolio import attribute_products, product_app_map, window_start
 from tests.conftest import _insert_user
 
 ADMIN = {"X-Admin-Key": "test-admin-key"}
@@ -31,6 +31,42 @@ def test_window_is_n_dates_and_products_map_from_the_configs():
     reg = {"apps": {"a": {}, "b": {"entitlement_products": {"b.sub": "paid"}}}}
     m = product_app_map(reg, "a", {"a.plus"}, {"a.unlock"})
     assert m == {"a.plus": "a", "a.unlock": "a", "b.sub": "b"}
+
+
+def test_a_product_the_configs_do_not_name_goes_to_its_bundle_prefix():
+    reg = {"apps": {
+        "ss": {"bundle_id": "com.shouldersurf.ShoulderSurf"},
+        "tr": {"bundle_id": "com.weirtech.techrehearsal", "entitlement_products": {"x.sub": "paid"}},
+        "n4": {"bundle_id": "com.weirtech.n400helper"},
+        "web": {}}}
+    m = attribute_products(reg, "ss", {"com.weirtech.n400helper.plan"}, set())
+    assert m.get("com.shouldersurf.sub.plus.monthly") == "ss", "a vendor prefix only one app uses"
+    assert m.get("COM.ShoulderSurf.sub.x") == "ss", "bundle ids are not case sensitive"
+    assert m.get("com.weirtech.techrehearsal.sub.monthly") == "tr", "the full bundle id"
+    assert m.get("com.weirtech.n400helper.plan") == "ss", "the configs win over the prefix"
+    assert m.get("com.weirtech.other.sub") is None, "com.weirtech is shared, so it places nothing"
+    assert m.get("com.shouldersurfer.sub") is None, "a prefix matches whole labels only"
+    assert m.get("x.sub") == "tr" and m.get("") is None and m.get("nothing") is None
+
+
+def test_an_unconfigured_shouldersurf_product_is_shouldersurfs_money(seeded, tmp_db_path):
+    conn = sqlite3.connect(tmp_db_path)
+    ts = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        "INSERT INTO subscription_events (id, user_id, event_type, product_id, transaction_id,"
+        " environment, source, effective_at, recorded_at, price_paid, currency)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("e-pfx", "p-ss", "renewed", "com.shouldersurf.sub.plus.monthly", "t-pfx", "Production",
+         "assn", ts, ts, 39.0, "PLN"))
+    conn.commit()
+    conn.close()
+    body = _get(seeded)
+    ss = _app(body, "shouldersurf")
+    assert ss["money_in"]["subscriptions"] == {"USD": 9.99, "PLN": 39.0}
+    assert ss["margin_usd"] is None, "PLN is not converted, so no margin"
+    assert [u["product_id"] for u in body["unattributed"]] == ["com.nobody.configured"]
+    cell = next(r for r in body["matrix"]["rows"] if r["app"] == "shouldersurf")["cells"]["apple"]
+    assert cell["money_in"].get("PLN") == 39.0, "the matrix uses the same attribution"
 
 
 def _seed(db_path: str) -> None:

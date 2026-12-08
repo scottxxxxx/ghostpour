@@ -6367,7 +6367,7 @@ async def admin_portfolio(
     _verify_admin(request, x_admin_key)
     from app.routers.config import load_apps
     from app.services import unlocks as _unlocks
-    from app.services.admin_portfolio import portfolio, product_app_map
+    from app.services.admin_portfolio import attribute_products, portfolio
     from app.services.admin_stores import parse_store_filter
 
     reg = load_apps()
@@ -6375,7 +6375,7 @@ async def admin_portfolio(
     tier_products: set[str] = set()
     for t in request.app.state.tier_config.tiers.values():
         tier_products.update(v for v in t.all_product_ids.values() if v)
-    product_apps = product_app_map(reg, default_app, tier_products, set(_unlocks.products()))
+    product_apps = attribute_products(reg, default_app, tier_products, set(_unlocks.products()))
     from app.services.admin_portfolio import store_matrix
     from app.services.admin_stores import registry_stores
     body = await portfolio(db, days=days, apps_filter=_apps_from_filter(app),
@@ -6405,7 +6405,7 @@ async def admin_digest(
     from app.routers.config import load_apps
     from app.services import unlocks as _unlocks
     from app.services.admin_digest import digest
-    from app.services.admin_portfolio import product_app_map
+    from app.services.admin_portfolio import attribute_products
 
     parsed = None
     if since:
@@ -6420,7 +6420,7 @@ async def admin_digest(
     tier_products: set[str] = set()
     for t in request.app.state.tier_config.tiers.values():
         tier_products.update(v for v in t.all_product_ids.values() if v)
-    product_apps = product_app_map(reg, default_app, tier_products, set(_unlocks.products()))
+    product_apps = attribute_products(reg, default_app, tier_products, set(_unlocks.products()))
     labels = {k: (v or {}).get("label") or k for k, v in (reg.get("apps") or {}).items()}
     return await digest(db, now=datetime.now(timezone.utc), since=parsed,
                         apps_filter=_apps_from_filter(app), product_apps=product_apps, labels=labels)
