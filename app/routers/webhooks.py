@@ -4818,8 +4818,11 @@ async def telemetry_help_tour(
 
     def _where(since_days: int, prefix: str = "", user_col: str | None = "user_id",
                dims: bool = True) -> tuple[str, list[object]]:
-        clauses = [f"{prefix}received_at >= datetime('now', ?)"]
-        params: list[object] = [f"-{since_days} days"]
+        # N dates, today and the N - 1 before it, like every other window
+        # the period select drives (QA D3), so the totals match the daily
+        # series daily_series() draws.
+        clauses = [f"{prefix}received_at >= date('now', ?)"]
+        params: list[object] = [_since_days(since_days)]
         if _apps:
             clauses.append(f"{prefix}app_id IN ({', '.join('?' * len(_apps))})")
             params.extend(_apps)
@@ -4839,7 +4842,7 @@ async def telemetry_help_tour(
 
     now = datetime.now(timezone.utc)
     reach_days = min(days, hts.REACH_MAX_DAYS)
-    reach_since = now - timedelta(days=reach_days)
+    reach_since = _window_start(now, reach_days)
 
     where, params = _where(days)
     views: dict[str, list[tuple[str, dict]]] = {"help_viewed": [], "tour_viewed": []}
@@ -5209,18 +5212,18 @@ async def email_stats(
     cursor = await db.execute(
         '''SELECT event_type, COUNT(*) as count
            FROM email_events
-           WHERE received_at >= datetime('now', ?)
+           WHERE received_at >= date('now', ?)
            GROUP BY event_type
            ORDER BY count DESC''',
-        (f'-{days} days',),
+        (_since_days(days),),
     )
     by_type = {r['event_type']: r['count'] for r in await cursor.fetchall()}
 
     cursor = await db.execute(
         '''SELECT COUNT(*) as count, MIN(received_at) as oldest, MAX(received_at) as newest
            FROM email_events
-           WHERE received_at >= datetime('now', ?)''',
-        (f'-{days} days',),
+           WHERE received_at >= date('now', ?)''',
+        (_since_days(days),),
     )
     activity = (await cursor.fetchone()) or {}
 
@@ -5239,16 +5242,16 @@ async def email_stats(
         '''SELECT COUNT(*) as c FROM email_events
            WHERE event_type = 'email.bounced'
              AND bounce_type = 'hard'
-             AND received_at >= datetime('now', ?)''',
-        (f'-{days} days',),
+             AND received_at >= date('now', ?)''',
+        (_since_days(days),),
     )
     hard_bounces = (await cursor.fetchone())['c']
 
     cursor = await db.execute(
         '''SELECT COUNT(*) as c FROM email_events
            WHERE event_type = 'email.complained'
-             AND received_at >= datetime('now', ?)''',
-        (f'-{days} days',),
+             AND received_at >= date('now', ?)''',
+        (_since_days(days),),
     )
     complaints = (await cursor.fetchone())['c']
 
@@ -5301,7 +5304,7 @@ async def email_events_list(
     _verify_admin(request, x_admin_key)
 
     where = ['received_at >= datetime(\'now\', ?)']
-    params: list = [f'-{days} days']
+    params: list = [_since_days(days)]
     if event_type:
         where.append('event_type = ?')
         params.append(event_type)

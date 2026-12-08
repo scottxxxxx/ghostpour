@@ -160,11 +160,18 @@ def test_a_judgment_with_no_facts_has_no_mark_rate(with_marks):
 
 
 def test_each_judgment_carries_a_trend_aligned_to_the_buckets(with_marks):
+    from datetime import datetime, timezone
+    before = datetime.now(timezone.utc)
     d = with_marks.get(URL, params={"days": 3, "bucket": "hour"}, headers=ADMIN).json()
+    after = datetime.now(timezone.utc)
     assert d["bucket"] == "hour"
     keys = [b["bucket"] for b in d["buckets"]]
-    # Three dates (QA D3): two full days of hours plus today's so far.
-    assert len(keys) >= 2 * 24 + 1 and all(len(k) == 19 for k in keys)
+    # Three dates (QA D3): two full days of hours, then today's hours up to
+    # and including the current one. Computed from the clock on both sides
+    # of the request, so the test holds at any hour, including across one.
+    expected = {2 * 24 + t.hour + 1 for t in (before, after)}
+    assert len(keys) in expected, (len(keys), expected)
+    assert keys[0].endswith("T00:00:00") and all(len(k) == 19 for k in keys)
     for j in d["by_judgment"]:
         t = j["trend"]
         assert set(t) == {"n", "p50", "p95", "failed", "turns_with_a_mark"}

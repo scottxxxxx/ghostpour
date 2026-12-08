@@ -81,3 +81,48 @@ def test_daily_series_has_one_bucket_per_date(client, boundary_rows):
     assert len(body["buckets"]) == 7, [b.get("t") or b for b in body["buckets"]][:10]
     start = _window_start(boundary_rows, 7)
     assert body["window"]["from"].startswith(start.date().isoformat())
+
+
+# QA round 3: Email stats/events and Help and learning used rolling
+# `datetime('now', '-N days')` windows, N full days back from now, which
+# reach into an (N+1)th date. They now start at the same first midnight.
+
+def _boundary_times():
+    now = datetime.now(timezone.utc)
+    today0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return (max(today0, now - timedelta(seconds=30)), today0 - timedelta(minutes=1))
+
+
+def test_email_stats_and_events_cover_n_dates(client, tmp_db_path):
+    inside, outside = _boundary_times()
+    conn = sqlite3.connect(tmp_db_path)
+    for ts in (inside, outside):
+        conn.execute("INSERT INTO email_events (id, event_type, recipient, payload, received_at)"
+                     " VALUES (?,?,?,?,?)", (str(uuid.uuid4()), "delivered", "a@test.com", "{}",
+                                             ts.isoformat()))
+    conn.commit()
+    conn.close()
+    ev = client.get("/webhooks/admin/email/events?days=1", headers=ADMIN)
+    assert ev.status_code == 200, ev.text
+    assert ev.json()["total"] == 1
+    st = client.get("/webhooks/admin/email/stats?days=1", headers=ADMIN)
+    assert st.status_code == 200, st.text
+    assert '"delivered": 1' in st.text.replace("'", '"') or st.json().get("by_type", {}).get("delivered") == 1, st.text
+
+
+_HELP = ('{"duration_ms": 1000, "entry": "settings", "searched": false, "asked": false,'
+         ' "whats_new_opened": false, "articles": [], "searches": []}')
+
+
+def test_help_tour_counts_n_dates(client, tmp_db_path):
+    inside, outside = _boundary_times()
+    conn = sqlite3.connect(tmp_db_path)
+    for ts in (inside, outside):
+        conn.execute("INSERT INTO help_tour_events (id, event_type, device_id, received_at, payload)"
+                     " VALUES (?,?,?,?,?)", (str(uuid.uuid4()), "help_viewed", "dev-1",
+                                             ts.isoformat(), _HELP))
+    conn.commit()
+    conn.close()
+    r = client.get("/webhooks/admin/telemetry/help-tour?days=1", headers=ADMIN)
+    assert r.status_code == 200, r.text
+    assert r.json()["help"]["views"] == 1
