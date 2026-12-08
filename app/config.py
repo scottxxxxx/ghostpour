@@ -64,6 +64,19 @@ class Settings(BaseSettings):
     google_play_rtdn_audience: str = ""          # the push subscription's audience
     google_play_rtdn_service_account: str = ""   # the push subscription's service account email
 
+    # Amazon Appstore, Fire TV and Fire tablets (app/services/stores/amazon.py).
+    # DARK by default: with no shared secret the verify and notification
+    # endpoints answer 503 store_disabled. The secret is the Developer
+    # Console's Shared Key; it travels in the RVS URL path, so it is never
+    # logged. Sandbox points RVS at Amazon's cloud sandbox.
+    amazon_rvs_shared_secret: str = ""
+    amazon_rvs_sandbox: bool = False
+    # Real-Time Notifications arrive over SNS. Only these topic ARNs are
+    # accepted (comma-joined); empty keeps the notification endpoint
+    # disabled, because a valid SNS signature only proves AWS sent it, not
+    # that it came from OUR topic.
+    amazon_rtn_topic_arns: str = ""
+
     # App Store CONNECT API key — for minting subscription offer codes.
     # DISTINCT from the App Store Server API key above: that one is an In-App
     # Purchase key (signs storekit Server API calls); minting offer codes is the
