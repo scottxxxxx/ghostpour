@@ -6530,7 +6530,8 @@ async def admin_digest(
     for t in request.app.state.tier_config.tiers.values():
         tier_products.update(v for v in t.all_product_ids.values() if v)
     product_apps = attribute_products(reg, default_app, tier_products, set(_unlocks.products()))
-    labels = {k: (v or {}).get("label") or k for k, v in (reg.get("apps") or {}).items()}
+    labels = {k: (v or {}).get("display_name") or (v or {}).get("label") or k
+              for k, v in (reg.get("apps") or {}).items()}
     return await digest(db, now=datetime.now(timezone.utc), since=parsed,
                         apps_filter=_apps_from_filter(app), product_apps=product_apps, labels=labels)
 

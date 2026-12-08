@@ -180,7 +180,7 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
         if app_id not in rows:
             entry = ((reg or {}).get("apps") or {}).get(app_id) or {}
             rows[app_id] = {
-                "app": app_id, "label": entry.get("label") or app_id,
+                "app": app_id, "label": entry.get("display_name") or entry.get("label") or app_id,
                 "ai_cost_usd": 0.0, "ai_cost_prior_usd": 0.0, "calls": 0, "callers": 0,
                 "money_in": {"subscriptions": {}, "unlocks": {}, "app_purchases": {}, "total": {}},
                 "daily": {d: {"cost_usd": 0.0, "money_in_usd": 0.0} for d in day_keys},

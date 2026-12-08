@@ -230,7 +230,7 @@ def _render(payload):
 const els = {};
 const document = {getElementById: id => els[id] || (els[id] = {innerHTML: '', textContent: ''})};
 function storeLabel(id) { return id === 'apple' ? 'Apple' : id; }
-""" + "".join(_extract(n) + "\n" for n in ("esc", "_pfMoney", "_pfOther", "_pfSpark", "_pfCurList", "_pfMargin", "_pfBars", "_pfMatrixHtml", "renderPortfolio")) + r"""
+""" + "".join(_extract(n) + "\n" for n in ("esc", "_pfMoney", "_pfTrend", "_pfOther", "_pfSpark", "_pfCurList", "_pfMargin", "_pfBars", "_pfMatrixHtml", "renderPortfolio")) + r"""
 renderPortfolio(""" + json.dumps(payload) + r""");
 const h = els['pf-grid'].innerHTML;
 console.log(JSON.stringify({h, sub: els['pf-sub'].textContent, foot: els['pf-foot'].innerHTML, mx: (els['pf-matrix'] || {}).innerHTML || ''}));
