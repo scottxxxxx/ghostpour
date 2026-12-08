@@ -733,13 +733,16 @@ def test_dashboard_with_only_onboarding_data_has_no_activity(client):
                                          ("os_version", "os_version"),
                                          ("device_model", "device_model")])
 def test_dashboard_telemetry_filters(client, field, param):
-    assert _post(client, _help_event(**{field: "keep-me"})).status_code == 204
-    assert _post(client, _help_event(**{field: "other"})).status_code == 204
-    assert _post(client, _tour_event(**{field: "other"})).status_code == 204
-    assert _post(client, _envelope("app_start", **{field: "keep-me"})).status_code == 204
-    assert _post(client, _envelope("app_start", **{field: "other"})).status_code == 204
-    d = _dashboard(client, f"days=30&{param}=keep-me")
-    assert d["filters"][field] == "keep-me"
+    # app_version must look like a version since 2026-12-08 (ping refuses
+    # anything else), so its sentinels are versions.
+    keep, other = ("9.9.1", "9.9.2") if field == "app_version" else ("keep-me", "other")
+    assert _post(client, _help_event(**{field: keep})).status_code == 204
+    assert _post(client, _help_event(**{field: other})).status_code == 204
+    assert _post(client, _tour_event(**{field: other})).status_code == 204
+    assert _post(client, _envelope("app_start", **{field: keep})).status_code == 204
+    assert _post(client, _envelope("app_start", **{field: other})).status_code == 204
+    d = _dashboard(client, f"days=30&{param}={keep}")
+    assert d["filters"][field] == keep
     assert d["help"]["views"] == 1 and d["tour"]["views"] == 0
     assert d["reach"]["active_devices"] == 2  # the Help device and one app_start
 

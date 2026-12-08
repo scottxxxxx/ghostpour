@@ -108,15 +108,107 @@ def _markup_templates():
     one's ${...}: `${ok ? `${r.currency} ${r.price}` : 'free'}` renders the
     inner template into the outer markup though its own text has no tag
     (QA round 3, the purchases table's price cell)."""
-    tpls = scan(_src())
+    src = _src()
+    tpls = scan(src)
     by_id = {t["id"]: t for t in tpls}
+    tagged = {t["id"] for t in tpls if re.search(r"<[a-zA-Z/]", t["static"])}
+    # A template whose nested template carries the tag is markup too: in
+    # `${u.app_version}${b ? ` <span>...</span>` : ''}` the outer text has no
+    # tag of its own (QA round 3: an unauthenticated ping's app_version ran
+    # on the Users tab through exactly this shape).
+    for t in tpls:
+        if t["id"] in tagged:
+            p = by_id.get(t["parent"])
+            while p is not None:
+                tagged.add(p["id"])
+                p = by_id.get(p["parent"])
     def markup(t):
         while t is not None:
-            if re.search(r"<[a-zA-Z/]", t["static"]):
+            if t["id"] in tagged:
                 return True
             t = by_id.get(t["parent"])
         return False
-    return [t for t in tpls if markup(t)]
+    helpers = _markup_helpers(src, by_id)
+    return [t for t in tpls if markup(t) or _helper_arg(src, t["id"], helpers)]
+
+
+_HELPER = re.compile(r"(?:const|let) (\w+) = \(?([\w\s,=']*)\)? =>\s*`")
+
+
+def _markup_helpers(src, by_id):
+    """Local arrow helpers (`const card = (label, value) => `<div>${value}</div>``)
+    that put a parameter into markup unescaped. What their callers pass is
+    markup, so their arguments are checked like markup interpolations."""
+    out = {}
+    for m in _HELPER.finditer(src):
+        params = [p.split("=")[0].strip() for p in m.group(2).split(",") if p.strip()]
+        t = by_id.get(m.end() - 1)
+        if t is None:
+            continue
+        family = [t] + [x for x in by_id.values() if x["parent"] == t["id"]]
+        if not any(re.search(r"<[a-zA-Z/]", x["static"]) for x in family):
+            continue
+        raw = {b.strip() for x in family for _, e in x["interps"] for b in _branches(e)}
+        idx = {i for i, p in enumerate(params) if p in raw}
+        if idx:
+            out.setdefault(m.group(1), set()).update(idx)
+    return out
+
+
+def _helper_arg(src, pos, helpers):
+    """True when the template at `pos` is an argument of a call to one of
+    `helpers`: walk back to the innermost unclosed `(` and read its name."""
+    depth = 0
+    for i in range(pos - 1, max(pos - 600, 0), -1):
+        c = src[i]
+        if c == ")":
+            depth += 1
+        elif c == "(":
+            if depth == 0:
+                name = re.search(r"(\w+)\s*$", src[max(i - 40, 0):i])
+                return bool(name and name.group(1) in helpers)
+            depth -= 1
+        elif c in ";{}" and depth == 0:
+            return False
+    return False
+
+
+def test_local_markup_helpers_get_escaped_arguments():
+    """A bare member read passed straight to a local markup helper
+    (`card('Plan', r.tier)`) reaches markup like `${r.tier}` would."""
+    src = _src()
+    by_id = {t["id"]: t for t in scan(src)}
+    helpers = _markup_helpers(src, by_id)
+    assert {"card", "stat", "kv"} <= set(helpers), helpers
+    bad = []
+    for name in helpers:
+        for m in re.finditer(r"\b" + name + r"\(", src):
+            depth, j, args, cur = 0, m.end(), [], ""
+            while j < len(src):
+                c = src[j]
+                if c in "([{`'\"":
+                    if c in "`'\"":
+                        k = src.index(c, j + 1) if c != "`" else j + 1
+                        if c == "`":
+                            d = 0
+                            while not (src[k] == "`" and d == 0):
+                                d += src[k] == "{"; d -= src[k] == "}"; k += 1
+                        cur += src[j:k + 1]; j = k + 1; continue
+                    depth += 1
+                elif c in ")]}":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                if c == "," and depth == 0:
+                    args.append(cur); cur = ""
+                else:
+                    cur += c
+                j += 1
+            args.append(cur)
+            for i, a in enumerate(args):
+                if i in helpers[name] and any(_MEMBER.match(b) and not _MARKUP_FIELDS.match(b) for b in _branches(a.strip())):
+                    bad.append(f"line {src.count(chr(10), 0, m.start()) + 1}: {name}({a.strip()})")
+    assert not bad, "member reads passed raw to a local markup helper:\n" + "\n".join(bad[:40])
 
 
 def _branches(expr):
