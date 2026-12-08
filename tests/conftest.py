@@ -21,6 +21,54 @@ from app.models.chat import ChatResponse
 
 
 # ---------------------------------------------------------------------------
+# Process isolation
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _isolate_environ_and_settings():
+    """Every test starts and ends with the same os.environ and cold caches.
+
+    QA (2026-12-08): get_settings() runs _ensure_secrets_in_env, which
+    WRITES each Secret Manager value into os.environ for any empty mapped
+    var. A test that patched get_secret to answer every name therefore left
+    ~22 CZ_* keys set for the rest of the run (and the admin key-update and
+    SM fill-in tests leaked one each), so later tests saw dark stores as
+    configured. #1321 went red in CI on exactly that. Restored here after
+    each test, with the settings and secret caches cleared both ways so a
+    cached Settings built from leaked env cannot outlive it either."""
+    from app.config import get_settings
+    from app.secrets import get_secret
+
+    def snapshot():
+        # pytest rewrites PYTEST_CURRENT_TEST between setup and teardown;
+        # counting that as a change cleared the caches after EVERY test and
+        # made each next get_settings() pay a cold Secret Manager pass
+        # (about 3 s here), which tripled the run time.
+        return {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
+
+    # The Settings every test should start from. Built here when the cache
+    # is empty, so that "the test left a different Settings cached" is an
+    # identity check rather than a guess from cache_info (cache_clear resets
+    # its counters, so a test that clears and rebuilds can look unchanged).
+    baseline = get_settings()
+    saved = snapshot()
+    yield
+    env_changed = snapshot() != saved
+    if env_changed:
+        current = os.environ.get("PYTEST_CURRENT_TEST")
+        os.environ.clear()
+        os.environ.update(saved)
+        if current is not None:
+            os.environ["PYTEST_CURRENT_TEST"] = current
+        get_secret.cache_clear()
+    # Teardown runs AFTER monkeypatch has restored env (QA r6 on #1348), so
+    # env alone cannot say whether a Settings built from patched env is
+    # still cached. Clear whenever the cached object is not the baseline.
+    if env_changed or get_settings.cache_info().currsize == 0 or get_settings() is not baseline:
+        get_settings.cache_clear()
+
+
+# ---------------------------------------------------------------------------
 # App + DB fixtures
 # ---------------------------------------------------------------------------
 
