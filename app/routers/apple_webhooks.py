@@ -223,6 +223,18 @@ _ORDERING_TYPES = ("SUBSCRIBED", "DID_RENEW", "EXPIRED", "GRACE_PERIOD_EXPIRED",
                    "REVOKE", "REFUND")
 
 
+def _moves_plan(notification_type: str, subtype: str | None) -> bool:
+    """True for a notification that moves the plan, so an older one is stale
+    behind it. A DID_CHANGE_RENEWAL_PREF UPGRADE moves the plan now (#1277:
+    Apple bills the higher plan immediately), so a Plus DID_RENEW retried
+    after a Pro upgrade must not put the subscriber back on Plus, the shape
+    of the 2026-12-03 case. A DOWNGRADE or crossgrade waits for the next
+    renewal and never blocks."""
+    if notification_type in _ORDERING_TYPES:
+        return True
+    return notification_type == "DID_CHANGE_RENEWAL_PREF" and subtype == "UPGRADE"
+
+
 def _signed_ms(notification: dict) -> int | None:
     try:
         v = notification.get("signedDate")
@@ -262,7 +274,8 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
     if otid and signed is not None:
         newest = await (await db.execute(
             "SELECT MAX(signed_date_ms) FROM apple_notification_log "
-            "WHERE original_transaction_id = ? AND notification_type IN (%s)"
+            "WHERE original_transaction_id = ? AND (moves_plan = 1 OR "
+            "(moves_plan IS NULL AND notification_type IN (%s)))"
             % ",".join("?" * len(_ORDERING_TYPES)),
             (otid, *_ORDERING_TYPES))).fetchone()
         if newest and newest[0] is not None and signed < newest[0]:
@@ -275,8 +288,9 @@ async def _claim_notification(db: aiosqlite.Connection, request: Request,
         await db.execute(
             "INSERT OR IGNORE INTO apple_notification_log "
             "(notification_uuid, original_transaction_id, notification_type, "
-            " signed_date_ms, received_at) VALUES (?, ?, ?, ?, ?)",
-            (key, otid, ntype, signed, datetime.now(timezone.utc).isoformat()))
+            " signed_date_ms, received_at, moves_plan) VALUES (?, ?, ?, ?, ?, ?)",
+            (key, otid, ntype, signed, datetime.now(timezone.utc).isoformat(),
+             1 if _moves_plan(ntype, notification.get("subtype")) else 0))
         await db.commit()
         request.state.assn_claim = key
     return None

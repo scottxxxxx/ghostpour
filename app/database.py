@@ -1627,6 +1627,11 @@ MIGRATIONS = [
         received_at TEXT NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS idx_apple_notification_log_otid ON apple_notification_log(original_transaction_id, signed_date_ms)",
+    # Whether the logged notification moved the plan, so a renewal preference
+    # UPGRADE (which moves it now) makes an older DID_RENEW stale and a
+    # DOWNGRADE does not. NULL on rows from before this column: the ordering
+    # query falls back to the type list for those.
+    "ALTER TABLE apple_notification_log ADD COLUMN moves_plan INTEGER",
 ]
 
 
