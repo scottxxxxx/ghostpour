@@ -32,7 +32,12 @@ CODE = "token_app_mismatch"
 
 
 def known(app_id: str | None) -> str | None:
-    return app_id if app_id and app_id != "unknown" else None
+    # Folded, so a raw spelling ("N400", " n400") can never compare unequal
+    # to the canonical id it names (QA D4). The middleware already hands
+    # over the normalised header; this covers claims and any other caller.
+    from app.request_context import normalize_app_id
+    norm = normalize_app_id(app_id)
+    return norm if norm != "unknown" else None
 
 
 def mint_claim(app_id: str | None) -> str:
@@ -43,7 +48,11 @@ def mint_claim(app_id: str | None) -> str:
 def refuse_reason(claim: str | None, request_app: str | None) -> str | None:
     """Why this token may not call this app, or None to serve it."""
     req = known(request_app)
-    if req is None or claim is None or claim == req:
+    if req is None or claim is None:
+        return None
+    # A claim minted before normalisation may carry a raw spelling.
+    claim = known(claim) or claim
+    if claim == req:
         return None
     if claim in STRICT_APP_CLAIM_APPS or req in STRICT_APP_CLAIM_APPS:
         return "claim_differs_on_strict_app"

@@ -14,6 +14,7 @@ See: https://developer.apple.com/documentation/appstoreservernotifications
 """
 
 import base64
+import datetime
 import json
 import logging
 from pathlib import Path
@@ -50,16 +51,66 @@ def _b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data)
 
 
-def _verify_x5c_chain(x5c: list[str], bundle_id: str) -> x509.Certificate:
+# Apple's own markers (QA D3, 2026-12-08). Apple's App Store Server Library
+# (signed_data_verifier.py) requires exactly three certificates, this OID on
+# the leaf and the second one on the intermediate, and verifies the chain
+# with OpenSSL, which also refuses an issuer that is not a CA and any
+# certificate outside its validity window. Without them, any end-entity
+# certificate chaining to Apple Root CA G3 could sign "Apple" payloads.
+APPLE_LEAF_OID = x509.ObjectIdentifier("1.2.840.113635.100.6.11.1")
+APPLE_INTERMEDIATE_OID = x509.ObjectIdentifier("1.2.840.113635.100.6.2.1")
+
+
+def _is_ca(cert: x509.Certificate) -> bool:
+    try:
+        return bool(cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca)
+    except x509.ExtensionNotFound:
+        return False
+
+
+def _has_oid(cert: x509.Certificate, oid: x509.ObjectIdentifier) -> bool:
+    try:
+        cert.extensions.get_extension_for_oid(oid)
+        return True
+    except x509.ExtensionNotFound:
+        return False
+
+
+def _effective_time(payload_b64: str) -> datetime.datetime:
+    """When the chain must have been valid: the payload's signedDate, as
+    Apple's library does without online checks, so a transaction a device
+    has held for a year still verifies after its leaf rolled over. The
+    date is under the leaf's own signature, which is checked right after.
+    Now, when the payload names no date."""
+    try:
+        payload = json.loads(_b64url_decode(payload_b64))
+        ms = payload.get("signedDate")
+        if ms is None:
+            ms = payload.get("receiptCreationDate")
+        if ms is not None:
+            return datetime.datetime.fromtimestamp(int(ms) / 1000, tz=datetime.timezone.utc)
+    except Exception:
+        pass
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _verify_x5c_chain(x5c: list[str], bundle_id: str,
+                      at: datetime.datetime | None = None) -> x509.Certificate:
     """Verify the x5c certificate chain and return the leaf certificate.
 
     Validates:
-    - Chain has at least 3 certificates (leaf, intermediate, root)
+    - Chain is exactly 3 certificates (leaf, intermediate, root)
     - Root certificate matches Apple Root CA - G3
     - Each certificate is signed by the next in the chain
+    - Every issuer is a CA (basicConstraints)
+    - The leaf carries Apple's receipt signing OID, the intermediate
+      Apple's intermediate OID
+    - Every certificate was valid at `at` (default now)
     """
     if len(x5c) < 3:
         raise AppleJWSError(f"x5c chain too short: {len(x5c)} certs (need >= 3)")
+    if len(x5c) > 3:
+        raise AppleJWSError(f"x5c chain too long: {len(x5c)} certs (need exactly 3)")
 
     # Parse all certs
     certs = []
@@ -96,6 +147,19 @@ def _verify_x5c_chain(x5c: list[str], bundle_id: str) -> x509.Certificate:
             raise AppleJWSError(f"Certificate chain broken at index {i}")
         except Exception as e:
             raise AppleJWSError(f"Chain verification error at index {i}: {e}")
+
+    for i in range(1, len(certs)):
+        if not _is_ca(certs[i]):
+            raise AppleJWSError(f"Certificate at index {i} is not a CA")
+    if not _has_oid(certs[0], APPLE_LEAF_OID):
+        raise AppleJWSError("Leaf certificate lacks Apple's receipt signing OID")
+    if not _has_oid(certs[1], APPLE_INTERMEDIATE_OID):
+        raise AppleJWSError("Intermediate certificate lacks Apple's intermediate OID")
+
+    when = at or datetime.datetime.now(datetime.timezone.utc)
+    for i, cert in enumerate(certs):
+        if not (cert.not_valid_before_utc <= when <= cert.not_valid_after_utc):
+            raise AppleJWSError(f"Certificate at index {i} was not valid at {when.isoformat()}")
 
     return certs[0]  # leaf
 
@@ -190,7 +254,7 @@ def decode_and_verify_jws(signed_payload: str, bundle_id: str) -> dict:
     header, header_b64, payload_b64, signature_b64 = split_jws(signed_payload)
 
     # Verify certificate chain
-    leaf_cert = _verify_x5c_chain(header["x5c"], bundle_id)
+    leaf_cert = _verify_x5c_chain(header["x5c"], bundle_id, at=_effective_time(payload_b64))
 
     verify_es256_signature(leaf_cert, header_b64, payload_b64, signature_b64)
     return decode_jws_payload(payload_b64)

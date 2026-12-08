@@ -4,6 +4,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 
+import httpx
 from fastapi import HTTPException
 
 from app.models.chat import ChatRequest, ChatResponse
@@ -409,8 +410,9 @@ class AnthropicAdapter(ProviderAdapter):
         sent_at = time.monotonic()
         first_token_at: float | None = None
 
+        upstream = self._post_stream(self.base_url, body, headers)
         try:
-            async for line in self._post_stream(self.base_url, body, headers):
+            async for line in upstream:
                 # Anthropic SSE: "event: <type>" followed by "data: <json>"
                 if line.startswith("data: "):
                     try:
@@ -464,11 +466,36 @@ class AnthropicAdapter(ProviderAdapter):
                         usage = event.get("usage", {})
                         output_tokens = usage.get("output_tokens", output_tokens)
 
+                    elif event_type == "error":
+                        # The stream opened with a 200 and THEN failed. This
+                        # is how Anthropic reports an overload mid-request:
+                        # `overloaded_error`, the streamed twin of a 529.
+                        # It used to fall through every branch above, so the
+                        # stream ended with no text, a done event, and a
+                        # success row: the user got an empty answer and the
+                        # OpenRouter fallback never fired, because from the
+                        # wrapper's side the first event was a healthy one.
+                        raise _stream_error(event.get("error"))
+
+        except HTTPException:
+            raise
+        except httpx.HTTPStatusError as e:
+            # A non-200 at open. _post_stream has already read the body, and
+            # the reason Anthropic gave is in it. The non-streaming path
+            # reports that reason; this one used to say only "Provider
+            # returned 400", which is the difference between "prompt is too
+            # long" and a shrug.
+            raise _status_error(e.response)
         except Exception as e:
             raise HTTPException(
                 status_code=502,
                 detail={"code": "provider_error", "message": f"anthropic stream: {e}"},
             )
+        finally:
+            # Raising out of the loop above leaves `upstream` suspended
+            # inside `client.stream(...)`, holding the connection until the
+            # garbage collector finalizes it. Close it now.
+            await upstream.aclose()
 
         # Build final ChatResponse for logging/cost calculation
         usage_dict = {
@@ -539,6 +566,65 @@ class AnthropicAdapter(ProviderAdapter):
             "type": "text", "text": "", "done": True,
             "response": final_response, "ttft_ms": ttft_ms,
         }
+
+
+# Anthropic's error types and the HTTP status each stands for on the
+# non-streaming API, so a streamed failure carries the same
+# `details.status_code` a non-streamed one does.
+_STREAM_ERROR_STATUS = {
+    "invalid_request_error": 400,
+    "authentication_error": 401,
+    "permission_error": 403,
+    "not_found_error": 404,
+    "request_too_large": 413,
+    "rate_limit_error": 429,
+    "api_error": 500,
+    "overloaded_error": 529,
+}
+
+
+def _stream_error(error: object) -> HTTPException:
+    """The HTTPException for an `error` event inside a 200 stream.
+
+    502 like every other provider failure, so route_stream_with_fallback
+    treats it as one: before the first text it falls back to OpenRouter,
+    after it the router surfaces it as a stream error."""
+    err = error if isinstance(error, dict) else {}
+    etype = str(err.get("type") or "error")
+    emsg = str(err.get("message") or "stream error")
+    return HTTPException(
+        status_code=502,
+        detail={
+            "code": "provider_error",
+            "message": f"anthropic stream: {etype}: {emsg}",
+            "details": {"status_code": _STREAM_ERROR_STATUS.get(etype),
+                        "error_type": etype},
+        },
+    )
+
+
+def _status_error(response: httpx.Response) -> HTTPException:
+    """The HTTPException for a stream refused at open, carrying the reason
+    from the body exactly as send_request does for the non-streaming call."""
+    status = response.status_code
+    msg = f"HTTP {status}"
+    try:
+        data = response.json()
+        err = data.get("error") if isinstance(data, dict) else None
+        if isinstance(err, dict):
+            msg = str(err.get("message") or err)
+        elif err:
+            msg = str(err)
+    except Exception:  # noqa: BLE001 (a body that is not JSON keeps the status)
+        pass
+    return HTTPException(
+        status_code=502,
+        detail={
+            "code": "provider_error",
+            "message": f"anthropic stream: {msg}",
+            "details": {"status_code": status},
+        },
+    )
 
 
 # Lanes whose system prompt is cached for ONE HOUR instead of five minutes.

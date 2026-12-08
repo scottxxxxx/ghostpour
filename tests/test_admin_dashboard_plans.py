@@ -41,8 +41,9 @@ SCANS_USAGE_LOG = re.compile(r"\bSCAN (usage_log|l)\b")
 # Seed: 300 rows over 30 days, two apps, five users. Every value is a
 # function of the row index so the oracle below is reproducible by hand.
 # Rows sit at 12:00 UTC plus a few minutes on their day, so the 7-day window
-# (date('now', '-7 days') is midnight UTC seven days ago) always holds days 0
-# to 7 inclusive and never day 8, whatever time of day the test runs.
+# (today and the six dates before it, from midnight UTC six days ago) always
+# holds days 0 to 6 inclusive and never day 7, whatever time of day the test
+# runs.
 # ---------------------------------------------------------------------------
 
 APPS = ("shouldersurf", "n400")
@@ -244,37 +245,37 @@ def _expected(today: datetime) -> dict:
         "users": {"total": 4, "active": 4, "by_tier": {"automation": 1, "pro": 3},
                   "people": 4, "anonymous": {"accounts": 0, "people": 0, "with_plan": 0}},
         "today": {"requests": 9, "tokens": 2775, "cost_usd": 0.036},
-        "usage": {"period_days": 7, "total_requests": 70, "successful": 61, "errors": 7,
-                  "rate_limited": 2, "total_input_tokens": 16690,
-                  "total_output_tokens": 4044, "total_tokens": 20734,
-                  "total_cost_usd": 0.275, "avg_latency_ms": 529,
+        "usage": {"period_days": 7, "total_requests": 60, "successful": 52, "errors": 6,
+                  "rate_limited": 2, "total_input_tokens": 14270,
+                  "total_output_tokens": 3467, "total_tokens": 17737,
+                  "total_cost_usd": 0.238, "avg_latency_ms": 520,
                   "max_latency_ms": 991, "min_latency_ms": 100},
         "by_model": [
-            {"provider": "anthropic", "model": "claude-haiku-4-5", "requests": 35,
-             "input_tokens": 8133, "output_tokens": 2048, "cost_usd": 0.139,
-             "avg_latency_ms": 498, "ttft_p50_ms": 67, "ttft_p95_ms": 87,
-             "ttft_coverage": 0.4},
+            {"provider": "anthropic", "model": "claude-haiku-4-5", "requests": 26,
+             "input_tokens": 6000, "output_tokens": 1521, "cost_usd": 0.108,
+             "avg_latency_ms": 473, "ttft_p50_ms": 55, "ttft_p95_ms": 75,
+             "ttft_coverage": 0.3462},
             {"provider": "openai", "model": "gpt-5-mini", "requests": 26,
              "input_tokens": 6365, "output_tokens": 1495, "cost_usd": 0.102,
              "avg_latency_ms": 543, "ttft_p50_ms": 63, "ttft_p95_ms": 83,
              "ttft_coverage": 0.1538},
         ],
         "by_call_type": [
-            {"call_type": "summary", "requests": 16, "tokens": 4679, "cost_usd": 0.064,
-             "avg_latency_ms": 535, "ttft_p50_ms": 71, "ttft_p95_ms": 87,
-             "ttft_coverage": 0.5625},
             {"call_type": "chat", "requests": 16, "tokens": 4799, "cost_usd": 0.066,
              "avg_latency_ms": 550, "ttft_p50_ms": None, "ttft_p95_ms": None,
              "ttft_coverage": 0.0},
             {"call_type": "report", "requests": 15, "tokens": 4276, "cost_usd": 0.067,
              "avg_latency_ms": 441, "ttft_p50_ms": 55, "ttft_p95_ms": 75,
              "ttft_coverage": 0.2667},
-            {"call_type": "(untyped)", "requests": 5, "tokens": 1535, "cost_usd": 0.011,
-             "avg_latency_ms": 543, "ttft_p50_ms": 75, "ttft_p95_ms": 75,
-             "ttft_coverage": 0.2},
+            {"call_type": "summary", "requests": 8, "tokens": 2425, "cost_usd": 0.036,
+             "avg_latency_ms": 460, "ttft_p50_ms": 51, "ttft_p95_ms": 71,
+             "ttft_coverage": 0.5},
+            {"call_type": "(untyped)", "requests": 4, "tokens": 1129, "cost_usd": 0.008,
+             "avg_latency_ms": 620, "ttft_p50_ms": 75, "ttft_p95_ms": 75,
+             "ttft_coverage": 0.25},
         ],
         "by_scenario": [
-            {"scenario": "pitch", "requests": 27, "tokens": 7878, "cost_usd": 0.103},
+            {"scenario": "pitch", "requests": 18, "tokens": 5218, "cost_usd": 0.072},
             {"scenario": "interview", "requests": 13, "tokens": 3750, "cost_usd": 0.05},
             {"scenario": "(untagged)", "requests": 12, "tokens": 3661, "cost_usd": 0.055},
         ],
@@ -283,20 +284,19 @@ def _expected(today: datetime) -> dict:
              "total_tokens": 5321, "cost_usd": 0.071, "last_request": f"{day(0)}T12:30:00+00:00"},
             {"user_id": "dash-u1", "email": "dash-u1@test.com", "tier": "pro", "requests": 17,
              "total_tokens": 5005, "cost_usd": 0.07, "last_request": f"{day(1)}T12:31:00+00:00"},
-            {"user_id": "dash-u2", "email": "dash-u2@test.com", "tier": "pro", "requests": 17,
-             "total_tokens": 4963, "cost_usd": 0.067, "last_request": f"{day(2)}T12:32:00+00:00"},
             {"user_id": "dash-u3", "email": "dash-u3@test.com", "tier": "automation", "requests": 9,
              "total_tokens": 2752, "cost_usd": 0.033, "last_request": f"{day(3)}T12:33:00+00:00"},
+            {"user_id": "dash-u2", "email": "dash-u2@test.com", "tier": "pro", "requests": 8,
+             "total_tokens": 2303, "cost_usd": 0.036, "last_request": f"{day(2)}T12:32:00+00:00"},
         ],
-        "latency_percentiles": {"p50": 497, "p75": 730, "p90": 915, "p95": 940, "p99": 991},
+        "latency_percentiles": {"p50": 497, "p75": 730, "p90": 892, "p95": 940, "p99": 991},
         "allocation_alerts": [],
         "trials": {"active_trials": 0, "converted_subscribers": 4, "trial_users": []},
-        "cache_savings": {"cached_tokens": 780, "estimated_savings_usd": 0.0006},
+        "cache_savings": {"cached_tokens": 600, "estimated_savings_usd": 0.0005},
         # Day 4 is absent on purpose: every row that day belongs to the
         # excluded account (30 days and 5 users share a factor), so the
         # exclusion subquery is what keeps it out.
         "daily_usage": [
-            {"day": day(7), "requests": 10, "cost": 0.037, "errors": 1, "users": 1},
             {"day": day(6), "requests": 10, "cost": 0.041, "errors": 1, "users": 1},
             {"day": day(5), "requests": 10, "cost": 0.038, "errors": 1, "users": 1},
             {"day": day(3), "requests": 10, "cost": 0.039, "errors": 1, "users": 1},
@@ -306,11 +306,16 @@ def _expected(today: datetime) -> dict:
         ],
         # Added 2026-11-07 for the Overview KPI cards, worked by hand from
         # the seed: a day's rows all belong to user (day % 5), so each day
-        # has one user. Days 0 to 7 hold users 0 to 3 (4 is excluded); the
-        # prior window is days 8 to 14, the same four users, and its cost
+        # has one user. Days 0 to 6 hold users 0 to 3 (4 is excluded); the
+        # prior window is days 7 to 13, the same four users, and its cost
         # is the seed's cost formula summed over those days' rows.
+        #
+        # 2026-12-08 (QA D3): a 7-day window is 7 dates, today and the six
+        # before it; it used to be 8. Every figure above moved by exactly
+        # day 7's ten rows, checked against a replay of _row() for usage,
+        # daily_usage, window_users and prior.
         "window_users": 4,
-        "prior": {"cost_usd": 0.2, "users": 4},
+        "prior": {"cost_usd": 0.237, "users": 4},
     }
 
 

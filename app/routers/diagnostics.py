@@ -224,7 +224,9 @@ async def intake_crash(
     row = _validate(body)
     # The live log skips this route (no IP or body in its ring), so the
     # middleware never sets state.app_id here; read the header directly.
-    app_id = getattr(request.state, "app_id", None) or request.headers.get("X-App-ID", "unknown")
+    from app.request_context import normalize_app_id
+    app_id = getattr(request.state, "app_id", None) or normalize_app_id(
+        request.headers.get("X-App-ID"))
 
     extra = sorted(k for k in body if k not in _KNOWN)
     if extra:

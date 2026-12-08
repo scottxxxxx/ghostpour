@@ -40,21 +40,17 @@ def store_label(store_id: str) -> str:
 
 def stores_for_app(entry: dict | None) -> list[str]:
     """Store ids one registry entry sells through, by the registry's rule
-    (dev-platform's #1294 /admin/apps): Apple only when the app has a
-    bundle_id, plus each key under its `stores:` mapping, sorted.
+    (#1294, now on main): Apple only when the app has a bundle_id, plus each
+    key under its `stores:` mapping, sorted.
 
-    This is the SAME expression as #1294's
-    `({"apple"} if spec.bundle_id else set()) | set(spec.stores)`, written
-    against the raw apps.yml entry because app_registry is not on main yet.
-    When dev-platform lifts it into `app_registry.app_stores(app_id)`, this
-    function becomes a call to that and nothing else.
+    The entry is parsed by app_registry's own _spec, so a field the
+    registry reads differently is read the same way here. The rule itself
+    becomes a call to `app_registry.app_stores(app_id)` once dev-platform
+    lifts it into that helper (they said they will, after #1318).
     """
-    entry = entry or {}
-    extra = entry.get("stores") or {}
-    stores = {"apple"} if entry.get("bundle_id") else set()
-    if isinstance(extra, dict):
-        stores |= set(extra)
-    return sorted(stores)
+    from app.services.app_registry import _spec
+    spec = _spec("", entry if isinstance(entry, dict) else {})
+    return sorted(({"apple"} if spec.bundle_id else set()) | set(spec.stores))
 
 
 def registry_stores(reg: dict) -> list[dict]:

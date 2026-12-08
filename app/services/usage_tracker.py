@@ -56,7 +56,14 @@ PLACE_APPS = frozenset({"n400", "i765"})
 # Apps whose calls record the request IP's COUNTRY and nothing finer: no
 # region, no city, no network key (Scott, 2026-11-26: "yes record ip country
 # for shoulder surf"). It puts them on the Usage by place world map.
-COUNTRY_ONLY_APPS = frozenset({"shouldersurf"})
+# From apps.yml (`country_only_geo: true`), with this same list as the
+# fallback when apps.yml cannot be read.
+def _country_only_apps() -> frozenset[str]:
+    from app.services.app_registry import country_only_geo_apps
+    return country_only_geo_apps()
+
+
+COUNTRY_ONLY_APPS = _country_only_apps()
 _N400_PLACE_APPS = PLACE_APPS
 _JURISDICTION_RE = re.compile(r"^US-(?:[A-Z]{2}|unknown)$")
 _UUID_RE = re.compile(
