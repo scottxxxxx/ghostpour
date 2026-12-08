@@ -11,6 +11,7 @@ Auth: If CQ_CLIENT_SECRET is set, uses JWT bearer tokens (auto-refreshing).
 Otherwise falls back to X-App-ID header (legacy, for backwards compat).
 """
 
+import asyncio
 import json
 import logging
 import time
@@ -251,6 +252,26 @@ async def _get_auth_headers(app_id: str | None = None) -> dict[str, str]:
     if failed_until and time.time() < failed_until:
         return {"X-App-ID": cq_app}
 
+    # Single flight, and shielded. Every request that finds the token
+    # expired used to mint its own (CQ hashes each one with pbkdf2 on
+    # purpose), and a recall that runs out of budget mid-mint would cancel
+    # the mint, so the token never got cached and the next turn paid again.
+    # Now one mint per CQ app runs at a time, the callers share it, and a
+    # caller that gives up leaves it running to completion for the next one.
+    loop = asyncio.get_running_loop()
+    task = _mint_inflight.get(cq_app)
+    if task is None or task.done() or task.get_loop() is not loop:
+        task = loop.create_task(_mint_token(cq_app, cq_secret))
+        _mint_inflight[cq_app] = task
+    return await asyncio.shield(task)
+
+
+# cq_app -> the token mint in flight for it (see _get_auth_headers).
+_mint_inflight: dict[str, "asyncio.Task"] = {}
+
+
+async def _mint_token(cq_app: str, cq_secret: str) -> dict[str, str]:
+    """POST /v1/auth/token once, cache the result, and return the headers."""
     try:
         client = _get_client()
         resp = await client.post(
@@ -364,16 +385,24 @@ async def recall(
         body["metadata"] = merged_metadata
 
     try:
-        client = _get_client()
-        auth_headers = await _get_auth_headers(app_id)
-        resp = await client.post(
-            "/v1/recall",
-            json=body,
-            headers=auth_headers,
-            timeout=httpx.Timeout(timeout_sec),
-        )
-        resp.raise_for_status()
-        result = resp.json()
+        # The budget is a WALL CLOCK over everything the turn waits on here
+        # (2026-12-08). httpx's timeout is per operation, so the token mint
+        # (its own 5 s client default) and the transport's connect retries
+        # (backoff 0.5, 1, 2 s) all sat outside it: measured locally, a
+        # 1,500 ms budget against an unreachable CQ held turns for 1.5 to
+        # 2.9 s, and the worst case is several times that. recall_tuning
+        # promises this number is "a hold on every chat turn"; now it is.
+        async with asyncio.timeout(timeout_sec):
+            client = _get_client()
+            auth_headers = await _get_auth_headers(app_id)
+            resp = await client.post(
+                "/v1/recall",
+                json=body,
+                headers=auth_headers,
+                timeout=httpx.Timeout(timeout_sec),
+            )
+            resp.raise_for_status()
+            result = resp.json()
         logger.info(
             "cq_recall_ok",
             extra={
@@ -414,7 +443,7 @@ async def recall(
     # A degraded result carries `degraded` (reason) and `recall_scope` so
     # the chat route can raise an incident: a silent degrade hid eleven
     # days of Free-lane 500s (2026-08-24). Never raises past here.
-    except httpx.TimeoutException:
+    except (httpx.TimeoutException, TimeoutError):
         logger.error(
             "cq_recall_degraded reason=timeout — turn proceeds WITHOUT memory block",
             extra={
