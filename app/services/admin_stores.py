@@ -39,21 +39,22 @@ def store_label(store_id: str) -> str:
 
 
 def stores_for_app(entry: dict | None) -> list[str]:
-    """Store ids one registry entry sells through: Apple first, then each
-    key under its `stores:` mapping, de-duplicated and lowercased."""
-    out = [DEFAULT_STORE]
-    extra = (entry or {}).get("stores") or {}
+    """Store ids one registry entry sells through, by the registry's rule
+    (dev-platform's #1294 /admin/apps): Apple only when the app has a
+    bundle_id, plus each key under its `stores:` mapping, sorted.
+
+    This is the SAME expression as #1294's
+    `({"apple"} if spec.bundle_id else set()) | set(spec.stores)`, written
+    against the raw apps.yml entry because app_registry is not on main yet.
+    When dev-platform lifts it into `app_registry.app_stores(app_id)`, this
+    function becomes a call to that and nothing else.
+    """
+    entry = entry or {}
+    extra = entry.get("stores") or {}
+    stores = {"apple"} if entry.get("bundle_id") else set()
     if isinstance(extra, dict):
-        keys = extra.keys()
-    elif isinstance(extra, list):
-        keys = extra
-    else:
-        keys = ()
-    for k in keys:
-        norm = str(k).strip().lower()
-        if norm and norm not in out:
-            out.append(norm)
-    return out
+        stores |= set(extra)
+    return sorted(stores)
 
 
 def registry_stores(reg: dict) -> list[dict]:
