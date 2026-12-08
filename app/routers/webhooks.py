@@ -9,7 +9,7 @@ import aiosqlite
 import httpx
 import yaml
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from app.database import get_db
@@ -1930,51 +1930,77 @@ def _latency_stats(rows: list) -> dict:
     non-success rows over ALL rows in the group, so a bucket that is
     entirely errors reports n=0 with error_rate=1.0 rather than vanishing.
     """
+    # ONE pass over the rows (2026-12-08). This runs once per bucket and
+    # per breakdown group, about 1,200 times on a 90-day view, and the
+    # nine generator passes it used to make were most of that endpoint's
+    # time on a 94k-row seed. Every output is the same value as before:
+    # the lists are built in row order and the float cost still goes
+    # through sum() on a list. sum() over floats is compensated since Python
+    # 3.12, so a hand-rolled += can differ in the last bits; the 6-place
+    # rounding of cost_per_call hid that on every seed tried (sabotage
+    # S-F4 stayed green), so this is defensive rather than proven needed.
     total = len(rows)
-    ok = [r for r in rows if r["status"] == "success"]
-    lat = sorted(r["response_time_ms"] for r in ok if r["response_time_ms"] is not None)
+    ok_n = 0
+    lat: list = []
+    out_tokens = cached = in_tokens = 0
+    costs: list = []
+    ttft: list = []
+    stream_total: list = []
+    gen: list = []
+    gen_tokens = 0
+    for r in rows:
+        if r["status"] != "success":
+            continue
+        ok_n += 1
+        rt = r["response_time_ms"]
+        ot = r["output_tokens"] or 0
+        ct = r["cached_tokens"] or 0
+        out_tokens += ot
+        cached += ct
+        # Anthropic's input_tokens EXCLUDES cache reads (they arrive beside
+        # it as cache_read_input_tokens), while OpenAI's prompt_tokens
+        # includes its cached share. So the denominator adds the cache back
+        # for Anthropic rows only; dividing by input_tokens alone read 150%
+        # on the 7-day view (2026-11-08) and 559% on one day.
+        in_tokens += (r["input_tokens"] or 0) + (ct if r.get("provider") == "anthropic" else 0)
+        costs.append(r["estimated_cost_usd"] or 0.0)
+        if rt is None:
+            continue
+        lat.append(rt)
+        # Time to first token. Non-null ONLY on streaming Anthropic calls
+        # (SS query, meeting_chat, tr_brief_analysis and the like); every
+        # N-400 turn, summary, report, generation build and every other
+        # provider is NULL by construction. So the TTFT percentiles run over
+        # the rows that HAVE one and nothing else, and ttft_coverage divides
+        # that count by every success row, NULLs included, so a p50 is
+        # always read next to the share of traffic it describes. The
+        # generation figures are the same rows' (response_time_ms - ttft_ms).
+        tf = r.get("ttft_ms")
+        if tf is not None:
+            ttft.append(tf)
+            stream_total.append(rt)
+            gen.append(rt - tf)
+            gen_tokens += ot
+    lat.sort()
+    ttft.sort()
+    stream_total.sort()
+    gen.sort()
     n = len(lat)
-    out_tokens = sum(r["output_tokens"] or 0 for r in ok)
-    cached = sum(r["cached_tokens"] or 0 for r in ok)
-    # Anthropic's input_tokens EXCLUDES cache reads (they arrive beside it
-    # as cache_read_input_tokens), while OpenAI's prompt_tokens includes its
-    # cached share. So the denominator adds the cache back for Anthropic
-    # rows only; dividing by input_tokens alone read 150% on the 7-day view
-    # (2026-11-08) and 559% on one day.
-    in_tokens = sum((r["input_tokens"] or 0)
-                    + ((r["cached_tokens"] or 0) if r.get("provider") == "anthropic" else 0)
-                    for r in ok)
-    cost = sum(r["estimated_cost_usd"] or 0.0 for r in ok)
+    cost = sum(costs)
     total_ms = sum(lat)
-    # Time to first token. Non-null ONLY on streaming Anthropic calls (SS
-    # query, meeting_chat, tr_brief_analysis and the like); every N-400
-    # turn, summary, report, generation build and every other provider is
-    # NULL by construction. So the TTFT percentiles run over the rows that
-    # HAVE one and nothing else, and ttft_coverage divides that count by
-    # every success row, NULLs included, so a p50 is always read next to
-    # the share of traffic it describes. The generation figures are the
-    # same rows' (response_time_ms - ttft_ms).
-    streaming = [
-        r for r in ok
-        if r.get("ttft_ms") is not None and r["response_time_ms"] is not None
-    ]
-    ttft = sorted(r["ttft_ms"] for r in streaming)
-    stream_total = sorted(r["response_time_ms"] for r in streaming)
-    gen = sorted(r["response_time_ms"] - r["ttft_ms"] for r in streaming)
     gen_ms = sum(gen)
-    gen_tokens = sum(r["output_tokens"] or 0 for r in streaming)
     ttft_n = len(ttft)
-    coverage = round(ttft_n / len(ok), 4) if ok else None
+    coverage = round(ttft_n / ok_n, 4) if ok_n else None
     return {
         "n": n,
         "total": total,
-        "errors": total - len(ok),
+        "errors": total - ok_n,
         "p50": _nearest_rank(lat, 50),
         "p95": _nearest_rank(lat, 95),
         "p99": _nearest_rank(lat, 99),
         "mean": round(total_ms / n) if n else None,
         "max": lat[-1] if n else None,
-        "error_rate": round((total - len(ok)) / total, 4) if total else None,
+        "error_rate": round((total - ok_n) / total, 4) if total else None,
         # TOTAL-time throughput: output tokens over the whole wall clock of
         # the call, including whatever the model spent before the first
         # token, over EVERY success row. generation_tokens_per_second below
@@ -1999,6 +2025,16 @@ def _latency_stats(rows: list) -> dict:
         "generation_p50_ms": _nearest_rank(gen, 50),
         "generation_tokens_per_second": round(gen_tokens / gen_ms * 1000, 2) if gen_ms else None,
     }
+
+
+def _trend_stats(rows: list) -> dict:
+    """n, p50 and p95 for one small-multiple cell: exactly the values
+    _latency_stats gives for those keys, without computing the eleven the
+    trend line never reads. One cell per group per bucket, so this is the
+    hot loop of the breakdown."""
+    lat = sorted(r["response_time_ms"] for r in rows
+                 if r["status"] == "success" and r["response_time_ms"] is not None)
+    return {"n": len(lat), "p50": _nearest_rank(lat, 50), "p95": _nearest_rank(lat, 95)}
 
 
 # The KPI keys the page shows as tiles with a delta against `previous`.
@@ -2139,7 +2175,7 @@ async def latency_trends(
             by_bucket: dict[str, list] = {}
             for r in v:
                 by_bucket.setdefault(_bucket_key(r["ts"], bucket), []).append(r)
-            per = [_latency_stats(by_bucket.get(bk, [])) for bk in keys]
+            per = [_trend_stats(by_bucket.get(bk, [])) for bk in keys]
             out.append({
                 field: k,
                 **_latency_stats(v),
@@ -3850,8 +3886,14 @@ async def list_users(
             ),
         })
 
-    return {"users": users, "count": len(users),
-            "anonymous_devices": anonymous_devices}
+    # A Response, not a dict: FastAPI runs a returned dict through
+    # jsonable_encoder, which walks every value of every user (about 360k
+    # calls for 2,854 users) and was three quarters of this endpoint's time
+    # on the qa-ux scale seed (2026-12-08). Everything here is already a
+    # JSON-native value, so the bytes are identical;
+    # tests/test_admin_perf_equivalence.py holds that.
+    return JSONResponse({"users": users, "count": len(users),
+                         "anonymous_devices": anonymous_devices})
 
 
 # --- Telemetry summary (anonymous lifecycle pings) ---
