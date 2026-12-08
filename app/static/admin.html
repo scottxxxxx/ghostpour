@@ -1168,7 +1168,7 @@
           <label class="cf"><span>Geo regions (name, comma)</span><input id="tg-regions" placeholder="California, Texas" oninput="_targetingFromFields()"></label>
           <label class="cf"><span>Geo cities (name, comma)</span><input id="tg-cities" placeholder="San Francisco, Austin" oninput="_targetingFromFields()"></label>
           <label class="cf"><span>Min audience (raises the floor)</span><input id="tg-minaud" type="number" min="25" placeholder="enforced minimum 25" oninput="_targetingFromFields()"></label>
-          <p class="cf" style="grid-column:1/-1;margin:2px 0 0;font-size:11px;color:#888">Geo levels AND together (country + region + city). Region/city names follow the data source; city matching is case-insensitive. Any geo-targeted campaign is withheld until its matched segment has at least <b>25 devices</b> (privacy floor, enforced at activation and at resolve); Min audience can only raise that floor. IP geolocation by DB-IP (db-ip.com), CC BY 4.0.</p>
+          <p class="cf" style="grid-column:1/-1;margin:2px 0 0;font-size:11px;color:var(--text-dim)">Geo levels AND together (country + region + city). Region/city names follow the data source; city matching is case-insensitive. Any geo-targeted campaign is withheld until its matched segment has at least <b>25 devices</b> (privacy floor, enforced at activation and at resolve); Min audience can only raise that floor. IP geolocation by DB-IP (db-ip.com), CC BY 4.0.</p>
           <label class="cf" style="grid-column:1/-1"><span>Users (emails or ids, comma)</span><input id="tg-users" placeholder="scott@weirtech.com" oninput="_targetingFromFields()"></label>
         </div>
       </div>
@@ -1552,9 +1552,9 @@
         <label style="display:block;font-size:12px;color:var(--text-dim);margin-bottom:4px">Categories (leave empty for all)</label>
         <div id="alert-add-categories" style="display:flex;flex-wrap:wrap;gap:8px;padding:6px;border:1px solid var(--border);border-radius:4px;background:var(--bg);min-height:32px"></div>
       </div>
-      <button onclick="addAlertRecipient()" style="padding:8px 16px;background:#2563eb;color:#fff;border:0;border-radius:4px;cursor:pointer">Add</button>
+      <button onclick="addAlertRecipient()" style="padding:8px 16px;background:var(--accent);color:#fff;border:0;border-radius:4px;cursor:pointer">Add</button>
     </div>
-    <div id="alert-add-error" style="color:#dc2626;margin-bottom:12px;font-size:13px"></div>
+    <div id="alert-add-error" style="color:var(--red);margin-bottom:12px;font-size:13px"></div>
 
     <div class="table-wrap"><table id="alert-recipients-table"><thead><tr>
       <th>Email</th><th>Display Name</th><th>Categories</th><th>Active</th><th>Added</th><th></th>
@@ -1571,7 +1571,7 @@
         <label style="display:block;font-size:12px;color:var(--text-dim);margin-bottom:4px">Note (optional)</label>
         <input type="text" id="alert-test-note" placeholder="Verifying new on-call email" style="width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px">
       </div>
-      <button onclick="testSendAlert()" style="padding:8px 16px;background:#16a34a;color:#fff;border:0;border-radius:4px;cursor:pointer">Send Test</button>
+      <button onclick="testSendAlert()" style="padding:8px 16px;background:var(--green);color:#fff;border:0;border-radius:4px;cursor:pointer">Send Test</button>
     </div>
     <div id="alert-test-result" style="margin-bottom:24px;font-size:13px"></div>
 
@@ -3739,7 +3739,7 @@ function renderAlertRecipients(rows) {
       ? r.categories.map(c => esc(catLookup[c] || c)).join(', ')
       : '<em style="color:var(--text-dim)">all</em>';
     const activeBadge = r.active
-      ? '<span style="color:#16a34a">Active</span>'
+      ? '<span style="color:var(--green)">Active</span>'
       : '<span style="color:var(--text-dim)">Paused</span>';
     return `<tr>
       <td>${esc(r.email)}</td>
@@ -3749,7 +3749,7 @@ function renderAlertRecipients(rows) {
       <td style="font-size:12px;color:var(--text-dim)">${timeAgo(r.created_at)}</td>
       <td style="text-align:right">
         <button onclick="toggleAlertRecipient(${jsArg(r.id)}, ${!r.active})" style="padding:4px 8px;margin-right:4px;font-size:12px;background:transparent;color:var(--text);border:1px solid var(--border);border-radius:4px;cursor:pointer">${r.active ? 'Pause' : 'Resume'}</button>
-        <button onclick="deleteAlertRecipient(${jsArg(r.id)}, ${jsArg(r.email)})" style="padding:4px 8px;font-size:12px;background:transparent;color:#dc2626;border:1px solid #dc2626;border-radius:4px;cursor:pointer">Remove</button>
+        <button onclick="deleteAlertRecipient(${jsArg(r.id)}, ${jsArg(r.email)})" style="padding:4px 8px;font-size:12px;background:transparent;color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer">Remove</button>
       </td>
     </tr>`;
   }).join('');
@@ -3765,8 +3765,8 @@ function renderAlertIncidents(rows) {
   _alertCategories.forEach(c => { catLookup[c.id] = c.label; });
   tbody.innerHTML = rows.map(r => {
     const status = r.status === 'open'
-      ? '<span style="color:#dc2626;font-weight:600">OPEN</span>'
-      : '<span style="color:#16a34a">resolved</span>';
+      ? '<span style="color:var(--red);font-weight:600">OPEN</span>'
+      : '<span style="color:var(--green)">resolved</span>';
     const emailed = r.emailed_recipients && r.emailed_recipients.length
       ? `${r.emailed_recipients.length}`
       : '<span style="color:var(--text-dim)">—</span>';
@@ -3844,15 +3844,15 @@ async function testSendAlert() {
   });
   const j = await resp.json();
   if (!resp.ok) {
-    resultEl.innerHTML = `<span style="color:#dc2626">Failed: ${esc(j.detail || resp.status)}</span>`;
+    resultEl.innerHTML = `<span style="color:var(--red)">Failed: ${esc(j.detail || resp.status)}</span>`;
     return;
   }
   if (j.suppressed_reason === 'incident_already_open') {
-    resultEl.innerHTML = `<span style="color:#f59e0b">Test fingerprint already has an open incident — won't re-email until quiet window passes. Use a different subject or wait 30 min.</span>`;
+    resultEl.innerHTML = `<span style="color:var(--orange)">Test fingerprint already has an open incident — won't re-email until quiet window passes. Use a different subject or wait 30 min.</span>`;
   } else if (j.suppressed_reason === 'no_recipients') {
-    resultEl.innerHTML = `<span style="color:#f59e0b">No active recipients matched. Add an address (or check subscription categories).</span>`;
+    resultEl.innerHTML = `<span style="color:var(--orange)">No active recipients matched. Add an address (or check subscription categories).</span>`;
   } else {
-    resultEl.innerHTML = `<span style="color:#16a34a">Sent to ${esc(j.emailed_to.length)} recipient${j.emailed_to.length === 1 ? '' : 's'}: ${esc(j.emailed_to.join(', ') || '(none)')}</span>`;
+    resultEl.innerHTML = `<span style="color:var(--green)">Sent to ${esc(j.emailed_to.length)} recipient${j.emailed_to.length === 1 ? '' : 's'}: ${esc(j.emailed_to.join(', ') || '(none)')}</span>`;
   }
   // Re-render the history table to surface the new incident row.
   loadAlerts();
@@ -3969,7 +3969,7 @@ function renderUserRows() {
   const sorted = sortedAll.slice((_userPage - 1) * _USER_PAGE_SIZE, _userPage * _USER_PAGE_SIZE);
   const utbody = document.querySelector('#user-table tbody');
   const dimc = '<span style="color:var(--text-dim)">\u2014</span>';
-  const CH = {appstore: ['App Store', '#3fb950'], testflight: ['TestFlight', '#d29922'], dev: ['Dev', '#8b949e']};
+  const CH = {appstore: ['App Store', 'var(--green)'], testflight: ['TestFlight', 'var(--orange)'], dev: ['Dev', 'var(--text-dim)']};
   const chBadge = u => {
     const c = CH[u.channel];
     return c ? `<span style="color:${esc(c[1])};font-size:0.85em">${esc(c[0])}</span>` : dimc;
@@ -4029,7 +4029,7 @@ function renderUserRows() {
       + (u.is_trial && !u.subscription_offer_id
         ? ' <span style="color:var(--accent);font-size:11px">TRIAL</span>'
         : '');
-    const simBadge = u.simulated_tier ? ` <span style="color:#FF9500;font-size:11px" title="Simulated as ${esc(u.simulated_tier)}">SIM:${esc(u.simulated_tier)}</span>` : '';
+    const simBadge = u.simulated_tier ? ` <span style="color:var(--orange);font-size:11px" title="Simulated as ${esc(u.simulated_tier)}">SIM:${esc(u.simulated_tier)}</span>` : '';
     const hrsUsed = u.hours_used != null ? u.hours_used.toFixed(1) : '0';
     const hrsLimit = u.hours_limit === -1 ? '&infin;' : (u.hours_limit != null ? u.hours_limit.toFixed(1) : '?');
     const pct = u.percent_used || 0;
@@ -4052,7 +4052,7 @@ function renderUserRows() {
       ? `<span style="color:${genOver ? 'var(--red)' : 'inherit'}">${genUsed} / ${genCap}</span>`
       : `${genUsed}`;
     const mkt = u.marketing_opt_in
-      ? '<span style="color:#4CAF50">Yes</span>'
+      ? '<span style="color:var(--green)">Yes</span>'
       : '<span style="color:var(--text-dim)">No</span>';
     return `<tr>
     <td>${u.is_anonymous
