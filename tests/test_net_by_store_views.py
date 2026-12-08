@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timezone
 
 import aiosqlite
+import pytest
 
 from app.services import subscriptions as subs
 from tests.conftest import _insert_user
@@ -88,3 +89,19 @@ def test_apple_only_views_are_unchanged(client, tmp_db_path):
     assert _run(tmp_db_path, subs.summary)["current_mrr_net_usd"] == want
     assert _run(tmp_db_path, subs.monthly_aggregates)[-1]["net_usd"] == want
     assert _run(tmp_db_path, subs.mrr_trend)[-1]["mrr_net_usd"] == want
+
+
+# QA r6: each view on its own, so a drift in one cannot hide behind another's
+# assertion. 41 Apple-only subscribers sum to a float like 134.89999999999998.
+@pytest.mark.parametrize("view", ["summary", "monthly_aggregates", "mrr_trend"])
+def test_apple_only_net_matches_the_pre_store_figure_in_each_view(client, tmp_db_path, view):
+    from tests.test_r6_net_by_store_real_registry import APPLE, _apple_only
+    _apple_only(tmp_db_path)
+    out = _run(tmp_db_path, getattr(subs, view))
+    if view == "summary":
+        pairs = [(out["current_mrr_net_usd"], out["current_mrr_gross_usd"])]
+    elif view == "monthly_aggregates":
+        pairs = [(m["net_usd"], m["gross_usd"]) for m in out]
+    else:
+        pairs = [(d["mrr_net_usd"], d["mrr_gross_usd"]) for d in out]
+    assert pairs and all(net == round(gross * APPLE, 2) for net, gross in pairs), pairs

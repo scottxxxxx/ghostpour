@@ -435,7 +435,12 @@ def _net_from_gross(gross: dict[str, float]) -> tuple[float, list[str]]:
             if g > 0:
                 unknown.append(store)
             continue
-        net += g * factor
+        # Each store's gross to cents first, the way it is reported and the
+        # way the single-factor code netted it before (QA r6 on #1338): an
+        # unrounded float sum (134.89999999999998) netted a cent low. Float,
+        # not Decimal, so an Apple-only figure stays exactly
+        # round(round(gross, 2) * 0.85, 2), the number it always was.
+        net += round(g, 2) * factor
     return round(net, 2), sorted(unknown)
 
 
