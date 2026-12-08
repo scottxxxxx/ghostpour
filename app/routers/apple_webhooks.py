@@ -213,11 +213,98 @@ async def _renew_same_tier(
     await db.commit()
 
 
+def _signed_ms(notification: dict) -> int | None:
+    try:
+        v = notification.get("signedDate")
+        return int(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+async def _claim_notification(db: aiosqlite.Connection, request: Request,
+                              notification: dict) -> dict | None:
+    """Apply each notification once, and never after a newer one (QA D8,
+    2026-12-08).
+
+    Apple redelivers a notification it believes failed, for days, and
+    redeliveries keep their notificationUUID and signedDate. Two things went
+    wrong without this: a duplicate DID_RENEW reset the allocation a second
+    time, and an EXPIRED that was delayed past a RESUBSCRIBE of the same
+    subscription took the new plan away.
+
+    Returns None when this notification should be processed (and records
+    it), or the response to send instead. The record is released again if
+    processing fails, so Apple's retry is applied rather than swallowed.
+    """
+    uuid_ = notification.get("notificationUUID")
+    signed = _signed_ms(notification)
+    data = notification.get("data") or {}
+    txn = data.get("signedTransactionInfo")
+    otid = txn.get("originalTransactionId") if isinstance(txn, dict) else None
+    ntype = notification.get("notificationType") or ""
+    if uuid_:
+        seen = await (await db.execute(
+            "SELECT 1 FROM apple_notification_log WHERE notification_uuid = ?",
+            (uuid_,))).fetchone()
+        if seen:
+            logger.info("Apple notification %s (%s) already applied; ignored", uuid_, ntype)
+            return {"status": "received", "action": "duplicate"}
+    if otid and signed is not None:
+        newest = await (await db.execute(
+            "SELECT MAX(signed_date_ms) FROM apple_notification_log "
+            "WHERE original_transaction_id = ?", (otid,))).fetchone()
+        if newest and newest[0] is not None and signed < newest[0]:
+            logger.warning(
+                "Apple notification %s for %s signed %s is older than one already "
+                "applied (%s); ignored", ntype, otid, signed, newest[0])
+            return {"status": "received", "action": "ignored", "reason": "older_than_applied"}
+    if uuid_ or (otid and signed is not None):
+        key = uuid_ or f"no-uuid:{otid}:{signed}:{ntype}"
+        await db.execute(
+            "INSERT OR IGNORE INTO apple_notification_log "
+            "(notification_uuid, original_transaction_id, notification_type, "
+            " signed_date_ms, received_at) VALUES (?, ?, ?, ?, ?)",
+            (key, otid, ntype, signed, datetime.now(timezone.utc).isoformat()))
+        await db.commit()
+        request.state.assn_claim = key
+    return None
+
+
+async def _release_claim(db: aiosqlite.Connection, request: Request) -> None:
+    key = getattr(request.state, "assn_claim", None)
+    if not key:
+        return
+    try:
+        await db.execute("DELETE FROM apple_notification_log WHERE notification_uuid = ?", (key,))
+        await db.commit()
+    except Exception:
+        logger.exception("could not release Apple notification claim %s", key)
+
+
 @router.post("/apple-notifications")
 async def apple_notifications(
     body: AppleNotificationRequest,
     request: Request,
     db: aiosqlite.Connection = Depends(get_db),
+):
+    """Receive and process Apple App Store Server Notifications V2, once each
+    and in order (see `_claim_notification`). A failure or a 4xx releases the
+    claim, so Apple's retry is processed."""
+    request.state.assn_claim = None
+    try:
+        result = await _process_apple_notification(body, request, db)
+    except Exception:
+        await _release_claim(db, request)
+        raise
+    if isinstance(result, JSONResponse) and result.status_code >= 400:
+        await _release_claim(db, request)
+    return result
+
+
+async def _process_apple_notification(
+    body: AppleNotificationRequest,
+    request: Request,
+    db: aiosqlite.Connection,
 ):
     """Receive and process Apple App Store Server Notifications V2.
 
@@ -233,6 +320,10 @@ async def apple_notifications(
     except AppleJWSError as e:
         logger.warning("Apple notification JWS verification failed: %s", e)
         return JSONResponse(status_code=400, content={"error": f"JWS verification failed: {e}"})
+
+    _already = await _claim_notification(db, request, notification)
+    if _already is not None:
+        return _already
 
     notification_type = notification.get("notificationType", "")
     subtype = notification.get("subtype", "")
