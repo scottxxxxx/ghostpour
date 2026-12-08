@@ -1377,7 +1377,7 @@ async def admin_apps(request: Request, x_admin_key: str = Header(...)):
             row.update(display_name=spec.display_name, bundle_id=spec.bundle_id,
                        platforms=list(spec.platforms), stores=stores_for_app(entry))
         apps.append(row)
-    apps.append({"id": "unknown", "label": "Unknown / unattributed", "stores": []})
+    apps.append({"id": "unknown", "label": "Unknown / unattributed"})
     # Top-level `stores` builds the dashboard's store filter: every store
     # any app sells through, Apple first, each with its apps.
     return {"default_app": reg.get("default_app"), "apps": apps,
