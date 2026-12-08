@@ -432,11 +432,12 @@ async def recall(
         # worker thread and the turn does not wait for it. Shallow copies,
         # because `result` is stamped below while the thread may still be
         # serialising it.
-        _dump_task = asyncio.get_running_loop().run_in_executor(
-            None, _debug_dump_recall, dict(body),
-            dict(result) if isinstance(result, dict) else result)
-        _DUMP_TASKS.add(_dump_task)
-        _dump_task.add_done_callback(_DUMP_TASKS.discard)
+        if get_settings().cq_recall_debug_dump:
+            _dump_task = asyncio.get_running_loop().run_in_executor(
+                None, _debug_dump_recall, dict(body),
+                dict(result) if isinstance(result, dict) else result)
+            _DUMP_TASKS.add(_dump_task)
+            _dump_task.add_done_callback(_DUMP_TASKS.discard)
         # Stamped so the chat route can heal the per-scope incident on a
         # healthy recall (the degrade branches below stamp it too).
         if isinstance(result, dict):
