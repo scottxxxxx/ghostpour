@@ -80,6 +80,7 @@ def _research_findings_block(text: str) -> str:
     )
 
 from app.services import unlocks as unlocks_service
+from app.services.app_registry import is_default_app as _app_registry_is_default  # noqa: E402
 from app.services import meeting_title as _meeting_title  # noqa: E402
 _title_modes = _meeting_title.TITLE_PROMPT_MODES
 
@@ -1525,7 +1526,7 @@ async def usage_me(
                 request.app.state.remote_configs, user.effective_tier,
                 _app(request)),
             **(await unlocks_service.features_for(db, user.id)
-               if _app(request) in (None, "unknown", "shouldersurf") else {}),
+               if _app_registry_is_default(_app(request)) else {}),
         },
     }
 

@@ -359,6 +359,11 @@ async def get_live_log_entry(
 # --- Remote Config Management ---
 
 
+def _install_channel(distribution, sub_environment):
+    from app.services.app_registry import install_channel
+    return install_channel(distribution, sub_environment)
+
+
 def _config_app(slug: str) -> str:
     """Bucket a config slug to an app for dashboard grouping.
 
@@ -375,7 +380,8 @@ def _config_app(slug: str) -> str:
         return "techrehearsal"
     if base == "model-routing":
         return "shared"
-    return "shouldersurf"
+    from app.services.app_registry import default_app_id
+    return default_app_id()
 
 
 @router.get("/admin/configs")
@@ -1357,10 +1363,19 @@ async def admin_apps(request: Request, x_admin_key: str = Header(...)):
     from app.routers.config import load_apps
 
     reg = load_apps()
-    apps = [
-        {"id": app_id, "label": (entry or {}).get("label") or app_id}
-        for app_id, entry in (reg.get("apps") or {}).items()
-    ]
+    from app.services import app_registry
+    specs = app_registry.all_apps()
+    # id and label are what the filter reads; the rest is additive (stores
+    # and platforms per app, 2026-12-08) so a dashboard can show them.
+    apps = []
+    for app_id, entry in (reg.get("apps") or {}).items():
+        spec = specs.get(app_id)
+        row = {"id": app_id, "label": (entry or {}).get("label") or app_id}
+        if spec is not None:
+            stores = ({"apple"} if spec.bundle_id else set()) | set(spec.stores)
+            row.update(display_name=spec.display_name, bundle_id=spec.bundle_id,
+                       platforms=list(spec.platforms), stores=sorted(stores))
+        apps.append(row)
     apps.append({"id": "unknown", "label": "Unknown / unattributed"})
     return {"default_app": reg.get("default_app"), "apps": apps}
 
@@ -2691,7 +2706,8 @@ async def get_entitlements(
     from app.services.search_caps import get_search_caps
 
     apps = load_apps()
-    app_id = (app or apps.get("default_app") or "shouldersurf").strip().lower()
+    from app.services.app_registry import FALLBACK_DEFAULT_APP
+    app_id = (app or apps.get("default_app") or FALLBACK_DEFAULT_APP).strip().lower()
     if app is not None and app_id not in (apps.get("apps") or {}):
         raise HTTPException(status_code=404, detail=f"Unknown app '{app}'")
     app_dir = resolve_app_dir(app_id)
@@ -3825,15 +3841,11 @@ async def list_users(
             "app_version": r["app_version"],
             "app_build": r["app_build"],
             "telemetry_events": r["telemetry_events"] or 0,
-            # appstore | testflight | dev | None. Telemetry distribution
-            # wins (device truth); StoreKit environment is the fallback.
-            "channel": (
-                {"production": "appstore", "sandbox": "testflight",
-                 "xcode": "dev"}.get(r["distribution"])
-                or {"Production": "appstore",
-                    "Sandbox": "testflight",
-                    "Xcode": "dev"}.get(r["sub_environment"])
-            ),
+            # appstore | testflight | dev | play | play_testing | amazon |
+            # amazon_testing | None. Telemetry distribution wins (device
+            # truth); StoreKit environment is the fallback. The Play and
+            # Amazon values are additive (app_registry.install_channel).
+            "channel": _install_channel(r["distribution"], r["sub_environment"]),
             "device": to_marketing_name(r["device_model"]),
             "location": _location(r),
         })
@@ -4448,8 +4460,7 @@ async def telemetry_rich(
         GROUP BY distribution
         ORDER BY devices DESC
     """)
-    _DIST_LABELS = {"production": "App Store", "sandbox": "TestFlight",
-                    "xcode": "Xcode (dev)"}
+    from app.services.app_registry import DISTRIBUTION_LABELS as _DIST_LABELS
     distribution = [
         {
             "channel": r["distribution"],
