@@ -1210,7 +1210,7 @@
           <label class="cf"><span>Geo regions (name, comma)</span><input id="tg-regions" placeholder="California, Texas" oninput="_targetingFromFields()"></label>
           <label class="cf"><span>Geo cities (name, comma)</span><input id="tg-cities" placeholder="San Francisco, Austin" oninput="_targetingFromFields()"></label>
           <label class="cf"><span>Min audience (raises the floor)</span><input id="tg-minaud" type="number" min="25" placeholder="enforced minimum 25" oninput="_targetingFromFields()"></label>
-          <p class="cf" style="grid-column:1/-1;margin:2px 0 0;font-size:11px;color:#888">Geo levels AND together (country + region + city). Region/city names follow the data source; city matching is case-insensitive. Any geo-targeted campaign is withheld until its matched segment has at least <b>25 devices</b> (privacy floor, enforced at activation and at resolve); Min audience can only raise that floor. IP geolocation by DB-IP (db-ip.com), CC BY 4.0.</p>
+          <p class="cf" style="grid-column:1/-1;margin:2px 0 0;font-size:11px;color:var(--text-dim)">Geo levels AND together (country + region + city). Region/city names follow the data source; city matching is case-insensitive. Any geo-targeted campaign is withheld until its matched segment has at least <b>25 devices</b> (privacy floor, enforced at activation and at resolve); Min audience can only raise that floor. IP geolocation by DB-IP (db-ip.com), CC BY 4.0.</p>
           <label class="cf" style="grid-column:1/-1"><span>Users (emails or ids, comma)</span><input id="tg-users" placeholder="scott@weirtech.com" oninput="_targetingFromFields()"></label>
         </div>
       </div>
@@ -1595,9 +1595,9 @@
         <label style="display:block;font-size:12px;color:var(--text-dim);margin-bottom:4px">Categories (leave empty for all)</label>
         <div id="alert-add-categories" style="display:flex;flex-wrap:wrap;gap:8px;padding:6px;border:1px solid var(--border);border-radius:4px;background:var(--bg);min-height:32px"></div>
       </div>
-      <button onclick="addAlertRecipient()" style="padding:8px 16px;background:#2563eb;color:#fff;border:0;border-radius:4px;cursor:pointer">Add</button>
+      <button onclick="addAlertRecipient()" style="padding:8px 16px;background:var(--accent);color:#fff;border:0;border-radius:4px;cursor:pointer">Add</button>
     </div>
-    <div id="alert-add-error" style="color:#dc2626;margin-bottom:12px;font-size:13px"></div>
+    <div id="alert-add-error" style="color:var(--red);margin-bottom:12px;font-size:13px"></div>
 
     <div class="table-wrap"><table id="alert-recipients-table"><thead><tr>
       <th>Email</th><th>Display Name</th><th>Categories</th><th>Active</th><th>Added</th><th></th>
@@ -1614,7 +1614,7 @@
         <label style="display:block;font-size:12px;color:var(--text-dim);margin-bottom:4px">Note (optional)</label>
         <input type="text" id="alert-test-note" placeholder="Verifying new on-call email" style="width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px">
       </div>
-      <button onclick="testSendAlert()" style="padding:8px 16px;background:#16a34a;color:#fff;border:0;border-radius:4px;cursor:pointer">Send Test</button>
+      <button onclick="testSendAlert()" style="padding:8px 16px;background:var(--green);color:#fff;border:0;border-radius:4px;cursor:pointer">Send Test</button>
     </div>
     <div id="alert-test-result" style="margin-bottom:24px;font-size:13px"></div>
 
@@ -2603,22 +2603,28 @@ function _renderSubStoreScope(rep) {
 // rows sum to the headline cards above (#1312 tests that). Hidden when the
 // server does not send by_store.
 function _subByStoreHtml(t, picked) {
-  const rows = (t.by_store || []).filter(r => !picked.length || picked.includes(r.store));
   if (!t.by_store) return '';
+  // Rows are the UNION of tier subscriptions (by_store) and app plans
+  // (app_plans_by_store): an app that sells only its own plans, N-400 or
+  // I-765, has no by_store row and would otherwise vanish (qa-ux r5).
   const plans = {};
   (t.app_plans_by_store || []).forEach(r => { plans[`${r.store}|${r.app_id || ''}`] = r; });
+  const seen = new Set((t.by_store || []).map(r => `${r.store}|${r.app_id || ''}`));
+  const planOnly = (t.app_plans_by_store || []).filter(r => !seen.has(`${r.store}|${r.app_id || ''}`))
+    .map(r => ({store: r.store, app_id: r.app_id, planOnly: true}));
+  const rows = (t.by_store || []).concat(planOnly).filter(r => !picked.length || picked.includes(r.store));
   const app = id => appLabel(id || _DEFAULT_APP);
   const money = v => v == null ? 'n/a' : '$' + Number(v).toLocaleString();
   const body = rows.map(r => {
     const p = plans[`${r.store}|${r.app_id || ''}`];
-    const empty = !(r.subscriptions || r.paying_now || r.trialing);
+    const empty = !(r.subscriptions || r.paying_now || r.trialing || (p && p.active_production));
     return `<tr${empty ? ' style="color:var(--text-dim)"' : ''}>
       <td>${esc(storeLabel(r.store))}</td><td>${r.app_id || !empty ? esc(app(r.app_id)) : ''}</td>
       <td>${esc((r.paying_now || 0).toLocaleString())}</td><td>${esc((r.trialing || 0).toLocaleString())}</td>
       <td>${esc((r.on_offer || 0).toLocaleString())}</td><td>${esc((r.billing_retry || 0).toLocaleString())}</td>
       <td>${esc((r.lapsed || 0).toLocaleString())}</td>
-      <td>${esc(money(r.mrr_recognized_usd))}</td>
-      <td title="${r.net_factor == null ? 'Commission for this store is not configured, so no net figure' : ''}">${esc(money(r.mrr_recognized_net_usd))}</td>
+      <td${r.planOnly ? ' title="No subscription plans for this app in this store"' : ''}>${esc(r.planOnly ? '$0' : money(r.mrr_recognized_usd))}</td>
+      <td title="${r.planOnly ? '' : r.net_factor == null ? 'Commission for this store is not configured, so no net figure' : ''}">${esc(r.planOnly ? '$0' : money(r.mrr_recognized_net_usd))}</td>
       <td>${p ? esc(p.active_production.toLocaleString()) : ''}</td></tr>`;
   }).join('');
   return `<h4 style="margin:0 0 8px">By store</h4>
@@ -3825,7 +3831,7 @@ function renderAlertRecipients(rows) {
       ? r.categories.map(c => esc(catLookup[c] || c)).join(', ')
       : '<em style="color:var(--text-dim)">all</em>';
     const activeBadge = r.active
-      ? '<span style="color:#16a34a">Active</span>'
+      ? '<span style="color:var(--green)">Active</span>'
       : '<span style="color:var(--text-dim)">Paused</span>';
     return `<tr>
       <td>${esc(r.email)}</td>
@@ -3835,7 +3841,7 @@ function renderAlertRecipients(rows) {
       <td style="font-size:12px;color:var(--text-dim)">${timeAgo(r.created_at)}</td>
       <td style="text-align:right">
         <button onclick="toggleAlertRecipient(${jsArg(r.id)}, ${!r.active})" style="padding:4px 8px;margin-right:4px;font-size:12px;background:transparent;color:var(--text);border:1px solid var(--border);border-radius:4px;cursor:pointer">${r.active ? 'Pause' : 'Resume'}</button>
-        <button onclick="deleteAlertRecipient(${jsArg(r.id)}, ${jsArg(r.email)})" style="padding:4px 8px;font-size:12px;background:transparent;color:#dc2626;border:1px solid #dc2626;border-radius:4px;cursor:pointer">Remove</button>
+        <button onclick="deleteAlertRecipient(${jsArg(r.id)}, ${jsArg(r.email)})" style="padding:4px 8px;font-size:12px;background:transparent;color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer">Remove</button>
       </td>
     </tr>`;
   }).join('');
@@ -3851,8 +3857,8 @@ function renderAlertIncidents(rows) {
   _alertCategories.forEach(c => { catLookup[c.id] = c.label; });
   tbody.innerHTML = rows.map(r => {
     const status = r.status === 'open'
-      ? '<span style="color:#dc2626;font-weight:600">OPEN</span>'
-      : '<span style="color:#16a34a">resolved</span>';
+      ? '<span style="color:var(--red);font-weight:600">OPEN</span>'
+      : '<span style="color:var(--green)">resolved</span>';
     const emailed = r.emailed_recipients && r.emailed_recipients.length
       ? `${r.emailed_recipients.length}`
       : '<span style="color:var(--text-dim)">n/a</span>';
@@ -3930,22 +3936,22 @@ async function testSendAlert() {
   });
   const j = await resp.json();
   if (!resp.ok) {
-    resultEl.innerHTML = `<span style="color:#dc2626">Failed: ${esc(j.detail || resp.status)}</span>`;
+    resultEl.innerHTML = `<span style="color:var(--red)">Failed: ${esc(j.detail || resp.status)}</span>`;
     return;
   }
   if (j.suppressed_reason === 'incident_already_open') {
-    resultEl.innerHTML = `<span style="color:#f59e0b">Test fingerprint already has an open incident, so it won't re-email until quiet window passes. Use a different subject or wait 30 min.</span>`;
+    resultEl.innerHTML = `<span style="color:var(--orange)">Test fingerprint already has an open incident, so it won't re-email until quiet window passes. Use a different subject or wait 30 min.</span>`;
   } else if (j.suppressed_reason === 'no_recipients') {
-    resultEl.innerHTML = `<span style="color:#f59e0b">No active recipients matched. Add an address (or check subscription categories).</span>`;
+    resultEl.innerHTML = `<span style="color:var(--orange)">No active recipients matched. Add an address (or check subscription categories).</span>`;
   } else {
-    resultEl.innerHTML = `<span style="color:#16a34a">Sent to ${esc(j.emailed_to.length)} recipient${j.emailed_to.length === 1 ? '' : 's'}: ${esc(j.emailed_to.join(', ') || '(none)')}</span>`;
+    resultEl.innerHTML = `<span style="color:var(--green)">Sent to ${esc(j.emailed_to.length)} recipient${j.emailed_to.length === 1 ? '' : 's'}: ${esc(j.emailed_to.join(', ') || '(none)')}</span>`;
   }
   // Re-render the history table to surface the new incident row.
   loadAlerts();
 }
 
-function fmt(n) { return n == null ? '-' : n.toLocaleString(); }
-function fmtCost(n) { return n == null ? '-' : '$' + n.toFixed(4); }
+function fmt(n) { return n == null ? 'n/a' : n.toLocaleString(); }
+function fmtCost(n) { return n == null ? 'n/a' : '$' + n.toFixed(4); }
 
 // Observed meeting time, beside the spend-derived "Hours Billed" column.
 // The two answer different questions and disagreed by about 2x on most of
@@ -4055,7 +4061,7 @@ function renderUserRows() {
   const sorted = sortedAll.slice((_userPage - 1) * _USER_PAGE_SIZE, _userPage * _USER_PAGE_SIZE);
   const utbody = document.querySelector('#user-table tbody');
   const dimc = '<span style="color:var(--text-dim)">n/a</span>';
-  const CH = {appstore: ['App Store', '#3fb950'], testflight: ['TestFlight', '#d29922'], dev: ['Dev', '#8b949e']};
+  const CH = {appstore: ['App Store', 'var(--green)'], testflight: ['TestFlight', 'var(--orange)'], dev: ['Dev', 'var(--text-dim)']};
   const chBadge = u => {
     const c = CH[u.channel];
     return c ? `<span style="color:${esc(c[1])};font-size:0.85em">${esc(c[0])}</span>` : dimc;
@@ -4115,7 +4121,7 @@ function renderUserRows() {
       + (u.is_trial && !u.subscription_offer_id
         ? ' <span style="color:var(--accent);font-size:11px">TRIAL</span>'
         : '');
-    const simBadge = u.simulated_tier ? ` <span style="color:#FF9500;font-size:11px" title="Simulated as ${esc(u.simulated_tier)}">SIM:${esc(u.simulated_tier)}</span>` : '';
+    const simBadge = u.simulated_tier ? ` <span style="color:var(--orange);font-size:11px" title="Simulated as ${esc(u.simulated_tier)}">SIM:${esc(u.simulated_tier)}</span>` : '';
     const hrsUsed = u.hours_used != null ? u.hours_used.toFixed(1) : '0';
     const hrsLimit = u.hours_limit === -1 ? '&infin;' : (u.hours_limit != null ? u.hours_limit.toFixed(1) : '?');
     const pct = u.percent_used || 0;
@@ -4138,7 +4144,7 @@ function renderUserRows() {
       ? `<span style="color:${genOver ? 'var(--red)' : 'inherit'}">${genUsed} / ${genCap}</span>`
       : `${genUsed}`;
     const mkt = u.marketing_opt_in
-      ? '<span style="color:#4CAF50">Yes</span>'
+      ? '<span style="color:var(--green)">Yes</span>'
       : '<span style="color:var(--text-dim)">No</span>';
     return `<tr>
     <td>${u.is_anonymous
@@ -4296,7 +4302,7 @@ function renderUserAnalytics(rows) {
     </div>`).join('') || '<div style="color:var(--text-dim)">No location data yet.</div>';
 }
 
-function fmtMs(n) { return n == null ? '-' : (n > 1000 ? (n/1000).toFixed(1) + 's' : n + 'ms'); }
+function fmtMs(n) { return n == null ? 'n/a' : (n > 1000 ? (n/1000).toFixed(1) + 's' : n + 'ms'); }
 
 // HTML-escape for anything interpolated into a template. Lives at top level
 // as a hoisted declaration: it was previously a `const` INSIDE
@@ -5907,8 +5913,8 @@ function _latBucketLabel(key, bucket) {
   if (!key) return '';
   return bucket === 'hour' ? key.slice(5, 10) + ' ' + key.slice(11, 13) + 'h' : key.slice(5, 10);
 }
-function _latPct(v) { return v == null ? '-' : (v * 100).toFixed(1) + '%'; }
-function _latTps(v) { return v == null ? '-' : v.toFixed(1); }
+function _latPct(v) { return v == null ? 'n/a' : (v * 100).toFixed(1) + '%'; }
+function _latTps(v) { return v == null ? 'n/a' : v.toFixed(1); }
 
 async function loadLatency() {
   const daysEl = document.getElementById('lat-days');
@@ -5991,7 +5997,7 @@ async function loadJevHealth() {
 
 function renderJevHealth(d) {
   const p = d.process || {}, b = p.breaker || {}, s = d.summary || {}, h = d.haiku_judge || {};
-  const pct = (n, of) => (of ? (100 * n / of).toFixed(1) + '%' : '-');
+  const pct = (n, of) => (of ? (100 * n / of).toFixed(1) + '%' : 'n/a');
   const status = document.getElementById('jev-status');
   if (status) {
     const modePill = p.mode === 'off'
@@ -6003,7 +6009,7 @@ function renderJevHealth(d) {
     const key = p.key_configured ? '' : '<span class="jev-pill bad">no API key</span>';
     status.innerHTML = `${esc(p.model || '')}${modePill}${breakerPill}${key}`
       + ` <span title="Mode and breaker belong to the server process, so they are the same under every app filter">`
-      + `failures in a row ${esc(b.consecutive_failures ?? 0)} of ${esc(b.threshold ?? '-')} allowed, opened ${esc(b.opened_count_since_boot ?? 0)}x since boot</span>`;
+      + `failures in a row ${esc(b.consecutive_failures ?? 0)} of ${esc(b.threshold ?? 'n/a')} allowed, opened ${esc(b.opened_count_since_boot ?? 0)}x since boot</span>`;
   }
   const tile = (label, value, sub, cls) =>
     `<div class="card"><div class="label">${label}</div><div class="value">${value}</div>`
@@ -6012,14 +6018,14 @@ function renderJevHealth(d) {
   const kp = document.getElementById('jev-kpis');
   if (kp) kp.innerHTML = [
     tile('Attempts', (s.attempts ?? 0).toLocaleString(), `${(s.asked ?? 0).toLocaleString()} reached Jev`),
-    tile('Failure rate', s.failure_rate == null ? '-' : (100 * s.failure_rate).toFixed(1) + '%',
+    tile('Failure rate', s.failure_rate == null ? 'n/a' : (100 * s.failure_rate).toFixed(1) + '%',
          `${esc(s.failed ?? 0)} errors or timeouts`, failBad ? 'bad' : 'good'),
     tile('Haiku decided', pct(s.fell_back ?? 0, s.attempts), `${esc(s.fell_back ?? 0)} fallbacks`),
     tile('Jev p50', fmtMs(s.jev_p50_ms), `p95 ${fmtMs(s.jev_p95_ms)}`),
     tile('Haiku judge p50', fmtMs(h.p50_ms), `${esc(h.calls ?? 0)} calls, from the usage log`),
     tile('Shadow agreement', pct(s.shadow_agreed ?? 0, s.shadow_compared), `${esc(s.shadow_agreed ?? 0)} of ${esc(s.shadow_compared ?? 0)} compared`),
     tile('Jev cost', '$' + (s.cost_usd ?? 0).toFixed(4), 'input tokens only, output is free'),
-    tile('Marks per turn', (s.marks && s.marks.mark_rate_per_turn != null) ? (100 * s.marks.mark_rate_per_turn).toFixed(1) + '%' : '-',
+    tile('Marks per turn', (s.marks && s.marks.mark_rate_per_turn != null) ? (100 * s.marks.mark_rate_per_turn).toFixed(1) + '%' : 'n/a',
          s.marks && s.marks.turns_judged
            ? `${esc(s.marks.turns_with_a_mark)} of ${esc(s.marks.turns_judged)} turns; ${esc(s.marks.facts_marked)} of ${esc(s.marks.facts_checked)} facts`
            : 'no fact judgments yet'),
@@ -6047,7 +6053,7 @@ function renderJevHealth(d) {
     'judgment', 'judgments', {buckets: d.buckets || [], bucket: d.bucket || 'day'});
   const marksCell = r => {
     const m = r.marks || {};
-    if (!m.turns_judged) return '<td>-</td>';
+    if (!m.turns_judged) return '<td>n/a</td>';
     return `<td title="${esc(m.facts_marked)} of ${esc(m.facts_checked)} facts">${(100 * m.mark_rate_per_turn).toFixed(1)}% <span class="perf-sub">${esc(m.turns_with_a_mark)} of ${esc(m.turns_judged)}</span></td>`;
   };
   const jt = document.querySelector('#jev-judgments-table');
@@ -6055,7 +6061,7 @@ function renderJevHealth(d) {
     jt.querySelector('thead').innerHTML = '<tr><th>Judgment</th><th>Attempts</th><th>Reached Jev</th><th>Failed</th><th>Failure rate</th><th>Haiku decided</th><th>Jev p50</th><th>Jev p95</th><th>Marks per turn</th><th>Cost</th></tr>';
     jt.querySelector('tbody').innerHTML = (d.by_judgment || []).map(r =>
       `<tr><td title="${esc(r.judgment)}">${esc(JEV_JUDGMENTS[r.judgment] || r.judgment)}</td><td>${esc(r.attempts)}</td><td>${esc(r.asked)}</td><td>${esc(r.failed)}</td>`
-      + `<td>${r.failure_rate == null ? '-' : (100 * r.failure_rate).toFixed(1) + '%'}</td><td>${esc(r.fell_back)}</td>`
+      + `<td>${r.failure_rate == null ? 'n/a' : (100 * r.failure_rate).toFixed(1) + '%'}</td><td>${esc(r.fell_back)}</td>`
       + `<td>${fmtMs(r.jev_p50_ms)}</td><td>${fmtMs(r.jev_p95_ms)}</td>${marksCell(r)}<td>$${(r.cost_usd ?? 0).toFixed(4)}</td></tr>`
     ).join('') || '<tr><td colspan="10" class="perf-empty">Nothing recorded yet.</td></tr>';
   }
@@ -6064,10 +6070,10 @@ function renderJevHealth(d) {
     days.querySelector('thead').innerHTML = '<tr><th>Day (UTC)</th><th>Attempts</th><th>Reached Jev</th><th>Failed</th><th>Failure rate</th><th>Haiku decided</th><th>Skipped (breaker)</th><th>Jev p50</th><th>Jev p95</th><th>Marks per turn</th><th>Agreed</th></tr>';
     days.querySelector('tbody').innerHTML = (d.by_day || []).slice().reverse().map(r =>
       `<tr><td>${esc(r.date)}</td><td>${esc(r.attempts)}</td><td>${esc(r.asked)}</td><td>${esc(r.failed)}</td>`
-      + `<td>${r.failure_rate == null ? '-' : (100 * r.failure_rate).toFixed(1) + '%'}</td>`
+      + `<td>${r.failure_rate == null ? 'n/a' : (100 * r.failure_rate).toFixed(1) + '%'}</td>`
       + `<td>${esc(r.fell_back)}</td><td>${(r.outcomes || {}).breaker_open || 0}</td>`
       + `<td>${fmtMs(r.jev_p50_ms)}</td><td>${fmtMs(r.jev_p95_ms)}</td>${marksCell(r)}`
-      + `<td>${r.shadow_compared ? r.shadow_agreed + ' of ' + r.shadow_compared : '-'}</td></tr>`
+      + `<td>${r.shadow_compared ? r.shadow_agreed + ' of ' + r.shadow_compared : 'n/a'}</td></tr>`
     ).join('') || '<tr><td colspan="11" class="perf-empty">Nothing recorded yet.</td></tr>';
   }
   const fails = document.querySelector('#jev-failures-table');
@@ -6075,7 +6081,7 @@ function renderJevHealth(d) {
     fails.querySelector('thead').innerHTML = '<tr><th>When (UTC)</th><th>Judgment</th><th>Mode</th><th>Outcome</th><th>Error</th><th>Waited</th></tr>';
     fails.querySelector('tbody').innerHTML = (d.recent_failures || []).map(r =>
       `<tr><td>${esc((r.ts || '').slice(0, 19).replace('T', ' '))}</td><td>${esc(r.judgment)}</td><td>${esc(r.mode)}</td>`
-      + `<td>${esc(r.outcome)}</td><td>${esc(r.error_type || '-')}</td><td>${fmtMs(r.jev_ms)}</td></tr>`
+      + `<td>${esc(r.outcome)}</td><td>${esc(r.error_type || 'n/a')}</td><td>${fmtMs(r.jev_ms)}</td></tr>`
     ).join('') || '<tr><td colspan="6" class="perf-empty">No failures in this window.</td></tr>';
   }
 }
@@ -6098,7 +6104,7 @@ const _PERF_ICONS = {
 function _perfHeroCards(d) {
   const c = d.current || {}, p = d.previous || {}, b = d.buckets || [];
   const days = d.days;
-  const ms = v => (v == null ? '-' : fmtMs(Math.round(v)));
+  const ms = v => (v == null ? 'n/a' : fmtMs(Math.round(v)));
   // A previous window with no calls has no latency to compare against, so
   // its chip says so instead of inventing a change.
   const prevOk = p.n > 0;
@@ -6110,7 +6116,7 @@ function _perfHeroCards(d) {
      delta: delta(c.p50, p.p50, true), series: b.map(x => ({key: x.bucket, v: x.p50})), fmtv: x => 'median ' + ms(x)},
     {label: 'Slow tail (p95)', value: ms(c.p95), icon: 'tail', color: '#a78bfa',
      delta: delta(c.p95, p.p95, true), series: b.map(x => ({key: x.bucket, v: x.p95})), fmtv: x => 'p95 ' + ms(x)},
-    {label: 'Cost per call', value: c.cost_per_call == null ? '-' : '$' + c.cost_per_call.toFixed(4), icon: 'cost', color: '#fbbf24',
+    {label: 'Cost per call', value: c.cost_per_call == null ? 'n/a' : '$' + c.cost_per_call.toFixed(4), icon: 'cost', color: '#fbbf24',
      delta: delta(c.cost_per_call, p.cost_per_call, true), series: b.map(x => ({key: x.bucket, v: x.cost_per_call})), fmtv: x => '$' + x.toFixed(4) + ' a call'},
   ];
   return cards.map(k => `<div class="card ana-kpi">` +
@@ -6264,7 +6270,7 @@ function renderPerfKpis(d) {
   const c = d.current || {}, p = d.previous || {};
   const ms = v => fmtMs(v == null ? null : Math.round(v));
   const pctAbs = v => (v * 100).toFixed(1) + ' pts';
-  const tps = v => v == null ? '-' : v.toFixed(1);
+  const tps = v => v == null ? 'n/a' : v.toFixed(1);
   const hasTtft = !!d.ttft_recorded && c.ttft_p50 != null;
   const ttftValue = hasTtft
     ? `${ms(c.ttft_p50)}<span class="cov">· ${_latPct(c.ttft_coverage)} of calls</span>`
@@ -7285,9 +7291,9 @@ async function _loadEmail() {
   const evRows = events.events.map(e => `<tr>
     <td style="white-space:nowrap" title="${esc(e.received_at)}">${timeAgo(e.received_at)}</td>
     <td><span class="badge">${esc(e.event_type)}</span></td>
-    <td>${esc(e.recipient) || '<span style="color:var(--text-dim)">-</span>'}</td>
-    <td class="mono" style="font-size:11px">${esc(e.email_id) || '-'}</td>
-    <td>${esc(e.bounce_type) || '-'}</td>
+    <td>${esc(e.recipient) || '<span style="color:var(--text-dim)">n/a</span>'}</td>
+    <td class="mono" style="font-size:11px">${esc(e.email_id) || 'n/a'}</td>
+    <td>${esc(e.bounce_type) || 'n/a'}</td>
   </tr>`).join('');
   document.querySelector('#email-events-table tbody').innerHTML =
     evRows || '<tr><td colspan="5" style="text-align:center;color:var(--text-dim)">No events match current filters</td></tr>';
@@ -7299,7 +7305,7 @@ async function _loadEmail() {
       <td>${esc(s.recipient)}</td>
       <td><span class="badge ${cls}">${esc(s.reason)}</span></td>
       <td style="white-space:nowrap" title="${esc(s.suppressed_at)}">${timeAgo(s.suppressed_at)}</td>
-      <td class="mono" style="font-size:11px">${esc(s.source_event_id) || '-'}</td>
+      <td class="mono" style="font-size:11px">${esc(s.source_event_id) || 'n/a'}</td>
     </tr>`;
   }).join('');
   document.querySelector('#email-suppression-table tbody').innerHTML =
@@ -7328,9 +7334,9 @@ async function _loadErrors() {
     <td>${esc(e.provider)}</td>
     <td class="mono" style="font-size:11px">${esc(e.model)}</td>
     <td><span class="badge ${esc(e.status)}">${esc(e.status)}</span></td>
-    <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.error_message || '')}">${esc(e.error_message || '-')}</td>
+    <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.error_message || '')}">${esc(e.error_message || 'n/a')}</td>
     <td>${fmtMs(e.response_time_ms)}</td>
-    <td>${esc(e.call_type || '-')}</td>
+    <td>${esc(e.call_type || 'n/a')}</td>
   </tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--text-dim)">No errors</td></tr>';
 }
 
@@ -9038,6 +9044,7 @@ wireGridBalance();
     <input id="cmdk-input" type="text" role="combobox" aria-expanded="true" aria-controls="cmdk-list"
       aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Jump to a tab, app, user, or action">
     <ul id="cmdk-list" role="listbox" aria-label="Results"></ul>
+    <div id="cmdk-count" class="sr-only" role="status" aria-live="polite"></div>
     <div class="cmdk-hint" aria-hidden="true">Up and down to move, Enter to run, Esc to close</div>
   </div>
 </div>
@@ -9098,6 +9105,8 @@ function _paletteCtx() {
 function _paintPalette() {
   const list = document.getElementById('cmdk-list');
   const input = document.getElementById('cmdk-input');
+  const count = document.getElementById('cmdk-count');
+  if (count) count.textContent = _cmdkItems.length ? `${_cmdkItems.length} ${_cmdkItems.length === 1 ? 'result' : 'results'}` : 'No results';
   if (!_cmdkItems.length) {
     list.innerHTML = '<li class="cmdk-empty" role="option" aria-disabled="true" aria-selected="false">Nothing matches.</li>';
     input.removeAttribute('aria-activedescendant');
@@ -9149,7 +9158,15 @@ function _runPalette(i) {
     if (sel) { sel.value = r.period; refresh(true); }
   } else if (r.action === 'refresh') refresh();
   else if (r.action === 'theme') cycleTheme();
-  else if (r.user) { switchTab('users'); showUserDetail(r.user, r.email || 'User'); }
+  else if (r.user) {
+    switchTab('users');
+    // Focus lands on the user's panel once it has loaded, not back on the
+    // element that opened the palette (qa-ux r5).
+    Promise.resolve(showUserDetail(r.user, r.email || 'User')).then(() => {
+      const t = document.getElementById('user-detail-title');
+      if (t) { t.tabIndex = -1; t.focus(); }
+    }).catch(() => {});
+  }
 }
 
 document.addEventListener('keydown', e => {

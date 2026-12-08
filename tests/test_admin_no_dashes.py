@@ -34,3 +34,14 @@ def test_no_dash_in_anything_shown():
     bad = [(n, line.strip()[:120]) for n, line in _visible_lines()
            if "—" in line or "–" in line or "\\u2014" in line or "\\u2013" in line]
     assert not bad, bad
+
+
+def test_no_bare_hyphen_placeholder():
+    """An empty value reads "n/a", never a lone hyphen (qa-ux r5): fmt,
+    fmtCost, fmtMs, _latPct, _latTps and the local formatters. A sign
+    ('-' before a number) is the one hyphen string allowed."""
+    import re
+    pat = re.compile(r"(\?\?|\|\||\?|:)\s*['\"]-['\"]|>-<")
+    bad = [(n, line.strip()[:120]) for n, line in _visible_lines()
+           if pat.search(line) and "const sign =" not in line]
+    assert not bad, bad
