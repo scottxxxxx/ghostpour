@@ -98,6 +98,19 @@ def get_app(app_id: str | None) -> AppSpec | None:
     return all_apps().get(norm) if norm else None
 
 
+def spec_stores(spec: AppSpec) -> list[str]:
+    """The stores an app is sold in, sorted: Apple when it has a bundle id,
+    plus every store named under its `stores:` in apps.yml."""
+    return sorted(({"apple"} if spec.bundle_id else set()) | set(spec.stores))
+
+
+def app_stores(app_id: str | None) -> list[str]:
+    """Stores for one app id; [] for an app the registry does not know. The
+    one rule /admin/apps and the dashboard's store views both read."""
+    spec = get_app(app_id)
+    return spec_stores(spec) if spec else []
+
+
 def default_app_id() -> str:
     """The app a header-less client is (apps.yml `default_app`)."""
     return str(_registry().get("default_app") or FALLBACK_DEFAULT_APP)

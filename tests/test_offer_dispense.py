@@ -1,9 +1,9 @@
 """Per-user offer-code dispense: reserve-once idempotency, per-campaign pools,
 and resolve-time injection / CTA suppression on exhaustion.
 
-Resolve is device-anchored (auth optional), so idempotency and reserve-once are
-exercised across distinct device_ids without minting multiple authed users. The
-pool is seeded directly (the load-pool endpoint pulls from the Connect API, which
+Resolve is device-anchored (auth optional), but a code goes only to a
+signed-in user (QA H3, 2026-12-08), so these tests sign each "device" in as
+its own user. The pool is seeded directly (the load-pool endpoint pulls from the Connect API, which
 is unconfigured in tests).
 """
 
@@ -59,8 +59,20 @@ def _offer_campaign(client, cid, *, offer_id=OFFER, environment="sandbox"):
     assert r.status_code == 200, r.text
 
 
-def _resolve(client, device_id):
-    return client.get(f"/v1/promo/resolve?device_id={device_id}", headers=SS).json()
+def _resolve(client, device_id, *, signed_in=True):
+    """Resolve as a signed-in user named after the device (made on first use)."""
+    headers = dict(SS)
+    if signed_in:
+        from tests.conftest import _insert_user, _jwt_token
+        uid = "u-" + device_id
+        try:
+            import os
+            _insert_user(os.environ["CZ_DATABASE_URL"]
+                         .replace("sqlite+aiosqlite:///", ""), user_id=uid)
+        except sqlite3.IntegrityError:
+            pass
+        headers["Authorization"] = f"Bearer {_jwt_token(uid)}"
+    return client.get(f"/v1/promo/resolve?device_id={device_id}", headers=headers).json()
 
 
 def _offer_cta(resolved):
@@ -165,3 +177,99 @@ def test_load_pool_endpoint_validates_and_gates(client):
                         json={"offer_id": "x", "environment": "production", "batch_id": "b"})
     assert gated.status_code == 400
     assert "not provisioned" in gated.text.lower()
+
+
+# --- QA H3 (2026-12-08): no code without a signed-in user, per-IP cap, expiry ---
+
+def _reserved(db_path):
+    conn = sqlite3.connect(db_path)
+    try:
+        return conn.execute(
+            "SELECT COUNT(*) FROM offer_code_pool WHERE status='reserved'").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_a_signed_out_caller_gets_the_card_without_a_code(client, tmp_db_path):
+    _seed_pool(tmp_db_path, ["CODE1", "CODE2"])
+    _offer_campaign(client, "off_anon")
+    r = _resolve(client, "devX", signed_in=False)
+    assert r["campaign_id"] == "off_anon"
+    assert [c["cta_id"] for c in r["variant"]["native"]["ctas"]] == ["open"]
+    assert _reserved(tmp_db_path) == 0
+
+
+def test_an_anonymous_account_gets_no_code(client, tmp_db_path):
+    _seed_pool(tmp_db_path, ["CODE1"])
+    _offer_campaign(client, "off_anon_acct")
+    a = client.post("/auth/anonymous", json={"install_id": str(uuid.uuid4())}, headers=SS).json()
+    r = client.get("/v1/promo/resolve?device_id=devY",
+                   headers={**SS, "Authorization": f"Bearer {a['access_token']}"}).json()
+    assert _offer_cta(r) is None and _reserved(tmp_db_path) == 0
+
+
+def test_dispensing_is_capped_per_ip_but_the_card_never_is(client, tmp_db_path, monkeypatch):
+    """QA on #1331: the cap covers handing out codes, never the promo card."""
+    from app.routers import promo
+    monkeypatch.setattr(promo, "_DISPENSE_RPM_PER_IP", 3)
+    _seed_pool(tmp_db_path, [f"C{i}" for i in range(10)])
+    _offer_campaign(client, "off_cap")
+    from tests.conftest import _insert_user, _jwt_token
+    got = []
+    for i in range(5):
+        _insert_user(tmp_db_path, user_id=f"cap{i}")
+        r = client.get(f"/v1/promo/resolve?device_id=d{i}", headers={
+            **SS, "X-Forwarded-For": "203.0.113.9", "Authorization": f"Bearer {_jwt_token(f'cap{i}')}"}).json()
+        assert r["campaign_id"] == "off_cap"                     # the card always comes
+        got.append(_offer_cta(r) is not None)
+    assert got == [True, True, True, False, False]
+    # Signed-out resolves from that IP are never capped and never dispense.
+    for i in range(10):
+        r = client.get(f"/v1/promo/resolve?device_id=x{i}",
+                       headers={**SS, "X-Forwarded-For": "203.0.113.9"}).json()
+        assert r["campaign_id"] == "off_cap"
+    other = client.get("/v1/promo/resolve?device_id=d9", headers={
+        **SS, "X-Forwarded-For": "203.0.113.10", "Authorization": f"Bearer {_jwt_token('cap0')}"}).json()
+    assert _offer_cta(other) is not None
+
+
+def test_an_expired_code_is_never_handed_out(client, tmp_db_path):
+    _seed_pool(tmp_db_path, ["OLD", "NEW"])
+    conn = sqlite3.connect(tmp_db_path)
+    conn.execute("UPDATE offer_code_pool SET expires_at = '2020-01-01T08:00:00+00:00' WHERE code='OLD'")
+    conn.execute("UPDATE offer_code_pool SET expires_at = '2999-01-01T08:00:00+00:00' WHERE code='NEW'")
+    conn.commit()
+    conn.close()
+    _offer_campaign(client, "off_exp")
+    assert _offer_cta(_resolve(client, "devA"))["action"]["value"] == "NEW"
+    assert _offer_cta(_resolve(client, "devB")) is None           # only OLD left
+
+
+def test_a_reserved_code_that_expired_is_not_handed_back(client, tmp_db_path):
+    _seed_pool(tmp_db_path, ["FIRST", "SECOND"])
+    _offer_campaign(client, "off_exp2")
+    first = _offer_cta(_resolve(client, "devA"))["action"]["value"]
+    conn = sqlite3.connect(tmp_db_path)
+    conn.execute("UPDATE offer_code_pool SET expires_at = '2020-01-01T08:00:00+00:00' WHERE code=?",
+                 (first,))
+    conn.commit()
+    conn.close()
+    again = _offer_cta(_resolve(client, "devA"))
+    assert again is not None and again["action"]["value"] != first
+
+
+def test_load_pool_records_the_batch_expiry(client, tmp_db_path):
+    from app.services import offer_codes, offer_dispense
+    when = offer_codes.expiry_iso("2027-03-01")
+    assert when == "2027-03-01T08:00:00+00:00"                     # 12:00am Pacific (PST)
+    assert offer_codes.expiry_iso(None) is None and offer_codes.expiry_iso("soon") is None
+
+    async def load(db):
+        await offer_dispense.load_pool(db, offer_id="ld", environment="production",
+                                       codes=["A"], batch_id="b")
+        await offer_dispense.load_pool(db, offer_id="ld", environment="production",
+                                       codes=["A"], batch_id="b", expires_at=when)
+    _arun(tmp_db_path, load)
+    conn = sqlite3.connect(tmp_db_path)
+    assert conn.execute("SELECT expires_at FROM offer_code_pool WHERE code='A'").fetchone()[0] == when
+    conn.close()
