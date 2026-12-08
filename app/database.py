@@ -1649,6 +1649,10 @@ MIGRATIONS = [
     # (Shoulder Surf), because those paths only ever move users.tier. A
     # writer for another app's subscription sets it.
     "ALTER TABLE subscription_status ADD COLUMN app_id TEXT",
+    # When a pooled offer code stops working (QA H3, 2026-12-08), from the
+    # batch's expirationDate in App Store Connect. NULL = unknown, which
+    # dispenses as before; a code past it is never handed out.
+    "ALTER TABLE offer_code_pool ADD COLUMN expires_at TEXT",
 ]
 
 

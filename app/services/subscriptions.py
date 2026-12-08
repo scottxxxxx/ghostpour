@@ -394,15 +394,22 @@ def classify_status(row: dict) -> str:
     return "active_unpriced"
 
 
-async def subscription_truth(db: aiosqlite.Connection) -> dict:
+async def subscription_truth(db: aiosqlite.Connection, stores: tuple[str, ...] = ()) -> dict:
     """The headline the Subscriptions tab should quote, and the per-subscriber
     rows behind it. Production only; money recognised only where Apple
     reported a non-zero charge (Scott, 2026-09-10: "we should not recognize
-    MRR since we have never received money")."""
+    MRR since we have never received money").
+
+    `stores` narrows to the dashboard's store filter (empty = every store).
+    app/services/admin_stores.py reads a missing store column as Apple's."""
+    from app.services.admin_stores import store_clause
+    s_where, s_params = await store_clause(db, "subscription_status", stores, "s")
+    e_where, e_params = await store_clause(db, "subscription_events", stores)
     rows = [dict(r) for r in await (await db.execute(
         """SELECT s.*, u.email, u.apple_sub, u.tier AS current_tier FROM subscription_status s
            LEFT JOIN users u ON u.id = s.user_id
-          ORDER BY s.expires_at DESC""")).fetchall()]
+          WHERE 1=1""" + s_where + """
+          ORDER BY s.expires_at DESC""", s_params)).fetchall()]
     # Anonymous buyers have no email, so the row used to read as a bare id;
     # label them, and mark accounts that are one person on several devices,
     # the way the Users tab does (Scott, 2026-09-27).
@@ -450,9 +457,9 @@ async def subscription_truth(db: aiosqlite.Connection) -> dict:
         # notice for the same charge would count it twice too.
         """SELECT currency, SUM(p) AS total FROM (
              SELECT currency, MAX(price_paid) AS p FROM subscription_events
-              WHERE environment=? AND price_paid > 0
+              WHERE environment=? AND price_paid > 0""" + e_where + """
               GROUP BY COALESCE(transaction_id, id), currency)
-            GROUP BY currency""", (PRODUCTION,)) as cur:
+            GROUP BY currency""", (PRODUCTION, *e_params)) as cur:
         async for r in cur:
             received[r["currency"] or "?"] = round(r["total"] or 0.0, 2)
     last = await (await db.execute("SELECT MAX(checked_at) AS t FROM subscription_status")).fetchone()
@@ -723,16 +730,21 @@ async def user_timeline(db: aiosqlite.Connection, user_id: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-async def recent_events(db: aiosqlite.Connection, limit: int = 200) -> list[dict]:
-    """Newest events across all users, enriched with the user's email/tier."""
+async def recent_events(db: aiosqlite.Connection, limit: int = 200,
+                        stores: tuple[str, ...] = ()) -> list[dict]:
+    """Newest events across all users, enriched with the user's email/tier.
+    `stores` narrows to the dashboard's store filter (empty = every store)."""
+    from app.services.admin_stores import store_clause
     limit = max(1, min(limit, 1000))
+    where, params = await store_clause(db, "subscription_events", stores, "e")
     rows = await (await db.execute(
         "SELECT e.user_id, e.event_type, e.from_tier, e.to_tier, e.product_id, "
         "e.environment, e.source, e.price_usd, e.effective_at, e.offer_id, "
         "u.email, u.tier AS current_tier "
         "FROM subscription_events e LEFT JOIN users u ON u.id = e.user_id "
+        "WHERE 1=1" + where + " "
         "ORDER BY e.effective_at DESC, e.recorded_at DESC LIMIT ?",
-        (limit,),
+        (*params, limit),
     )).fetchall()
     return [dict(r) for r in rows]
 

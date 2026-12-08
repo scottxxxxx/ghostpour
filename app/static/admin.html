@@ -482,7 +482,31 @@
   .simulate-btn:hover { border-color: var(--accent); color: var(--accent); }
   .simulate-btn.active { border-color: var(--green); color: var(--green); background: rgba(63,185,80,0.1); }
 
+  /* Live Log rows. The seven fixed-width cells add up to about 420 px, so
+     on a phone the flexible path cell got zero width and every row showed
+     time, method and status with no path at all (2026-12-08 audit at
+     390 px). Under 600 px the path takes its own line and the IP goes. */
+  .ll-row { cursor: pointer; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; background: var(--surface); transition: background 0.1s; }
+  .ll-row:hover { background: var(--bg); }
+  .ll-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ll-time { color: var(--text-dim); min-width: 70px; }
+  .ll-method { color: var(--accent); min-width: 50px; font-weight: 600; }
+  .ll-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ll-status { font-weight: 600; min-width: 30px; }
+  .ll-num { color: var(--text-dim); min-width: 50px; text-align: right; }
+  .ll-small { font-size: 11px; }
+
   @media (max-width: 600px) {
+    /* Eighteen wrapped pills took five rows (about 210 px) above every tab
+       on a phone. One swipeable row instead; the fade on the right edge is
+       the hint that more tabs sit past it, and _showTab() scrolls the
+       active one into view. */
+    .tabs { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
+            -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tab { scroll-snap-align: start; padding: 8px 12px; }
+    .ll-path { order: 10; flex-basis: 100%; }
+    .ll-ip { display: none; }
     .cards { grid-template-columns: repeat(2, 1fr); }
     .tier-grid { grid-template-columns: 1fr; }
     body { padding: 12px; }
@@ -508,7 +532,10 @@
       <h1>GhostPour</h1>
       <h2><span id="dash-subtitle">Admin Dashboard</span> <span id="build-badge" style="font-size:11px;color:var(--text-dim);font-weight:normal;margin-left:8px;"></span></h2>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;">
+    <!-- flex-wrap: with a store select beside the app and period ones the
+         row is wider than a phone, and without wrap Refresh fell off the
+         right edge at 390 px (2026-12-08). -->
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
       <!-- App filter. The visible control is a checkbox dropdown so more
            than one tenant can be selected at once; the hidden #app input
            still holds the comma-joined value, because several panels read
@@ -536,6 +563,14 @@
           <div id="app-filter-list"></div>
         </div>
       </div>
+      <!-- Store filter (2026-12-08). Built from the `stores` list /admin/apps
+           derives from apps.yml, never typed here: Apple for an app with
+           a bundle_id, and an app that lists Google Play or Amazon under
+           `stores:` brings that store into this list with no page edit.
+           Panels whose data carries a store follow it; each says so. -->
+      <select class="period-select" id="store" aria-label="Store" onchange="applyStoreFilter()">
+        <option value="">All stores</option>
+      </select>
       <!-- refresh(true): a period change marks every tab stale and fetches
            only the tab on screen (audit and live page of 2026-10-31, one
            period change fired 6 to 8 requests whatever tab was open). The
@@ -564,27 +599,27 @@
   <!-- Tabs. role/tabindex/aria-selected make the strip reachable by
        keyboard (2026-10-31); wireTabKeyboard() at the end of the script
        handles the keys and keeps aria-selected in step with .active, so
-       switchTab() is untouched. Label text is load-bearing: switchTab
-       matches the active tab by the first four letters of its label. -->
+       switchTab() is untouched. Every tab names its id in data-tab and
+       _showTab() matches on that alone, so a label can be renamed freely. -->
   <div class="tabs" role="tablist" aria-label="Dashboard sections">
-    <div class="tab active" role="tab" tabindex="0" aria-selected="true" onclick="switchTab('overview')">Overview</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('models')">Models</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('users')">Users</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('tiers')">Tiers</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('entitlements')">Entitlements</div>
+    <div class="tab active" role="tab" tabindex="0" aria-selected="true" data-tab="overview" onclick="switchTab('overview')">Overview</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="models" onclick="switchTab('models')">Models</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="users" onclick="switchTab('users')">Users</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="tiers" onclick="switchTab('tiers')">Tiers</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="entitlements" onclick="switchTab('entitlements')">Entitlements</div>
     <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="latency" onclick="switchTab('latency')">Performance</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('providers')">Providers</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('errors')">Errors</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('email')">Email</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('alerts')">Alerts</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('configs')">Configs</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('campaigns')">Campaigns</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('acquisition')">Acquisition</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('subscriptions')">Subscriptions</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('transcripts')">Transcripts</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('routing')">Model Routing</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('livelog')">Live Log</div>
-    <div class="tab" role="tab" tabindex="0" aria-selected="false" onclick="switchTab('telemetry')">Telemetry</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="providers" onclick="switchTab('providers')">Providers</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="errors" onclick="switchTab('errors')">Errors</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="email" onclick="switchTab('email')">Email</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="alerts" onclick="switchTab('alerts')">Alerts</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="configs" onclick="switchTab('configs')">Configs</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="campaigns" onclick="switchTab('campaigns')">Campaigns</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="acquisition" onclick="switchTab('acquisition')">Acquisition</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="subscriptions" onclick="switchTab('subscriptions')">Subscriptions</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="transcripts" onclick="switchTab('transcripts')">Transcripts</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="routing" onclick="switchTab('routing')">Model Routing</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="livelog" onclick="switchTab('livelog')">Live Log</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="telemetry" onclick="switchTab('telemetry')">Telemetry</div>
   </div>
 
   <!-- Overview -->
@@ -603,7 +638,7 @@
         <div class="card viz-card"><h4>Meetings by Device</h4><div id="ana-devices"></div></div>
         <div class="card viz-card"><h4>Devices by iOS Version</h4><div id="ana-os"></div></div>
         <div class="card viz-card"><h4>AI Cost by Model</h4><div id="ana-cost"></div></div>
-        <div class="card viz-card"><h4>Tier Mix</h4><div id="ana-tiers"></div></div>
+        <div class="card viz-card"><h4>Tier Mix <span class="dash-note">all apps</span></h4><div id="ana-tiers"></div></div>
         <div class="card viz-card"><h4>Key Takeaways</h4><div id="ana-takeaways"></div></div>
       </div>
     </div>
@@ -613,7 +648,7 @@
       <div class="dash-group"><h3>Today</h3><div class="cards" id="today-cards"></div></div>
       <div class="dash-group span-2"><h3 id="period-label">Last 7 Days</h3><div class="cards" id="period-cards"></div></div>
     </div>
-    <h3>Users</h3>
+    <h3>Users <span class="dash-note">all apps: accounts are not split by app, so the app filter does not narrow these cards</span></h3>
     <div class="cards" id="user-cards"></div>
 
     <div class="dash-grid wide" style="margin-bottom:28px">
@@ -624,7 +659,7 @@
         </tr></thead><tbody></tbody></table></div>
         <div id="alloc-alerts-none" class="card" style="text-align:center;color:var(--text-dim)">No users above 80% allocation</div>
       </div>
-      <div class="dash-group"><h3>Trial Funnel</h3><div class="cards" id="trial-cards"></div></div>
+      <div class="dash-group"><h3>Trial Funnel <span class="dash-note">by account tier, not by Apple charge</span></h3><div class="cards" id="trial-cards"></div></div>
       <div class="dash-group"><h3>Cache Savings</h3><div class="cards" id="cache-cards"></div></div>
     </div>
 
@@ -948,7 +983,7 @@
         </div>
       </div>
       <div id="registry-testers" style="font-size:12px;color:var(--text-dim);margin-bottom:8px"></div>
-      <div id="registry-table"></div>
+      <div id="registry-table" class="table-wrap"></div>
     </div>
     <div id="config-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(300px,30%)),1fr));gap:12px;margin-bottom:16px"></div>
     <div id="config-editor-wrap" style="display:none">
@@ -1269,6 +1304,7 @@
       </div>
     </div>
     <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px"><strong style="color:var(--accent)">Not affected by the app filter.</strong> Apple issues subscriptions per developer TEAM, so a subscription belongs to the account rather than to one app. These numbers are always every app together, whatever is selected above.</p>
+    <p id="sub-store-scope" style="color:var(--text-dim);margin-bottom:12px;font-size:13px"></p>
     <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Money is recognised only where Apple reported a non-zero charge for the current period. A free trial or an offer code is not revenue, whatever tier it unlocks. "Refresh from Apple" pulls each subscription's status (trial, offer, auto-renew on or off, price) straight from Apple's subscription-status endpoint; Reconcile fixes tier drift.</p>
     <div class="cards" id="sub-kpis"></div>
     <div class="card" style="padding:16px;margin-top:16px">
@@ -1341,10 +1377,10 @@
 
   <!-- Live Log -->
   <div id="tab-livelog" class="section">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+    <div style="display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;margin-bottom:12px">
       <h3 style="margin:0">Live Request Log</h3>
-      <div style="display:flex;gap:8px;align-items:center">
-        <input type="text" id="livelog-filter" placeholder="Filter by path (e.g. config, chat, tiers)" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text);width:220px" oninput="filterLiveLog()">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <input type="text" id="livelog-filter" aria-label="Filter by path" placeholder="Filter by path (e.g. config, chat, tiers)" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text);width:220px;max-width:100%" oninput="filterLiveLog()">
         <label style="font-size:12px;color:var(--text-dim)">
           <input type="checkbox" id="livelog-auto" checked> Auto-refresh (5s)
         </label>
@@ -1710,7 +1746,7 @@ function login() {
       document.getElementById('auth-screen').style.display = 'none';
       document.getElementById('dashboard').style.display = 'block';
       document.getElementById('auth-error').textContent = '';
-      loadAppFilter(apps.apps || []);
+      loadAppFilter(apps.apps || [], apps.default_app, apps.stores);
       _restoreViewState();
       refresh();
     })
@@ -1759,11 +1795,13 @@ function _markAllStale() {
 function _viewHash() {
   const days = document.getElementById('period')?.value || '';
   const app = document.getElementById('app')?.value || '';
+  const store = document.getElementById('store')?.value || '';
   // App ids are joined with a literal comma so the URL reads as the filter
   // does; URLSearchParams on the way back in accepts either spelling.
   return '#tab=' + encodeURIComponent(_activeTab)
     + (days ? '&days=' + encodeURIComponent(days) : '')
-    + (app ? '&app=' + encodeURIComponent(app).replace(/%2C/gi, ',') : '');
+    + (app ? '&app=' + encodeURIComponent(app).replace(/%2C/gi, ',') : '')
+    + (store ? '&store=' + encodeURIComponent(store) : '');
 }
 function _writeViewHash() {
   const h = _viewHash();
@@ -1791,6 +1829,9 @@ function _restoreViewState() {
     if (all) all.checked = _checkedApps().length === 0;
     applyAppFilter(false);
   }
+  const store = p.get('store');
+  const storeSel = document.getElementById('store');
+  if (store && storeSel && Array.from(storeSel.options || []).some(o => o.value === store)) storeSel.value = store;
   const tab = p.get('tab');
   if (tab && tab !== _activeTab && document.getElementById('tab-' + tab)) _showTab(tab);
 }
@@ -1800,10 +1841,13 @@ function _restoreViewState() {
 // not.
 function _showTab(name) {
   _activeTab = name;
-  // A tab whose label no longer starts with its id (Performance is
-  // 'latency') names its id in data-tab; the others still match by text.
-  document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active',
-    t.dataset.tab ? t.dataset.tab === name : t.textContent.toLowerCase().includes(name.slice(0,4))));
+  // Every tab names its id in data-tab and matches on it exactly. Until
+  // 2026-12-08 the others matched the first four letters of the label, so
+  // opening Models ('mode') also lit Model Routing and set aria-selected on
+  // both.
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  // On a phone the strip is one scrolling row; keep the open tab in it.
+  try { document.querySelector(`.tab[data-tab="${name}"]`)?.scrollIntoView({block: 'nearest', inline: 'nearest'}); } catch (e) {}
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
   document.getElementById('tab-' + name).classList.add('active');
   _writeViewHash();
@@ -1861,8 +1905,18 @@ function switchTab(name) {
   // after the tab is visible.)
   if (name === 'users') {
     const st = _heatMaps['users-world-map'];
-    if (st && st.map) { try { st.map.updateSize(); } catch (e) {} }
+    if (st && st.map && !st.deferred) { try { st.map.updateSize(); } catch (e) {} }
   }
+  _drawDeferredHeatMaps();
+}
+
+// Builds every heat map whose draw was put off because its tab was hidden
+// and that is now on screen (see the offsetWidth check in _drawHeatMap).
+function _drawDeferredHeatMaps() {
+  Object.entries(_heatMaps).forEach(([id, st]) => {
+    const el = document.getElementById(id);
+    if (st && st.deferred && el && el.offsetWidth) _drawHeatMap(id, true);
+  });
 }
 
 // A hash edited by hand, or a shared link pasted over an already open page,
@@ -2205,11 +2259,11 @@ async function _renderAnalytics(dash, days, app) {
   document.getElementById('ana-kpis').innerHTML = _anaKpiCards([
     {label: 'Meetings', icon: 'meetings', color: '#4c9aff', value: tel ? (+k.meeting_starts || 0).toLocaleString() : na,
      delta: tel ? _anaDelta(+k.meeting_starts || 0, tp && tp.meeting_starts, days) : '', series: _anaFill(tdaily, 'meetings', days), fmtv: x => _anaN(x, 'meeting')},
-    {label: 'Active Users', icon: 'users', color: '#a78bfa', value: (dash.window_users || 0).toLocaleString(),
+    {label: 'Users Who Called', icon: 'users', color: '#a78bfa', value: (dash.window_users || 0).toLocaleString(),
      delta: _anaDelta(dash.window_users || 0, dp && dp.users, days), series: _anaFill(daily, 'users', days), fmtv: x => _anaN(x, 'user')},
     {label: 'Devices', icon: 'devices', color: '#2dd4bf', value: tel ? (+k.distinct_devices || 0).toLocaleString() : na,
      delta: tel ? _anaDelta(+k.distinct_devices || 0, tp && tp.distinct_devices, days) : '', series: _anaFill(tdaily, 'devices', days), fmtv: x => _anaN(x, 'device')},
-    {label: 'Total AI Cost', icon: 'cost', color: '#8b5cf6', value: '$' + cost.toFixed(2),
+    {label: 'AI Cost', icon: 'cost', color: '#8b5cf6', value: '$' + cost.toFixed(2),
      delta: _anaDelta(cost, dp && dp.cost_usd, days, true), series: _anaFill(daily, 'cost', days), fmtv: x => '$' + x.toFixed(2)},
   ]);
   const money = v => '$' + v.toFixed(2);
@@ -2223,7 +2277,7 @@ async function _renderAnalytics(dash, days, app) {
   const paid = (byTier.plus || 0) + (byTier.pro || 0);
   const tierTotal = tierRows.reduce((t, r) => t + r.value, 0);
   _renderStackBar('ana-tiers', tierRows, {unit: 'users',
-    headline: tierTotal ? `paid ${paid} of ${tierTotal} (${Math.round(100 * paid / tierTotal)}%)` : '', empty: 'No users yet.'});
+    headline: tierTotal ? `Plus or Pro tier ${paid} of ${tierTotal} (${Math.round(100 * paid / tierTotal)}%), not Apple's paying count` : '', empty: 'No users yet.'});
   if (!tel) {
     ['ana-models', 'ana-devices', 'ana-os', 'ana-takeaways'].forEach(id =>
       document.getElementById(id).innerHTML = '<div class="share-empty">Telemetry did not load. Refresh to retry.</div>');
@@ -2321,11 +2375,30 @@ function _telPopulateOpts(selectId, prefix, values, current) {
 }
 
 // --- Subscriptions tab -------------------------------------------------------
+// Says which numbers the store filter reached, from the server's echo
+// (store_filter, store_scoped) rather than from what the page asked for.
+// The run-rate and tier history are replayed from account tiers, which
+// carry no store, so they stay every store whatever is picked.
+function _renderSubStoreScope(rep) {
+  const el = document.getElementById('sub-store-scope');
+  if (!el) return;
+  const picked = rep.store_filter || [];
+  if (!picked.length) {
+    el.textContent = _STORES.length > 1 ? `All stores: ${_STORES.map(s => s.label || s.id).join(', ')}.` : '';
+    return;
+  }
+  const reached = (rep.store_scoped || []).includes('truth');
+  el.innerHTML = `<strong style="color:var(--accent)">Store: ${esc(picked.map(storeLabel).join(', '))}.</strong> ` +
+    (reached
+      ? 'Paying now, received, trialing and the subscriber table follow it, as do the events and one-time unlocks below. The run-rate cards and monthly history are replayed from account tiers, which carry no store, so they are every store.'
+      : 'This server did not apply the store filter, so every number here is every store.');
+}
+
 async function loadSubscriptions() {
   try {
     const [repResp, evResp] = await Promise.all([
-      fetch(`${BASE}/webhooks/admin/subscriptions`, {headers:{'X-Admin-Key':adminKey}}),
-      fetch(`${BASE}/webhooks/admin/subscriptions/events?limit=200`, {headers:{'X-Admin-Key':adminKey}}),
+      fetch(`${BASE}/webhooks/admin/subscriptions${storeQuery().replace(/^&/, '?')}`, {headers:{'X-Admin-Key':adminKey}}),
+      fetch(`${BASE}/webhooks/admin/subscriptions/events?limit=200${storeQuery()}`, {headers:{'X-Admin-Key':adminKey}}),
     ]);
     if (!repResp.ok) {
       document.getElementById('sub-kpis').innerHTML =
@@ -2335,6 +2408,7 @@ async function loadSubscriptions() {
     const rep = await repResp.json();
     const events = evResp.ok ? (await evResp.json()).events : [];
     _renderSubscriptions(rep, events);
+    _renderSubStoreScope(rep);
     _loadUnlocks();
     _loadAppleCloudUsers();
     _loadReturnVisits();
@@ -2348,7 +2422,7 @@ async function loadSubscriptions() {
 async function _loadUnlocks() {
   const kp = document.getElementById('unlock-kpis');
   try {
-    const resp = await fetch(`${BASE}/webhooks/admin/subscriptions/unlocks?days=365`, {headers:{'X-Admin-Key':adminKey}});
+    const resp = await fetch(`${BASE}/webhooks/admin/subscriptions/unlocks?days=365${storeQuery()}`, {headers:{'X-Admin-Key':adminKey}});
     if (!resp.ok) { kp.innerHTML = `<div class="card">Unlocks load failed (${esc(resp.status)})</div>`; return; }
     _renderUnlocks(await resp.json());
   } catch (e) { kp.innerHTML = '<div class="card">Unlocks load failed</div>'; }
@@ -2456,7 +2530,8 @@ function _renderSubscriptions(rep, events) {
   const runRate = '$' + (s.current_mrr_gross_usd || 0).toLocaleString();
   document.getElementById('sub-kpis').innerHTML = [
     {label: 'Paying now (production)', value: (t.paying_now || 0).toLocaleString(),
-     hint: t.paying_now ? 'non-zero charge on the current period' : 'nobody has been charged yet'},
+     hint: (t.paying_now ? 'non-zero charge on the current period' : 'nobody has been charged yet') +
+       '; counts stats-excluded accounts too, unlike Overview'},
     {label: 'Recognised MRR', value: '$' + (t.mrr_recognized_usd || 0).toLocaleString(),
      hint: `net $${(t.mrr_recognized_net_usd || 0).toLocaleString()} after Apple's 15%`},
     {label: 'Received to date', value: recv, hint: 'sum of charges Apple reported, by currency'},
@@ -2584,7 +2659,7 @@ function _renderSubscriberTruth(t) {
       <td>${r.is_anonymous
         ? `<span style="color:var(--text-dim)">Anonymous</span> <span style="color:var(--text-dim);font-size:11px">${esc((r.user_id || '').slice(0, 8))}</span>`
         : esc(r.email || (r.user_id || '').slice(0, 8))}${(r.linked_devices || 1) > 1 ? ` <span class="badge" title="One person, ${esc(r.linked_devices)} ${r.is_anonymous ? 'devices' : 'accounts'} (linked by a restore or sign-in)">${esc(r.linked_devices)} ${r.is_anonymous ? 'devices' : 'accounts'}</span>` : ''}</td>
-      <td>${esc(r.tier || '')}</td>
+      <td>${esc(r.tier || '')}${r.store && r.store !== 'apple' ? ` <span class="badge" title="Bought through ${esc(storeLabel(r.store))}">${esc(storeLabel(r.store))}</span>` : ''}</td>
       <td>${r.current_tier && r.current_tier !== r.tier
         ? `<span style="color:#d29922" title="Not on the plan's tier: no paid access">${esc(r.current_tier)}</span>`
         : esc(r.current_tier || '')}</td>
@@ -4013,8 +4088,9 @@ let _panelErrors = [];
 // while hidden (or resized afterwards) needs an explicit re-measure.
 window.addEventListener('resize', () => {
   Object.values(_heatMaps).forEach(st => {
-    if (st.map) { try { st.map.updateSize(); } catch (e) {} }
+    if (st.map && !st.deferred) { try { st.map.updateSize(); } catch (e) {} }
   });
+  _drawDeferredHeatMaps();
 });
 
 
@@ -4267,6 +4343,12 @@ function _heatPanRange(mapSize, viewSize) {
 function _freeHeatPan(m) {
   const strict = m._applyTransform;
   m._applyTransform = function () {
+    // A map in a hidden tab has no size, and the library's own resize
+    // handler still lands here: any transform computed from a zero width is
+    // scale(NaN) (QA round 3, 22 to 32 console errors per pass). Skip it;
+    // _drawDeferredHeatMaps sizes the map when its tab is shown.
+    const box = this.container;
+    if (!this._width || !this._height || (box && box.offsetWidth === 0)) return;
     if (!(this.scale > this._baseScale * 1.001)) return strict.call(this);
     const [x0, x1] = _heatPanRange(this._defaultWidth, this._width / this.scale);
     const [y0, y1] = _heatPanRange(this._defaultHeight, this._height / this.scale);
@@ -4295,6 +4377,13 @@ function _drawHeatMap(elId, keepViewport) {
   const st = _heatMaps[elId];
   const el = document.getElementById(elId);
   if (!st || !el) return;
+  // A map built while its tab is hidden measures a 0x0 box: it paints
+  // blank, and the updateSize() that runs when the tab opens then writes
+  // transform="scale(NaN) translate(NaN, NaN)" (two console errors on every
+  // first open of Users, 2026-12-08 audit). Build it when it is on screen
+  // instead: _drawDeferredHeatMaps() runs on every tab switch and resize.
+  if (!el.offsetWidth) { st.deferred = true; return; }
+  st.deferred = false;
 
   // The US view needs the vendored map to have registered itself.
   // jsVectorMap.maps is not public in the 1.6 build the CDN serves today
@@ -4702,19 +4791,58 @@ function appQuery() {
   return app ? `&app=${encodeURIComponent(app)}` : '';
 }
 
+// Selected store as a URL suffix ('' = every store), the store twin of
+// appQuery(). Only endpoints whose rows carry a store take it.
+function storeQuery() {
+  const store = document.getElementById('store')?.value || '';
+  return store ? `&store=${encodeURIComponent(store)}` : '';
+}
+function storeLabel(id) {
+  return (_STORES.find(s => s.id === id) || {}).label || id || 'App Store';
+}
+// A store change is a filter change, exactly like the app filter's.
+function applyStoreFilter() { refresh(true); }
+
 // --- App filter (checkbox dropdown) ----------------------------------------
 // Holistic by default: nothing checked in the list means every app, which is
 // the same thing an empty `app` param means server-side. Narrowing is always
 // the deliberate act.
 let _APPS = [];
+let _STORES = [];
+let _DEFAULT_APP = 'shouldersurf';  // replaced by /admin/apps default_app on login
+
+// Display name for an app id, from the same /admin/apps registry the filter
+// is built from. Panels used to carry their own label maps (Configs,
+// Campaigns, Usage by Place), so a registered app showed as its raw id on
+// one screen and its label on the next, and a new app needed three edits.
+// 'shared' is a config bucket rather than an app, so it keeps a name here.
+function appLabel(id) {
+  const hit = _APPS.find(a => a.id === id);
+  if (hit && hit.label) return hit.label;
+  return id === 'shared' ? 'Shared / Internal' : (id || 'unknown');
+}
+// Registry order (apps.yml), then anything else alphabetically, then the
+// 'shared' bucket last. Used to order per-app sections.
+function appOrder(ids) {
+  const reg = _APPS.map(a => a.id);
+  const rank = id => id === 'shared' ? 1e6 : (reg.indexOf(id) >= 0 ? reg.indexOf(id) : 1e5);
+  return [...ids].sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
+}
 
 // Populates the filter from the /admin/apps body login() already fetched
 // as its key check (2026-10-31; this used to fetch /apps a second time).
 // Synchronous on purpose: login() calls refresh() right after, and
 // refresh() reads the #app value this sets, so there must be no await
 // between the two.
-function loadAppFilter(apps) {
+function loadAppFilter(apps, defaultApp, stores) {
   _APPS = apps || [];
+  if (defaultApp) _DEFAULT_APP = defaultApp;
+  // The store list rides in the same body. An older server sends none, and
+  // then the only store there is is Apple's.
+  _STORES = (stores && stores.length) ? stores : [{id: 'apple', label: 'App Store'}];
+  const storeSel = document.getElementById('store');
+  if (storeSel) storeSel.innerHTML = '<option value="">All stores</option>' +
+    _STORES.map(s => `<option value="${esc(s.id)}">${esc(s.label || s.id)}</option>`).join('');
   const list = document.getElementById('app-filter-list');
   if (!list) return;
   list.innerHTML = _APPS.map(a => `
@@ -4910,14 +5038,15 @@ async function refresh(filterChanged = false) {
   document.getElementById('period-cards').innerHTML =
     card('Total Requests', fmt(u.total_requests), 'accent', `${fmt(u.successful)} OK / ${fmt(u.errors||0)} errors`) +
     card('Total Tokens', fmt(u.total_tokens), '', `${fmt(u.total_input_tokens)} in / ${fmt(u.total_output_tokens)} out`) +
-    card('Total Cost', fmtCost(u.total_cost_usd), 'green') +
+    card('AI Cost (usage log)', fmtCost(u.total_cost_usd), 'green',
+      (dash.by_model || []).some(m => m.separate_ledger) ? 'Jev judgments are billed in their own ledger and are not in this total' : '') +
     card('Avg Latency', fmtMs(u.avg_latency_ms), 'orange', `Min ${fmtMs(u.min_latency_ms)} / Max ${fmtMs(u.max_latency_ms)}`) +
     card('Error Rate', errRate, (parseFloat(errRate) > 5 ? 'red' : 'green'));
 
   // User summary cards
   document.getElementById('user-cards').innerHTML =
     card('Total Users', fmt(dash.users.total), 'accent') +
-    card('Active Users', fmt(dash.users.active), 'green') +
+    card('Enabled Accounts', fmt(dash.users.active), 'green', 'accounts not switched off, whether or not they called') +
     (dash.users.people != null ? card('People', fmt(dash.users.people), 'green') : '') +
     (dash.users.anonymous ? card('Anonymous', `${fmt(dash.users.anonymous.people)} people · ${fmt(dash.users.anonymous.accounts)} devices · ${fmt(dash.users.anonymous.with_plan)} paid`, 'purple') : '') +
     Object.entries(dash.users.by_tier||{}).map(([t,c]) => card(t.charAt(0).toUpperCase()+t.slice(1), fmt(c), 'purple')).join('');
@@ -4992,8 +5121,9 @@ async function refresh(filterChanged = false) {
     : 'N/A';
   document.getElementById('trial-cards').innerHTML =
     card('Active Trials', fmt(trials.active_trials || 0), 'accent') +
-    card('Converted', fmt(trials.converted_subscribers || 0), 'green') +
-    card('Conversion Rate', trialConvRate, 'purple');
+    card('On a plan tier', fmt(trials.converted_subscribers || 0), 'green',
+      'any tier above free, not in a trial: includes granted, automation and offer-code accounts. Paying now is on Subscriptions') +
+    card('Plan tier share', trialConvRate, 'purple', 'plan tiers over plan tiers plus trials');
 
   // Cache savings
   const cache = dash.cache_savings || {};
@@ -5167,11 +5297,10 @@ async function _loadUsageByPlace(days, app) {
   const byCountry = placeCountryCounts(d.by_ip_country, Object.values(byState).reduce((a, b) => a + b, 0));
   // Say which apps the map is counting (Scott, 2026-11-26: it read as an
   // unlabeled N-400 map). Named from the rows, so a filter shows in it.
-  const placeApps = {n400: 'N-400 Helper', i765: 'I-765', shouldersurf: 'Shoulder Surf', techrehearsal: 'Tech Rehearsal'};
   const inMap = [...new Set([...(d.by_ip_country || []), ...(d.by_jurisdiction || [])].map(x => x.app_id).filter(Boolean))];
   const appsEl = document.getElementById('place-map-apps');
   if (appsEl) appsEl.textContent = inMap.length
-    ? `${inMap.map(a => placeApps[a] || a).join(', ')} · accounts with a call in the last ${d.days} days`
+    ? `${inMap.map(appLabel).join(', ')} · accounts with a call in the last ${d.days} days`
     : 'no calls with a place in this window';
   // State-level data opens on the state-level view (first paint only; the
   // toggle is the operator's after that).
@@ -7032,9 +7161,8 @@ let currentConfigSlug = null;
 
 const LOCALE_NAMES = {en:'English',es:'Spanish',fr:'French',de:'German',pt:'Portuguese',it:'Italian',ja:'Japanese',ko:'Korean',zh:'Chinese',ar:'Arabic',hi:'Hindi',ru:'Russian'};
 
-// Display labels + render order for the per-app config sections (#249).
-const CONFIG_APP_LABELS = {shouldersurf: 'ShoulderSurf', techrehearsal: 'Tech Rehearsal', shared: 'Shared / Internal'};
-const CONFIG_APP_ORDER = ['shouldersurf', 'techrehearsal', 'shared'];
+// Labels and order for the per-app config and campaign sections come from
+// the app registry: appLabel() and appOrder(), next to the app filter.
 
 let _registry = null;
 
@@ -7159,12 +7287,10 @@ async function _loadConfigs() {
   };
 
   // One section per app, in a stable order, any unrecognized apps last.
-  const apps = CONFIG_APP_ORDER.filter(a => byApp[a]).concat(
-    Object.keys(byApp).filter(a => !CONFIG_APP_ORDER.includes(a)).sort()
-  );
+  const apps = appOrder(Object.keys(byApp));
   const listEl = document.getElementById('config-list');
   listEl.innerHTML = apps.map(app => {
-    const label = CONFIG_APP_LABELS[app] || app;
+    const label = esc(appLabel(app));
     const count = byApp[app].length;
     return `
     <div style="grid-column:1/-1;margin:8px 0 2px;display:flex;align-items:center;gap:8px">
@@ -7450,11 +7576,9 @@ async function _loadCampaigns() {
     const app = c.app_id || 'unknown';
     (byApp[app] = byApp[app] || []).push(i);
   });
-  const apps = CONFIG_APP_ORDER.filter(a => byApp[a]).concat(
-    Object.keys(byApp).filter(a => !CONFIG_APP_ORDER.includes(a)).sort()
-  );
+  const apps = appOrder(Object.keys(byApp));
   listEl.innerHTML = apps.map(app => {
-    const label = CONFIG_APP_LABELS[app] || app;
+    const label = esc(appLabel(app));
     const idxs = byApp[app];
     return `
     <div style="grid-column:1/-1;margin:8px 0 2px;display:flex;align-items:center;gap:8px">
@@ -7949,10 +8073,12 @@ function newCampaign() {
   idEl.disabled = false;
   _setCf('cf-id', '');
   _setCf('cf-name', '');
-  // Default to whatever app the global filter is on, else ShoulderSurf.
+  // Default to the app the global filter is on when exactly one is picked,
+  // else the registry's default app.
   const filterApp = document.getElementById('app')?.value;
-  const CAMPAIGN_APPS = ['shouldersurf', 'techrehearsal', 'n400', 'i765'];  // the cf-app options
-  document.getElementById('cf-app').value = CAMPAIGN_APPS.includes(filterApp) ? filterApp : 'shouldersurf';
+  const campaignApps = _fillCampaignAppSelect();
+  document.getElementById('cf-app').value = campaignApps.includes(filterApp) ? filterApp
+    : (campaignApps.includes(_DEFAULT_APP) ? _DEFAULT_APP : campaignApps[0]);
   document.getElementById('cf-status').value = 'draft';
   _setCf('cf-priority', '0');
   _setCf('cf-mxg', '');
@@ -7970,6 +8096,22 @@ function newCampaign() {
   _showCampaignEditor();
 }
 
+// The campaign editor's App select, built from the app registry so a newly
+// registered app can be targeted without an HTML edit (it was four
+// hardcoded <option> tags). The markup keeps those four as the fallback
+// for a page whose registry fetch failed. `keep` is an app id that must
+// stay selectable (an existing campaign for an app no longer registered).
+function _fillCampaignAppSelect(keep) {
+  const sel = document.getElementById('cf-app');
+  const reg = _APPS.filter(a => a.id !== 'unknown');
+  if (sel && reg.length) {
+    const opts = reg.map(a => [a.id, a.label || a.id]);
+    if (keep && !opts.some(o => o[0] === keep)) opts.push([keep, keep]);
+    sel.innerHTML = opts.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join('');
+  }
+  return sel ? Array.from(sel.options).map(o => o.value) : [];
+}
+
 function editCampaign(i) {
   const c = _campaigns[i];
   if (!c) return;
@@ -7978,7 +8120,8 @@ function editCampaign(i) {
   _setCf('cf-id', c.id);
   idEl.disabled = true;   // id is the primary key — immutable on edit
   _setCf('cf-name', c.name || '');
-  document.getElementById('cf-app').value = c.app_id || 'shouldersurf';
+  _fillCampaignAppSelect(c.app_id);
+  document.getElementById('cf-app').value = c.app_id || _DEFAULT_APP;
   document.getElementById('cf-status').value = c.status || 'draft';
   _setCf('cf-priority', c.priority ?? 0);
   _setCf('cf-mxg', c.mutual_exclusion_group || '');
@@ -8127,6 +8270,7 @@ function toggleLiveLogRow(head) {
   const detail = head.nextElementSibling;
   const open = detail.style.display === 'none';
   detail.style.display = open ? 'block' : 'none';
+  if (head.setAttribute) head.setAttribute('aria-expanded', String(open));
   const id = head.parentElement.dataset.rid;
   if (open) _livelogExpanded.add(id); else _livelogExpanded.delete(id);
   // data-detail is set only on rows keyed by a real request_id; a fallback
@@ -8217,15 +8361,15 @@ function renderLiveLogEntries(entries, expanded, details) {
       const pane = open ? renderLiveLogDetail(hasDetail, details && details.get(rid)) : '';
       return `
       <div data-rid="${esc(rid)}"${hasDetail ? ' data-detail="1"' : ''} style="border:1px solid var(--border);border-radius:6px;margin-bottom:6px;overflow:hidden">
-        <div onclick="toggleLiveLogRow(this)" style="cursor:pointer;padding:8px 12px;display:flex;gap:12px;align-items:center;background:var(--surface);transition:background 0.1s"
-             onmouseover="this.style.background='var(--bg)'" onmouseout="this.style.background='var(--surface)'">
-          <span style="color:var(--text-dim);min-width:70px">${time}</span>
-          <span style="color:var(--accent);min-width:50px;font-weight:600">${esc(e.method)}</span>
-          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.path)}${e.query ? '?' + esc(e.query) : ''}</span>
-          <span style="color:${statusColor};font-weight:600;min-width:30px">${esc(e.status)}</span>
-          <span style="color:var(--text-dim);min-width:50px;text-align:right">${esc(e.latency_ms)}ms</span>
-          <span style="color:var(--text-dim);font-size:11px;min-width:56px;text-align:right" title="bytes captured for this entry">${size}</span>
-          <span style="color:var(--text-dim);font-size:11px;min-width:90px;text-align:right">${esc(e.client_ip)}</span>
+        <div class="ll-row" role="button" tabindex="0" aria-expanded="${open}" onclick="toggleLiveLogRow(this)"
+             onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleLiveLogRow(this); }">
+          <span class="ll-time">${time}</span>
+          <span class="ll-method">${esc(e.method)}</span>
+          <span class="ll-path">${esc(e.path)}${e.query ? '?' + esc(e.query) : ''}</span>
+          <span class="ll-status" style="color:${statusColor}">${esc(e.status)}</span>
+          <span class="ll-num">${esc(e.latency_ms)}ms</span>
+          <span class="ll-num ll-small" title="bytes captured for this entry">${size}</span>
+          <span class="ll-num ll-small ll-ip">${esc(e.client_ip)}</span>
         </div>
         <div class="livelog-detail" style="display:${open ? 'block' : 'none'};padding:12px;background:var(--bg);border-top:1px solid var(--border)">${pane}</div>
       </div>`;

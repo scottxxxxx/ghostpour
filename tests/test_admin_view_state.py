@@ -41,6 +41,7 @@ _STUB = r"""
 const BASE = '';
 let adminKey = '';
 let _APPS = [];
+let _DEFAULT_APP = 'shouldersurf';
 let _activeTab = 'overview';
 let _tabFresh = {};
 let _dashInFlight = false;
@@ -106,6 +107,7 @@ const fetch = (url) => {
 const settle = () => new Promise(r => setTimeout(r, 10));
 function handleAdminAuthFailure() { events.push('authFailure'); }
 function refreshCertPinBanner() {}
+function _drawDeferredHeatMaps() {}
 // The real refresh() is cut short by the apps body once it awaits the
 // dashboard payload (tiers.tiers is not there). The fetches it asked for are
 // already recorded by then, which is all these tests read.

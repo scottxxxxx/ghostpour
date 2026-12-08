@@ -152,3 +152,14 @@ def test_a_5xx_stream_error_event_carries_no_retryable_field(client_with_cq, fre
             "user_content": "hi", "stream": True,
             "metadata": {"prompt_mode": "PostMeetingChat", "call_type": "query"}})
     assert '"type": "error"' in r.text and "retryable" not in r.text, r.text[:400]
+
+
+@pytest.mark.parametrize("message", [
+    "google: API key not valid. Please pass a valid API key.",
+    "openai: Incorrect API key provided",
+])
+def test_only_anthropic_errors_are_classified_as_refusals(message):
+    exc = HTTPException(status_code=502, detail={
+        "code": "provider_error", "message": message, "details": {"status_code": 400}})
+    assert fb.provider_refused(exc) is False
+    assert fb.provider_refused(_refusal(400, "prompt is too long")) is True
