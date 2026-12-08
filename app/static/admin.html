@@ -2232,7 +2232,7 @@ function _anaColumns(divId, rows, opts) {
     `<div class="ana-cols" role="img" aria-label="${esc(list.map(r => `${r.label} ${r.value}`).join(', '))}">` +
     list.map((r, n) => `<div class="ana-col" title="${esc(`${r.label}: ${r.value}, ${pct(r.value)}%`)}">` +
       `<div class="ana-col-val">${r.value.toLocaleString()}</div><div class="ana-col-pct">(${pct(r.value)}%)</div>` +
-      `<div class="ana-col-bar" style="height:${(78 * r.value / top).toFixed(1)}%;background:${r.other ? '#475569' : _ANA_PALETTE[n % _ANA_PALETTE.length]}"></div></div>`).join('') +
+      `<div class="ana-col-bar" style="height:${(78 * r.value / top).toFixed(1)}%;background:${esc(r.other ? '#475569' : _ANA_PALETTE[n % _ANA_PALETTE.length])}"></div></div>`).join('') +
     `</div><div class="ana-col-labels">${list.map(r => `<span>${esc(r.label)}</span>`).join('')}</div>`;
 }
 
@@ -2701,7 +2701,7 @@ function _renderSubscriberTruth(t) {
       <td>${stateLabel[r.state] || esc(r.state)}</td>
       <td>${r.auto_renew === 1 ? (r.state === 'billing_retry' ? 'on <span style="color:var(--text-dim)">(retrying)</span>' : 'on') : r.auto_renew === 0 ? '<span style="color:#ff7b72">off</span>' : '?'}</td>
       <td>${offerLabel(r)}</td>
-      <td>${r.price_paid == null ? '?' : (r.price_paid > 0 ? `${r.currency || ''} ${r.price_paid}` : 'free')}</td>
+      <td>${r.price_paid == null ? '?' : (r.price_paid > 0 ? `${esc(r.currency || '')} ${esc(r.price_paid)}` : 'free')}</td>
       <td>${esc((r.expires_at || '').slice(0, 10))}</td>
       <td>${esc(r.environment || '')}</td>
       <td>${r.paid_ever ? 'yes' : 'no'}</td>
@@ -2985,7 +2985,7 @@ const _HELPTOUR_EMPTY = 'No Help or tour activity yet. iOS 1.21 starts sending i
 function _helpTourOnboardingCard(o, t) {
   const n = (v) => (v || 0).toLocaleString();
   const settings = t && t.views
-    ? `<div><div class="card-label">Settings tour</div><div class="kpi-minor"><span>Views <b>${n(t.views)}</b></span><span>Reached the end <b>${esc(t.completion_rate)}%</b></span><span>Median slides seen <b>${t.median_slides_seen == null ? 'n/a' : t.median_slides_seen}</b></span></div></div>`
+    ? `<div><div class="card-label">Settings tour</div><div class="kpi-minor"><span>Views <b>${n(t.views)}</b></span><span>Reached the end <b>${esc(t.completion_rate)}%</b></span><span>Median slides seen <b>${t.median_slides_seen == null ? 'n/a' : esc(t.median_slides_seen)}</b></span></div></div>`
     : '';
   return `
     <div class="card dash-card span-2">
@@ -3097,7 +3097,7 @@ function _renderHelpTour(d) {
   const takeaways = (d.takeaways || []).length ? `
     <div class="dash-grid"><div class="card dash-card span-all">
       <h4>Key takeaways</h4>
-      ${cap(`Read straight off the numbers below. A line only appears once there are ${d.takeaway_min_views} views of its kind in the window, and a search has to come from at least two devices.`)}
+      ${cap(`Read straight off the numbers below. A line only appears once there are ${esc(d.takeaway_min_views)} views of its kind in the window, and a search has to come from at least two devices.`)}
       ${d.takeaways.map(x => `<div class="insight"><div class="insight-title">${esc(x.title)}</div><div class="insight-body">${esc(x.body)}</div></div>`).join('')}
     </div></div>` : '';
 
@@ -3117,7 +3117,7 @@ function _renderHelpTour(d) {
       </div>
       <div class="card dash-card">
         <h4>Reach</h4>
-        ${cap(`Of the ${n(r.active_devices)} devices active in the last ${r.window_days} days, how many opened each at least once.${d.days > r.window_days ? ' Capped at ' + r.window_days + ' days because raw activity is only kept that long.' : ''}`)}
+        ${cap(`Of the ${n(r.active_devices)} devices active in the last ${esc(r.window_days)} days, how many opened each at least once.${d.days > r.window_days ? ' Capped at ' + r.window_days + ' days because raw activity is only kept that long.' : ''}`)}
         <div class="cards" style="margin-bottom:0">
           <div class="card"><div class="card-label">Opened Help</div><div class="card-value">${esc(r.help_rate)}%</div><div class="card-hint">${n(r.help_devices)} devices</div></div>
           <div class="card"><div class="card-label">Watched the tour</div><div class="card-value">${esc(r.tour_rate)}%</div><div class="card-hint">${n(r.tour_devices)} devices</div></div>
@@ -3170,7 +3170,7 @@ function _renderHelpTour(d) {
       <div class="card dash-card span-all">
         <h4>Settings tour: where people leave</h4>
         ${cap('The last slide seen by people who closed the tour before the end, in slide order.')}
-        <div class="kpi-minor">${stat('Views', n(t.views))}${stat('Devices', n(t.distinct_devices))}${stat('Reached the end', `${t.completion_rate || 0}%`)}${stat('Median slides seen', t.median_slides_seen == null ? 'n/a' : t.median_slides_seen)}${stat('Narration on', `${t.narration_on_rate || 0}%`)}</div>
+        <div class="kpi-minor">${stat('Views', n(t.views))}${stat('Devices', n(t.distinct_devices))}${stat('Reached the end', `${esc(t.completion_rate || 0)}%`)}${stat('Median slides seen', t.median_slides_seen == null ? 'n/a' : t.median_slides_seen)}${stat('Narration on', `${esc(t.narration_on_rate || 0)}%`)}</div>
         <div id="helptour-chart-dropoff"></div>
       </div>
       <div class="card dash-card">
@@ -3482,7 +3482,7 @@ function _renderTelemetry(d, current) {
   const locBody = document.querySelector('#tel-location tbody');
   if (locBody) {
     // A row focuses its country on the map (its state, on the US view).
-    locBody.innerHTML = (d.by_location || []).map(x => `<tr${/^[A-Z]{2}$/.test(x.country || '') ? ` class="heat-row" data-region="${x.country}" data-state="${(x.country === 'US' && usStateCode(x.region)) || ''}" onclick="focusHeatMapRegion('tel-world-map',${jsArg(x.country)},this.dataset.state)"` : ''}>
+    locBody.innerHTML = (d.by_location || []).map(x => `<tr${/^[A-Z]{2}$/.test(x.country || '') ? ` class="heat-row" data-region="${esc(x.country)}" data-state="${(x.country === 'US' && usStateCode(x.region)) || ''}" onclick="focusHeatMapRegion('tel-world-map',${jsArg(x.country)},this.dataset.state)"` : ''}>
       <td>${esc(x.country)}</td>
       <td>${x.region ? esc(x.region) : '<span style="color:var(--text-dim)">—</span>'}</td>
       <td>${(x.devices || 0).toLocaleString()}</td>
@@ -6402,7 +6402,7 @@ function renderTierCard(name, t) {
         <div class="lbl" style="margin-bottom:6px">Web search cap (per month)</div>
         <div style="display:flex;gap:6px;align-items:center;margin-bottom:4px">
           <span style="font-size:11px;color:var(--text-dim);width:60px">Hard cap</span>
-          <input type="number" id="src-hard-${name}" value="${t.searches_per_month != null ? t.searches_per_month : 0}"
+          <input type="number" id="src-hard-${name}" value="${esc(t.searches_per_month != null ? t.searches_per_month : 0)}"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
           <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
@@ -6410,7 +6410,7 @@ function renderTierCard(name, t) {
         </div>
         <div style="display:flex;gap:6px;align-items:center">
           <span style="font-size:11px;color:var(--text-dim);width:60px">Soft cap</span>
-          <input type="number" id="src-soft-${name}" value="${t.searches_soft_threshold != null ? t.searches_soft_threshold : ''}"
+          <input type="number" id="src-soft-${name}" value="${esc(t.searches_soft_threshold != null ? t.searches_soft_threshold : '')}"
                  placeholder="none"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
@@ -6423,7 +6423,7 @@ function renderTierCard(name, t) {
         <div class="lbl" style="margin-bottom:6px">File generation cap (per month)</div>
         <div style="display:flex;gap:6px;align-items:center">
           <span style="font-size:11px;color:var(--text-dim);width:60px">Builds</span>
-          <input type="number" id="gen-cap-${name}" value="${t.generations_per_month != null ? t.generations_per_month : ''}"
+          <input type="number" id="gen-cap-${name}" value="${esc(t.generations_per_month != null ? t.generations_per_month : '')}"
                  placeholder="uncapped"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
@@ -6436,7 +6436,7 @@ function renderTierCard(name, t) {
         <div class="lbl" style="margin-bottom:6px">Memory recall window (days)</div>
         <div style="display:flex;gap:6px;align-items:center">
           <span style="font-size:11px;color:var(--text-dim);width:60px">Days</span>
-          <input type="number" id="recall-window-${name}" value="${t.recall_max_age_days != null ? t.recall_max_age_days : ''}"
+          <input type="number" id="recall-window-${name}" value="${esc(t.recall_max_age_days != null ? t.recall_max_age_days : '')}"
                  placeholder="unlimited"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
@@ -6449,7 +6449,7 @@ function renderTierCard(name, t) {
         <div class="lbl" style="margin-bottom:6px">Project chat meeting window (days)</div>
         <div style="display:flex;gap:6px;align-items:center">
           <span style="font-size:11px;color:var(--text-dim);width:60px">Days</span>
-          <input type="number" id="pc-window-${name}" value="${t.project_chat_window_days != null ? t.project_chat_window_days : ''}"
+          <input type="number" id="pc-window-${name}" value="${esc(t.project_chat_window_days != null ? t.project_chat_window_days : '')}"
                  placeholder="unlimited"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
@@ -6462,7 +6462,7 @@ function renderTierCard(name, t) {
         <div class="lbl" style="margin-bottom:6px">Meeting share: archive size cap (MB)</div>
         <div style="display:flex;gap:6px;align-items:center">
           <span style="font-size:11px;color:var(--text-dim);width:60px">MB</span>
-          <input type="number" id="share-cap-${name}" value="${t.share_max_archive_mb != null ? t.share_max_archive_mb : ''}"
+          <input type="number" id="share-cap-${name}" value="${esc(t.share_max_archive_mb != null ? t.share_max_archive_mb : '')}"
                  placeholder="no cap"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
@@ -6475,7 +6475,7 @@ function renderTierCard(name, t) {
         <div class="lbl" style="margin-bottom:6px">Image send config (SS AI tiers; chat + generation)</div>
         <div style="display:flex;gap:6px;align-items:center;margin-bottom:4px">
           <span style="font-size:11px;color:var(--text-dim);width:80px">Long edge px</span>
-          <input type="number" id="img-edge-${name}" value="${t.images && t.images.max_long_edge != null ? t.images.max_long_edge : ''}"
+          <input type="number" id="img-edge-${name}" value="${esc(t.images && t.images.max_long_edge != null ? t.images.max_long_edge : '')}"
                  placeholder="e.g. 1568"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="256" step="64">
@@ -6484,7 +6484,7 @@ function renderTierCard(name, t) {
         </div>
         <div style="display:flex;gap:6px;align-items:center">
           <span style="font-size:11px;color:var(--text-dim);width:80px">JPEG quality</span>
-          <input type="number" id="img-q-${name}" value="${t.images && t.images.jpeg_quality != null ? t.images.jpeg_quality : ''}"
+          <input type="number" id="img-q-${name}" value="${esc(t.images && t.images.jpeg_quality != null ? t.images.jpeg_quality : '')}"
                  placeholder="0.0-1.0"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" max="1" step="0.05">
@@ -7354,7 +7354,7 @@ async function _loadConfigs() {
     <div onclick="openConfig(${jsArg(name)})" style="cursor:pointer;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px;min-width:0;overflow:hidden;transition:border-color 0.2s"
          onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'">
       <div class="mono" style="color:var(--accent);font-size:14px;margin-bottom:4px">${esc(name)}</div>
-      <div style="color:var(--text-dim);font-size:12px">${base ? `v${base.version} · ${(base.size/1024).toFixed(1)} KB` : 'base missing'}</div>
+      <div style="color:var(--text-dim);font-size:12px">${base ? `v${esc(base.version)} · ${(base.size/1024).toFixed(1)} KB` : 'base missing'}</div>
       <div style="color:var(--text-dim);font-size:11px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${base ? esc(base.keys.filter(k => k !== 'version').join(', ')) : ''}</div>
       ${locales.length || base ? `<div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap;align-items:center">
         ${base ? '<span style="font-size:11px;color:var(--text-dim)">EN</span>' : ''}
