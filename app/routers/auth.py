@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.database import get_db
 from app.models.user import (
-    ANONYMOUS_APPS,
     ANONYMOUS_SUB_PREFIX,
     AnonymousAuthRequest,
     AppleAuthRequest,
@@ -213,7 +212,8 @@ async def _anonymous_from_token(db, jwt_service, token: str) -> tuple[dict | Non
 # silent account holding no personal data, the purchase binds to it through
 # appAccountToken, and Sign in with Apple stays optional. ShoulderSurf only:
 # it is the app Apple rejected, and no other app has been designed for this.
-# ANONYMOUS_APPS lives in app/models/user.py, beside the prefix.
+# The anonymous app list is apps.yml `anonymous_accounts`, read per call
+# through app_registry.anonymous_apps().
 # Per client IP, per minute. The client calls this at purchase time only.
 _ANONYMOUS_RPM_PER_IP = 5
 # Anonymous mints in these apps send no new-account push to Scott's phones.
@@ -254,7 +254,12 @@ async def anonymous_auth(
     client offers Sign in with Apple instead of silently making a new one.
     """
     app_id = getattr(request.state, "app_id", None)
-    if app_id not in ANONYMOUS_APPS:
+    # Read from the registry per call, not the import-time ANONYMOUS_APPS,
+    # so the door follows apps.yml as loaded (an app added to apps.yml is
+    # one edit, 2026-12-08). Same list in production, where apps.yml only
+    # changes with a deploy.
+    from app.services.app_registry import anonymous_apps
+    if app_id not in anonymous_apps():
         raise HTTPException(status_code=403, detail={
             "code": "anonymous_not_offered",
             "message": "Anonymous accounts are not offered for this app."})

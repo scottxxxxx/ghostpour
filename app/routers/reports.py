@@ -360,10 +360,14 @@ async def _generate(meeting_id, body, request, user, tier, db, meeting_data):
     # with code allocation_exhausted routes to their upgrade flow.
     app_id_for_gate = getattr(request.state, "app_id", "unknown")
     _tr_gate_on = False  # True: TR's own gate ran, so the SS allowance gate below steps aside
-    if app_id_for_gate == "techrehearsal":
+    # Any app whose apps.yml budget is entitlement-shaped, not TR by name
+    # (2026-12-08), the same rule as chat's gate.
+    from app.routers.config import load_apps as _load_apps_gate
+    from app.services import tr_budget as _tr_budget_gate
+    if _tr_budget_gate.is_entitlement_app(_load_apps_gate(), app_id_for_gate):
         from app.routers.config import load_apps
         from app.services import tr_budget
-        _tr_cfg = tr_budget.tr_budget_config(load_apps())
+        _tr_cfg = tr_budget.tr_budget_config(load_apps(), app_id_for_gate)
         if _tr_cfg and _tr_cfg.get("enabled"):
             _tr_gate_on = True
             # The plan is the server-side row; X-TR-Entitlement is ignored.
@@ -373,13 +377,14 @@ async def _generate(meeting_id, body, request, user, tier, db, meeting_data):
                 _plan_cta = app_entitlements.plan_required_cta(
                     request.app.state.remote_configs, app_id_for_gate)
                 raise HTTPException(status_code=429, detail={
-                    "code": app_entitlements.CODE_PLAN_REQUIRED,
+                    "code": app_entitlements.plan_required_code(app_id_for_gate),
                     "message": (_plan_cta.get("text") or {}).get("en", ""),
                     "cta": _plan_cta,
                 })
             _tr_block, _tr_info = await tr_budget.would_exceed_tr_budget(
                 db, user.id, _tr_plan,
                 None, _tr_cfg,  # no marginal estimate: already-over check only
+                app_id_for_gate,
             )
             if _tr_block:
                 logger.info("tr_budget_block report user=%s spent=%.4f cap=%.2f",
@@ -389,7 +394,8 @@ async def _generate(meeting_id, body, request, user, tier, db, meeting_data):
                 # the same sentence. "Monthly allowance reached." was ours and
                 # it was thin: it says what happened and not when it ends.
                 _tr_cta = tr_budget.exhausted_copy(
-                    request.app.state.remote_configs, _tr_info["entitlement"])
+                    request.app.state.remote_configs, _tr_info["entitlement"],
+                    app_id_for_gate)
                 raise HTTPException(status_code=429, detail={
                     "code": "allocation_exhausted",
                     "message": _tr_cta["text"],

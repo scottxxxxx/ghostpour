@@ -186,7 +186,7 @@ def test_the_entitlement_read_back_is_only_for_an_app_with_its_own_plan(client, 
 def _spent(monkeypatch, usd):
     from app.services import tr_budget
 
-    async def spend(db, user_id):
+    async def spend(db, user_id, app_id="techrehearsal"):
         return usd
     monkeypatch.setattr(tr_budget, "tr_month_spend_usd", spend)
 

@@ -44,10 +44,27 @@ def _month_start_iso() -> str:
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
 
 
-def tr_budget_config(apps_registry: dict) -> dict | None:
-    """Return `apps.techrehearsal.budget` from a load_apps() registry, or None."""
-    app = (apps_registry.get("apps", {}) or {}).get(_APP_ID, {}) or {}
+def tr_budget_config(apps_registry: dict, app_id: str = _APP_ID) -> dict | None:
+    """Return `apps.<app_id>.budget` from a load_apps() registry, or None.
+    The app defaults to Tech Rehearsal, which is what every caller before
+    2026-12-08 meant."""
+    app = (apps_registry.get("apps", {}) or {}).get(app_id, {}) or {}
     return app.get("budget")
+
+
+def is_entitlement_app(apps_registry: dict, app_id: str | None) -> bool:
+    """True for an app whose apps.yml budget has `shape: entitlement`: its
+    calls are capped per plan by this module, whatever the app is called.
+
+    Before 2026-12-08 the gate ran for the literal "techrehearsal" only, so
+    a second app given the same budget block in apps.yml left the shared
+    meter (`own_account_meter`) and was capped by nothing at all. The shape
+    in config now decides, which is what app_budget.SHAPE_ENTITLEMENT
+    always claimed."""
+    if not app_id:
+        return False
+    cfg = tr_budget_config(apps_registry, app_id)
+    return isinstance(cfg, dict) and cfg.get("shape") == "entitlement"
 
 
 def cap_for_entitlement(budget_cfg: dict | None, entitlement: str | None) -> float | None:
@@ -96,7 +113,8 @@ def cap_for_entitlement(budget_cfg: dict | None, entitlement: str | None) -> flo
     return fallback
 
 
-async def tr_month_spend_usd(db: aiosqlite.Connection, user_id: str) -> float:
+async def tr_month_spend_usd(db: aiosqlite.Connection, user_id: str,
+                             app_id: str = _APP_ID) -> float:
     """Sum of the user's realized Tech Rehearsal spend this UTC month: model
     tokens from usage_log plus web search fees from search_usage. The fees
     ($0.01 a search) never reach usage_log.estimated_cost_usd, so without the
@@ -106,14 +124,14 @@ async def tr_month_spend_usd(db: aiosqlite.Connection, user_id: str) -> float:
     cur = await db.execute(
         "SELECT COALESCE(SUM(estimated_cost_usd), 0) FROM usage_log "
         "WHERE user_id = ? AND app_id = ? AND request_timestamp >= ?",
-        (user_id, _APP_ID, since),
+        (user_id, app_id, since),
     )
     row = await cur.fetchone()
     tokens = float(row[0] or 0.0) if row else 0.0
     cur = await db.execute(
         "SELECT COALESCE(SUM(search_cost_usd), 0) FROM search_usage "
         "WHERE user_id = ? AND app_id = ? AND request_timestamp >= ?",
-        (user_id, _APP_ID, since),
+        (user_id, app_id, since),
     )
     row = await cur.fetchone()
     return tokens + (float(row[0] or 0.0) if row else 0.0)
@@ -141,7 +159,8 @@ _FALLBACK_EXHAUSTED: dict = {
 }
 
 
-def exhausted_copy(remote_configs: dict | None, entitlement: str | None) -> dict:
+def exhausted_copy(remote_configs: dict | None, entitlement: str | None,
+                   app_id: str = _APP_ID) -> dict:
     """The served explanation for a blocked TR call.
 
     Ours to author, not the client's to invent. A hard stop is one of the few
@@ -153,10 +172,18 @@ def exhausted_copy(remote_configs: dict | None, entitlement: str | None) -> dict
     different reasons: free has spent an allowance, paid has hit a usage
     limit, and only one of those has an upgrade to offer.
     """
-    doc = (remote_configs or {}).get("techrehearsal/budget") or {}
+    doc = (remote_configs or {}).get(f"{app_id}/budget") or {}
     table = doc.get("exhausted") or {}
     entry = table.get((entitlement or "").strip().lower())
-    return dict(entry) if isinstance(entry, dict) else dict(_FALLBACK_EXHAUSTED)
+    if isinstance(entry, dict):
+        return dict(entry)
+    if app_id == _APP_ID:
+        return dict(_FALLBACK_EXHAUSTED)
+    # Another app's fallback must not name Tech Rehearsal.
+    from app.services.app_registry import display_name
+    name = display_name(app_id) or app_id
+    return {**_FALLBACK_EXHAUSTED,
+            "text": f"You have reached this month's {name} usage limit."}
 
 
 async def would_exceed_tr_budget(
@@ -165,6 +192,7 @@ async def would_exceed_tr_budget(
     entitlement: str | None,
     estimated_cost_usd: float | None,
     budget_cfg: dict | None,
+    app_id: str = _APP_ID,
 ) -> tuple[bool, dict | None]:
     """Decide whether this TR call should be blocked on budget.
 
@@ -177,7 +205,7 @@ async def would_exceed_tr_budget(
     cap = cap_for_entitlement(budget_cfg, entitlement)
     if cap is None:
         return False, None
-    spent = await tr_month_spend_usd(db, user_id)
+    spent = await tr_month_spend_usd(db, user_id, app_id)
     block = spent >= cap
     if not block and estimated_cost_usd is not None:
         block = (spent + estimated_cost_usd) > cap + OVERAGE_TOLERANCE_USD
