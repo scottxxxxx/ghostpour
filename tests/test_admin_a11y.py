@@ -97,10 +97,12 @@ const own = el('div', {onclick: 'x()', onkeydown: 'y()'});
 const back = el('div', {onclick: 'if (event.target === this) closePalette()'});
 const btn = el('button', {onclick: 'go()'});
 const scroll = el('div', {class: 'table-wrap scroll-y'});
-const root = el('div', {}, [sel, th, div, own, back, btn, scroll]);
+const pill = el('span', {onclick: 'openLang(1)'});
+const card = el('div', {onclick: 'openConfig(2)'}, [pill]);
+const root = el('div', {}, [sel, th, div, own, back, btn, scroll, card]);
 _a11yPass(root);
 const a = e => ({kbd: e.hasAttribute('data-kbd'), tab: e.getAttribute('tabindex'), role: e.getAttribute('role'), label: e.getAttribute('aria-label')});
-console.log(JSON.stringify({sel: a(sel), th: a(th), div: a(div), own: a(own), back: a(back), btn: a(btn), scroll: a(scroll)}));
+console.log(JSON.stringify({sel: a(sel), th: a(th), div: a(div), own: a(own), back: a(back), btn: a(btn), scroll: a(scroll), card: a(card), pill: a(pill)}));
 """, ("_controlName", "_a11yPass")).copy()
     js_skip = re.search(r"const _KBD_SKIP = '([^']+)';", HTML).group(1)
     assert "[onkeydown]" in js_skip and "button" in js_skip
@@ -111,6 +113,10 @@ console.log(JSON.stringify({sel: a(sel), th: a(th), div: a(div), own: a(own), ba
     assert not out["back"]["kbd"], "a backdrop click is not a control"
     assert not out["btn"]["kbd"], "a real button needs nothing"
     assert out["scroll"]["tab"] == "0", "a scrolling table a keyboard can reach"
+    assert out["card"] == {"kbd": True, "tab": "0", "role": None, "label": None}, \
+        "a card holding its own controls is reachable but is not a button (nested-interactive)"
+    assert out["pill"]["role"] == "button" and out["pill"]["kbd"]
+    assert re.search(r"span\[data-kbd\] \{[^}]*min-height: 24px; min-width: 24px;", HTML), "2.5.8 target size"
 
 
 def test_enter_and_space_click_a_kbd_element_and_the_pass_reruns_on_new_nodes():
