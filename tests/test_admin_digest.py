@@ -111,7 +111,7 @@ def test_each_line_counts_its_window(seeded):
     assert [i["app"] for i in spikes] == ["techrehearsal", "shouldersurf"]
     assert "n400" not in [i["app"] for i in spikes], "the excluded account's cost is left out"
     assert spikes[0]["text"] == "Tech Rehearsal AI cost $3.00, with none the window before."
-    assert spikes[1]["text"] == "ShoulderSurf AI cost $2.00, 10.0 times the $0.20 before."
+    assert spikes[1]["text"] == "Shoulder Surf AI cost $2.00, 10.0 times the $0.20 before."
     assert items["app_versions"]["value"] == ["1.21", "3.0"]
     assert items["app_versions"]["text"] == "New app versions seen: 1.21 on 2 devices, 3.0 on 1 device."
 

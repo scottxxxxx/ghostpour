@@ -208,5 +208,5 @@ def test_the_tab_loaders_still_call_the_loader_bare():
 
 def test_the_select_and_refresh_button_pass_the_choice_explicitly():
     src = _src()
-    assert '<select id="ent-app" class="period-select" onchange="loadEntitlements(this.value)">' in src
+    assert '<select id="ent-app" class="period-select" aria-label="App" onchange="loadEntitlements(this.value)">' in src
     assert "onclick=\"loadEntitlements(document.getElementById('ent-app').value)\"" in src

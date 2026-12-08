@@ -82,7 +82,7 @@
     :root:not([data-theme="dark"]) {
       --bg: #f4f6f9; --surface: #ffffff; --surface-hover: #eef1f5; --border: #d5dce6;
       --text: #0f172a; --text-dim: #526072;
-      --accent: #1f6fd1; --green: #0d7a3a; --red: #d1344f; --orange: #a86200; --purple: #6a4ce2;
+      --accent: #1f6fd1; --green: #0d7a3a; --red: #b42a43; --orange: #8f5300; --purple: #6a4ce2;
       --pf-in: #257de0; --pf-cost: #f47230;
       --row-hover: #eef3fa; --fill-neutral: #94a3b8; --fill-neutral-2: #cbd5e1; --fill-lead: #257de0;
       --ana-card-a: #ffffff; --ana-card-b: #f7f9fc; --ana-border: #d5dce6;
@@ -94,7 +94,7 @@
   :root[data-theme="light"] {
     --bg: #f4f6f9; --surface: #ffffff; --surface-hover: #eef1f5; --border: #d5dce6;
     --text: #0f172a; --text-dim: #526072;
-    --accent: #1f6fd1; --green: #0d7a3a; --red: #d1344f; --orange: #a86200; --purple: #6a4ce2;
+    --accent: #1f6fd1; --green: #0d7a3a; --red: #b42a43; --orange: #8f5300; --purple: #6a4ce2;
     --pf-in: #257de0; --pf-cost: #f47230;
     --row-hover: #eef3fa; --fill-neutral: #94a3b8; --fill-neutral-2: #cbd5e1; --fill-lead: #257de0;
     --ana-card-a: #ffffff; --ana-card-b: #f7f9fc; --ana-border: #d5dce6;
@@ -129,7 +129,7 @@
     padding: 12px 16px; border-radius: 8px; width: 320px; font-size: 15px;
   }
   #auth-screen button {
-    background: var(--accent); color: #fff; border: none; padding: 12px 32px;
+    background: var(--accent); color: var(--on-accent); border: none; padding: 12px 32px;
     border-radius: 8px; font-size: 15px; cursor: pointer; font-weight: 600;
   }
   #auth-screen button:hover { opacity: 0.9; }
@@ -249,10 +249,10 @@
   .heat-map .jvm-zoom-btn.heat-reset { top: 82px; font-size: 15px; }
   .heat-tools { display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap; min-height: 26px; }
   .heat-tools button { font-size: 12px; padding: 3px 10px; background: var(--bg-card); color: var(--text-dim); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
-  .heat-tools button.on { background: var(--accent); color: #fff; }
+  .heat-tools button.on { background: var(--accent); color: var(--on-accent); }
   .heat-hint { font-size: 12px; color: var(--text-dim); }
   .heat-row { padding: 5px 6px; border-radius: 6px; cursor: pointer; }
-  .heat-row:hover, .heat-row:focus-visible { background: var(--surface-hover); outline: none; }
+  .heat-row:hover, .heat-row:focus-visible { background: var(--surface-hover); }
   .heat-row.sel, tr.heat-row.sel td { background: rgba(76,154,255,.14); }
   .viz-card { padding: 20px; }
   .viz-card h4 { font-size: 16px; font-weight: 600; margin: 0 0 2px; }
@@ -262,7 +262,7 @@
     display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(40px, 1.3fr) 4.5em 2.8em;
     column-gap: 10px; align-items: center; padding: 6px; border-radius: 6px; font-size: 13px;
   }
-  .share-row:hover, .share-row:focus-visible { background: var(--surface-hover); outline: none; }
+  .share-row:hover, .share-row:focus-visible { background: var(--surface-hover); }
   .share-label { color: var(--text); line-height: 1.3; overflow-wrap: break-word; }
   .share-track { height: 10px; }
   .share-fill { display: block; height: 100%; background: var(--fill-neutral); border-radius: 0 4px 4px 0; }
@@ -319,6 +319,19 @@
   .pf-card footer { font-size: 12px; color: var(--text-dim); margin-top: 8px; font-variant-numeric: tabular-nums; }
   .pf-quiet { font-size: 12px; color: var(--text-dim); margin-top: 10px; min-width: 0; max-width: 100%; }
   .pf-quiet > div { overflow-wrap: anywhere; margin-top: 4px; }
+  /* Accessibility (qa-ux r6, WCAG 2.2 AA). */
+  .dash-sub { font-size: 16px; color: var(--text-dim); margin: 0 0 20px; font-weight: 400; }
+  .build-badge { font-size: 11px; color: var(--text-dim); font-weight: normal; margin-left: 8px; }
+  .skip-link { position: absolute; left: 8px; top: -48px; z-index: 100; padding: 8px 12px; border-radius: 6px;
+    background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
+  .skip-link:focus { top: 8px; }
+  main:focus { outline: none; }
+  .share-row:focus-visible, .heat-row:focus-visible, [data-kbd]:focus-visible, .pf-mx-scroll:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .digest { margin-bottom: 20px; }
   .digest .ana-head { flex-wrap: wrap; gap: 8px; }
@@ -357,8 +370,12 @@
   .pf-total .pf-name { font-size: 17px; }
   .pf-total-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: end; }
   @media (max-width: 700px) { .pf-total-body { grid-template-columns: 1fr; gap: 8px; } }
-  .pf-dim { opacity: .62; }
-  .pf-dim:hover { opacity: 1; }
+  /* Dimmed by colour, not opacity: these cards are informational, so their
+     text keeps AA contrast (qa-ux r6 A5/A6); only the bars fade. */
+  .pf-dim { border-style: dashed; }
+  .pf-dim .pf-name, .pf-dim .pf-margin, .pf-dim .pf-row span, .pf-dim .pf-row b, .pf-dim .pf-none,
+  .pf-dim footer, .pf-dim .pf-axis span { color: var(--text-dim); }
+  .pf-dim .pf-track i, .pf-dim svg { opacity: .55; }
   .pf-none { font-size: 11px; color: var(--text-dim); font-style: italic; }
   .pf-spark-wrap { position: relative; margin-top: 12px; }
   .pf-spark-wrap .pf-spark { margin-top: 0; }
@@ -666,10 +683,13 @@
 
 <!-- Dashboard -->
 <div id="dashboard">
-  <div class="header-row">
+  <!-- WCAG 2.4.1 (qa-ux r6 A8): past the header controls and the tab strip
+       straight to the open section. -->
+  <a class="skip-link" href="#main" onclick="event.preventDefault(); document.getElementById('main').focus()">Skip to content</a>
+  <header class="header-row">
     <div>
       <h1>GhostPour</h1>
-      <h2><span id="dash-subtitle">Admin Dashboard</span> <span id="build-badge" style="font-size:11px;color:var(--text-dim);font-weight:normal;margin-left:8px;"></span></h2>
+      <p class="dash-sub"><span id="dash-subtitle">Admin Dashboard</span> <span id="build-badge" class="build-badge"></span></p>
     </div>
     <!-- flex-wrap: with a store select beside the app and period ones the
          row is wider than a phone, and without wrap Refresh fell off the
@@ -716,7 +736,7 @@
            app filter below takes the same path through applyAppFilter().
            Period, app and active tab are mirrored into location.hash so a
            reload or a shared URL lands on the same view. -->
-      <select class="period-select" id="period" onchange="refresh(true)">
+      <select class="period-select" id="period" aria-label="Time window" onchange="refresh(true)">
         <option value="1">Today</option>
         <option value="7" selected>Last 7 days</option>
         <option value="30">Last 30 days</option>
@@ -726,7 +746,7 @@
       <button class="refresh-btn" onclick="openPalette()" aria-keyshortcuts="Meta+K Control+K" title="Command palette (Cmd+K or Ctrl+K)">Jump <kbd>⌘K</kbd></button>
       <button class="refresh-btn theme-btn" id="theme-btn" onclick="cycleTheme()" title="Theme: follows the system until you pick one">Auto</button>
     </div>
-  </div>
+  </header>
 
   <!-- Cert pin auto-republish banner. Hidden by default; populated by
        refreshCertPinBanner() on dashboard load + refresh. Yellow/red
@@ -742,6 +762,7 @@
        handles the keys and keeps aria-selected in step with .active, so
        switchTab() is untouched. Every tab names its id in data-tab and
        _showTab() matches on that alone, so a label can be renamed freely. -->
+  <nav aria-label="Dashboard sections">
   <div class="tabs" role="tablist" aria-label="Dashboard sections">
     <div class="tab active" role="tab" tabindex="0" aria-selected="true" data-tab="overview" onclick="switchTab('overview')">Overview</div>
     <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="models" onclick="switchTab('models')">Models</div>
@@ -762,6 +783,8 @@
     <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="livelog" onclick="switchTab('livelog')">Live Log</div>
     <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="telemetry" onclick="switchTab('telemetry')">Telemetry</div>
   </div>
+  </nav>
+  <main id="main" tabindex="-1">
 
   <!-- Overview -->
   <div id="panel-error-banner" style="display:none;margin:8px 0;padding:10px 14px;border:1px solid var(--red);border-radius:6px;color:var(--red);font-size:13px"></div>
@@ -1033,17 +1056,17 @@
     <div class="perf-controls">
       <div class="ana-head" style="margin:0"><h3>Performance</h3><span id="perf-ana-sub"></span></div>
       <div class="perf-controls-row">
-        <select id="lat-days" class="period-select" onchange="loadLatency()" title="Window">
+        <select id="lat-days" class="period-select" aria-label="Window" onchange="loadLatency()" title="Window">
           <option value="7" selected>Last 7 days</option>
           <option value="30">Last 30 days</option>
           <option value="90">Last 90 days</option>
         </select>
-        <select id="lat-bucket" class="period-select" onchange="loadLatency()" title="Bucket size (hourly is offered on the 7 day window only)">
+        <select id="lat-bucket" class="period-select" aria-label="Bucket size" onchange="loadLatency()" title="Bucket size (hourly is offered on the 7 day window only)">
           <option value="hour">By hour</option>
           <option value="day" selected>By day</option>
         </select>
-        <select id="lat-model" class="period-select" onchange="loadLatency()"><option value="">All models</option></select>
-        <select id="lat-call-type" class="period-select" onchange="loadLatency()"><option value="">All query types</option></select>
+        <select id="lat-model" class="period-select" aria-label="Model" onchange="loadLatency()"><option value="">All models</option></select>
+        <select id="lat-call-type" class="period-select" aria-label="Query type" onchange="loadLatency()"><option value="">All query types</option></select>
         <span class="perf-scope" id="perf-scope"></span>
       </div>
     </div>
@@ -1131,7 +1154,7 @@
         <h3 style="margin:0">What we serve</h3>
         <div style="display:flex;gap:8px;align-items:center">
           <label style="font-size:12px;color:var(--text-dim)">Audience</label>
-          <select id="registry-audience" onchange="renderRegistry()" style="background:var(--bg-alt);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:12px">
+          <select id="registry-audience" aria-label="Audience" onchange="renderRegistry()" style="background:var(--bg-alt);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:12px">
             <option value="all">All</option>
             <option value="production">Production only</option>
             <option value="tester">Under test</option>
@@ -1200,7 +1223,7 @@
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px;margin-bottom:16px">
         <label class="cf"><span>ID (slug)</span><input id="cf-id" placeholder="tr_crosspromo_2026_07"></label>
         <label class="cf"><span>Name</span><input id="cf-name" placeholder="Cross-promote Tech Rehearsal"></label>
-        <label class="cf"><span>App</span><select id="cf-app"><option value="shouldersurf">ShoulderSurf</option><option value="techrehearsal">Tech Rehearsal</option><option value="n400">N-400 Helper</option><option value="i765">Forms Helper: Immigration</option></select></label>
+        <label class="cf"><span>App</span><select id="cf-app"><option value="shouldersurf">Shoulder Surf</option><option value="techrehearsal">Tech Rehearsal</option><option value="n400">N-400 Helper</option><option value="i765">Forms Helper: Immigration</option></select></label>
         <label class="cf"><span>Status</span><select id="cf-status"><option value="draft">draft</option><option value="active">active</option><option value="paused">paused</option><option value="archived">archived</option></select></label>
         <label class="cf"><span>Priority</span><input id="cf-priority" type="number" value="0"></label>
         <label class="cf"><span>Mutual-exclusion group</span><input id="cf-mxg" placeholder="(optional)"></label>
@@ -1276,7 +1299,7 @@
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
       <h3 style="margin:0">Acquisition</h3>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <select id="acq-days" onchange="loadAcquisition()" class="period-select">
+        <select id="acq-days" aria-label="Window" onchange="loadAcquisition()" class="period-select">
           <option value="7">7 days</option>
           <option value="14">14 days</option>
           <option value="30" selected>30 days</option>
@@ -1315,7 +1338,7 @@
     <h3 style="margin:0 0 4px">Entitlements</h3>
     <p style="color:var(--text-dim);font-size:13px;margin:0 0 14px">Everything that decides what a user may do: the features × tiers matrix, the config-shaped knobs outside it, and where each served value comes from. What the server actually does right now: defaults merged, overlay wins. Matrix cells and the Documents knobs are editable here and take effect immediately (the matrix is the persistent entitlements config, the single source enforcement reads).</p>
     <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px">
-      <select id="ent-app" class="period-select" onchange="loadEntitlements(this.value)"></select>
+      <select id="ent-app" class="period-select" aria-label="App" onchange="loadEntitlements(this.value)"></select>
       <button class="refresh-btn" onclick="loadEntitlements(document.getElementById('ent-app').value)" style="background:var(--bg);color:var(--text);border:1px solid var(--border)">Refresh</button>
     </div>
     <div id="ent-content"><div style="color:var(--text-dim)">Loading…</div></div>
@@ -1359,10 +1382,10 @@
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
       <h3 style="margin:0">Telemetry <span style="font-size:11px;font-weight:normal;color:var(--text-dim)" title="telemetry_daily_rollups is keyed (day, metric) with no app column, so the trend section cannot be sliced without re-shaping the rollup job">(trend section is all apps)</span></h3>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <select id="tel-version" onchange="loadTelemetry()" class="period-select"><option value="">All versions</option></select>
-        <select id="tel-os" onchange="loadTelemetry()" class="period-select"><option value="">All iOS</option></select>
-        <select id="tel-device" onchange="loadTelemetry()" class="period-select"><option value="">All devices</option></select>
-        <select id="tel-model" onchange="loadTelemetry()" class="period-select"><option value="">All models</option></select>
+        <select id="tel-version" aria-label="App version" onchange="loadTelemetry()" class="period-select"><option value="">All versions</option></select>
+        <select id="tel-os" aria-label="iOS version" onchange="loadTelemetry()" class="period-select"><option value="">All iOS</option></select>
+        <select id="tel-device" aria-label="Device" onchange="loadTelemetry()" class="period-select"><option value="">All devices</option></select>
+        <select id="tel-model" aria-label="Model" onchange="loadTelemetry()" class="period-select"><option value="">All models</option></select>
       </div>
     </div>
     <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Anonymous lifecycle events from iOS: app starts, meeting starts/stops, AI model used, device model, and OS version. Raw events are retained 30 days. Apply filters above to slice every chart.</p>
@@ -1568,7 +1591,7 @@
 
     <h3 style="margin-top:24px">Events</h3>
     <div style="margin-bottom:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <select id="email-type-filter" onchange="loadEmail()" style="padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px">
+      <select id="email-type-filter" aria-label="Email type" onchange="loadEmail()" style="padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px">
         <option value="">All event types</option>
         <option value="email.sent">Sent</option>
         <option value="email.delivered">Delivered</option>
@@ -1600,17 +1623,17 @@
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:4px">
       <div style="flex:1;min-width:240px">
         <label style="display:block;font-size:12px;color:var(--text-dim);margin-bottom:4px">Email address</label>
-        <input type="email" id="alert-add-email" placeholder="oncall@example.com" style="width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px">
+        <input type="email" id="alert-add-email" aria-label="Email address" placeholder="oncall@example.com" style="width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px">
       </div>
       <div style="flex:1;min-width:160px">
         <label style="display:block;font-size:12px;color:var(--text-dim);margin-bottom:4px">Display name (optional)</label>
-        <input type="text" id="alert-add-name" placeholder="Scott" style="width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px">
+        <input type="text" id="alert-add-name" aria-label="Display name" placeholder="Scott" style="width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px">
       </div>
       <div style="flex:2;min-width:260px">
         <label style="display:block;font-size:12px;color:var(--text-dim);margin-bottom:4px">Categories (leave empty for all)</label>
         <div id="alert-add-categories" style="display:flex;flex-wrap:wrap;gap:8px;padding:6px;border:1px solid var(--border);border-radius:4px;background:var(--bg);min-height:32px"></div>
       </div>
-      <button onclick="addAlertRecipient()" style="padding:8px 16px;background:var(--accent);color:#fff;border:0;border-radius:4px;cursor:pointer">Add</button>
+      <button onclick="addAlertRecipient()" style="padding:8px 16px;background:var(--accent);color:var(--on-accent);border:0;border-radius:4px;cursor:pointer">Add</button>
     </div>
     <div id="alert-add-error" style="color:var(--red);margin-bottom:12px;font-size:13px"></div>
 
@@ -1623,13 +1646,13 @@
     <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:24px">
       <div style="min-width:240px">
         <label style="display:block;font-size:12px;color:var(--text-dim);margin-bottom:4px">Category</label>
-        <select id="alert-test-category" style="padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;width:100%"></select>
+        <select id="alert-test-category" aria-label="Category" style="padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;width:100%"></select>
       </div>
       <div style="flex:1;min-width:240px">
         <label style="display:block;font-size:12px;color:var(--text-dim);margin-bottom:4px">Note (optional)</label>
-        <input type="text" id="alert-test-note" placeholder="Verifying new on-call email" style="width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px">
+        <input type="text" id="alert-test-note" aria-label="Note" placeholder="Verifying new on-call email" style="width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px">
       </div>
-      <button onclick="testSendAlert()" style="padding:8px 16px;background:var(--green);color:#fff;border:0;border-radius:4px;cursor:pointer">Send Test</button>
+      <button onclick="testSendAlert()" style="padding:8px 16px;background:var(--green);color:var(--on-accent);border:0;border-radius:4px;cursor:pointer">Send Test</button>
     </div>
     <div id="alert-test-result" style="margin-bottom:24px;font-size:13px"></div>
 
@@ -1639,6 +1662,7 @@
       <th>Status</th><th>Category</th><th>Subject</th><th>First seen</th><th>Last seen</th><th>Triggers</th><th>Emailed</th>
     </tr></thead><tbody></tbody></table></div>
   </div>
+  </main>
 </div>
 
 <script>
@@ -1858,7 +1882,7 @@ function renderDeploymentBanner(warning) {
     const buildPart = shortSha
       ? `<a href="https://github.com/scottxxxxx/ghostpour/commit/${esc(sha)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;border-bottom:1px dotted var(--text-dim);">build ${esc(shortSha)}</a>`
       : `build ${sha === 'unknown' ? 'unidentified' : 'unreachable'}`;
-    el.innerHTML = `${buildPart} <span style="opacity:0.75">on ${esc(host)}</span>`;
+    el.innerHTML = `${buildPart} <span>on ${esc(host)}</span>`;
   }
   renderDeploymentBanner(deploymentWarning(host, sha));
 })();
@@ -2162,6 +2186,53 @@ function _lightenOptions(o) {
   return typeof o === 'string' && /^#[0-9a-f]{6}$/i.test(o) ? _themeColor(o) : o;
 }
 
+// prefers-reduced-motion turns off chart draw animation (qa-ux r6 A13).
+function _reducedMotion() {
+  try { return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+}
+// A text alternative for a chart (WCAG 1.1.1, qa-ux r6 A7): its title, the
+// range of its x axis, and each series' latest and highest value, so a
+// screen reader gets what the picture says. Pie and donut charts list their
+// largest slices.
+function _chartSummary(title, options) {
+  const fmtN = v => (typeof v === 'number' && isFinite(v)) ? (Math.round(v * 100) / 100).toLocaleString() : String(v);
+  const series = options.series || [];
+  const type = (options.chart && options.chart.type) || 'line';
+  const head = `${title || 'Chart'}, ${type} chart.`;
+  if (series.length && typeof series[0] === 'number') {
+    const labels = options.labels || [];
+    const total = series.reduce((t, v) => t + (+v || 0), 0) || 1;
+    const top = series.map((v, i) => [labels[i] != null ? labels[i] : `item ${i + 1}`, +v || 0])
+      .sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([l, v]) => `${l} ${fmtN(v)} (${Math.round(100 * v / total)}%)`);
+    return `${head} ${top.join(', ')}.`;
+  }
+  const cats = (options.xaxis && options.xaxis.categories) || [];
+  const pt = d => (d && typeof d === 'object') ? (Array.isArray(d) ? {x: d[0], y: d[1]} : d) : {x: null, y: d};
+  const parts = series.slice(0, 4).map(sr => {
+    const all = (sr.data || []).map(pt);
+    let hiI = -1, lastI = -1;
+    all.forEach((d, i) => {
+      if (typeof d.y !== 'number') return;
+      lastI = i;
+      if (hiI < 0 || d.y > all[hiI].y) hiI = i;
+    });
+    if (hiI < 0) return `${sr.name || 'Series'}: no data`;
+    const at = all[hiI].x != null ? all[hiI].x : cats[hiI];
+    return `${sr.name || 'Series'}: latest ${fmtN(all[lastI].y)}, highest ${fmtN(all[hiI].y)}${at != null ? ' at ' + (typeof at === 'number' && at > 1e11 ? new Date(at).toISOString().slice(0, 10) : at) : ''}`;
+  });
+  const xs = cats.length ? [cats[0], cats[cats.length - 1]]
+    : (() => { const d = ((series[0] || {}).data || []).map(pt); return d.length ? [d[0].x, d[d.length - 1].x] : []; })();
+  const fmtX = x => (typeof x === 'number' && x > 1e11) ? new Date(x).toISOString().slice(0, 10) : x;
+  const range = xs.length && xs[0] != null ? ` From ${fmtX(xs[0])} to ${fmtX(xs[xs.length - 1])}.` : '';
+  const more = series.length > 4 ? ` And ${series.length - 4} more series.` : '';
+  return `${head}${range} ${parts.join('; ')}.${more}`;
+}
+function _chartTitle(el) {
+  const card = el.closest && el.closest('.card, .viz-card, .dash-card, .perf-card, section, .section');
+  const h = card && card.querySelector('h3, h4');
+  return h ? h.textContent.replace(/\s+/g, ' ').trim() : el.id;
+}
 function _renderChart(divId, options) {
   if (_telCharts[divId]) {
     _telCharts[divId].destroy();
@@ -2180,7 +2251,7 @@ function _renderChart(divId, options) {
     chart: Object.assign({
       foreColor: light ? _cssVar('--text-dim') : _telForeground,
       toolbar: {show: false},
-      animations: {enabled: true, speed: 400, animateGradually: {enabled: false}},
+      animations: {enabled: !_reducedMotion(), speed: 400, animateGradually: {enabled: false}},
       background: 'transparent',
     }, options.chart || {}),
     grid: Object.assign({borderColor: _telGrid, strokeDashArray: 0}, options.grid || {}),
@@ -2188,8 +2259,13 @@ function _renderChart(divId, options) {
   });
   if (light) merged = _lightenOptions(merged);
   _escChartText(merged);
+  if (_reducedMotion()) merged.chart.animations = Object.assign({}, merged.chart.animations, {enabled: false});
   _telCharts[divId] = new ApexCharts(el, merged);
   _telCharts[divId].render();
+  try {
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', _chartSummary(_chartTitle(el), options));
+  } catch (e) {}
 }
 
 // ApexCharts writes legend entries, series names and tooltip titles with
@@ -4045,7 +4121,7 @@ function _renderUserPagination(total) {
   const from = total === 0 ? 0 : (_userPage - 1) * _USER_PAGE_SIZE + 1;
   const to = Math.min(total, _userPage * _USER_PAGE_SIZE);
   const btn = (label, page, disabled, current) =>
-    `<button class="refresh-btn" style="padding:3px 9px;font-size:12px${current ? ';background:var(--accent);color:#fff' : ''}" ` +
+    `<button class="refresh-btn" style="padding:3px 9px;font-size:12px${current ? ';background:var(--accent);color:var(--on-accent)' : ''}" ` +
     `${disabled ? 'disabled' : `onclick="setUserPage(${page})"`}>${label}</button>`;
   let nums = '';
   for (let p = 1; p <= pages; p++) {
@@ -4188,7 +4264,7 @@ function renderUserRows() {
     <td>${(u.telemetry_events || 0).toLocaleString()}</td>
     <td>${u.location ? esc([u.location.city, u.location.region, u.location.country].filter(Boolean).join(', ')) : '<span style="color:var(--text-dim)">n/a</span>'}</td>
     <td><div style="display:flex;gap:4px;align-items:center">
-      <select class="period-select" style="font-size:11px;padding:3px 6px" onchange="changeTier(${jsArg(u.id)},this.value,${jsArg(u.tier)})" ${u.tier === 'admin' ? 'disabled' : ''}>
+      <select class="period-select" aria-label="Tier for ${esc(u.email || u.id)}" style="font-size:11px;padding:3px 6px" onchange="changeTier(${jsArg(u.id)},this.value,${jsArg(u.tier)})" ${u.tier === 'admin' ? 'disabled' : ''}>
         ${tierNames.map(t => `<option value="${esc(t)}" ${t === u.tier ? 'selected' : ''}>${esc(t)}</option>`).join('')}
       </select>
       <button class="refresh-btn" onclick="showUserDetail(${jsArg(u.id)},${jsArg(u.email || 'User')})">Detail</button>
@@ -4700,7 +4776,7 @@ function _drawHeatMap(elId, keepViewport) {
       draggable: true,
       zoomMax: 20,
       zoomStep: 1.6,
-      zoomAnimate: true,
+      zoomAnimate: !_reducedMotion(),
       regionStyle: {
         initial: { fill: _cssVar('--map-empty') || '#21262d', stroke: _cssVar('--map-stroke') || '#30363d', strokeWidth: 0.4 },
         hover: { fill: _themeColor('#388bfd') },
@@ -4718,6 +4794,14 @@ function _drawHeatMap(elId, keepViewport) {
     });
     st.drawnView = st.view;
     _freeHeatPan(st.map);
+    // Text alternative (qa-ux r6 A7): the regions with the most, by count.
+    try {
+      const top = Object.entries(values || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+      const host = el.querySelector('.heat-canvas') || el;
+      host.setAttribute('role', 'img');
+      host.setAttribute('aria-label', `${_chartTitle(el)}: ${st.view === 'us' ? 'US states' : 'world'} map, ` +
+        (top.length ? `${top.length} ${top.length === 1 ? 'region' : 'regions'}; most: ${top.slice(0, 5).map(([c, n]) => `${c} ${n}`).join(', ')}.` : 'no regions.'));
+    } catch (e) {}
     const canvas = el.querySelector('.heat-canvas');
     const zin = canvas.querySelector('.jvm-zoomin'), zout = canvas.querySelector('.jvm-zoomout');
     if (zin) { zin.title = 'Zoom in'; zin.setAttribute('role', 'button'); }
@@ -5065,6 +5149,16 @@ function _pfMoney(v) {
   const a = Math.abs(v);
   return (v < 0 ? '-$' : '$') + (a >= 100 ? Math.round(a).toLocaleString() : a.toFixed(2));
 }
+// "AI cost up 12% on the prior 7 days". Past a tenfold rise the percentage
+// says more about how small the prior window was than about the change, so
+// it reads "up from near zero" (qa-ux r6: "up 59899%").
+function _pfTrend(what, cur, prior, days) {
+  if (!(prior > 0)) return '';
+  const span = `the prior ${days === 1 ? 'day' : days + ' days'}`;
+  const pct = Math.round(100 * (cur - prior) / prior);
+  if (pct > 900) return `${what} up from near zero on ${span}`;
+  return `${what} ${cur >= prior ? 'up' : 'down'} ${Math.abs(pct)}% on ${span}`;
+}
 function _pfOther(total) {
   return Object.entries(total || {}).filter(([c]) => c !== 'USD')
     .map(([c, v]) => `${esc(c)} ${esc(Number(v).toLocaleString())}`).join(', ');
@@ -5167,7 +5261,7 @@ function renderPortfolio(p) {
   document.getElementById('pf-sub').textContent =
     `${days === 1 ? 'today' : 'last ' + days + ' days'}, money in against AI cost per app` +
     (storeFiltered ? `, ${p.store_filter.map(storeLabel).join(', ')} money only` : '');
-  const trend = priorCost > 0 ? `AI cost ${totCost >= priorCost ? 'up' : 'down'} ${Math.abs(Math.round(100 * (totCost - priorCost) / priorCost))}% on the prior ${days === 1 ? 'day' : days + ' days'}` : '';
+  const trend = _pfTrend('AI cost', totCost, priorCost, days);
   const totalCard = counted.length ? `<article class="pf-card pf-total">
       <header><span class="pf-name">Whole business</span>${_pfMargin(totMargin, other ? 'Money in more than one currency; nothing here converts currencies' : 'No money recorded for any app', totFloor, merged)}</header>
       <div class="pf-total-body"><div>${_pfBars(totIn, totCost, totPct, hasMoney, costLabel)}
@@ -5179,8 +5273,8 @@ function renderPortfolio(p) {
   const cardHtml = a => {
     const oth = _pfOther(a.money_in.total);
     const why = !a.money_recorded ? 'No charge has ever been recorded for this app, so a margin would only be its AI cost' : 'Money in more than one currency; nothing here converts currencies';
-    const prior = a.ai_cost_prior_usd > 0
-      ? ` · cost ${a.ai_cost_usd >= a.ai_cost_prior_usd ? 'up' : 'down'} ${Math.abs(Math.round(100 * (a.ai_cost_usd - a.ai_cost_prior_usd) / a.ai_cost_prior_usd))}% on the prior ${days === 1 ? 'day' : days + ' days'}` : '';
+    const t = _pfTrend('cost', a.ai_cost_usd, a.ai_cost_prior_usd, days);
+    const prior = t ? ' · ' + t : '';
     const per = a.callers ? ` · ${_pfMoney(a.ai_cost_usd / a.callers)} per caller` : '';
     return `<article class="pf-card${a.money_recorded ? '' : ' pf-dim'}" data-app="${esc(a.app)}">
       <header><span class="pf-name" title="${esc(a.label)}">${esc(a.label)}</span>${a.money_recorded ? _pfMargin(a.margin_usd, why, a.margin_floor_usd, a.money_in.total) : '<span class="pf-margin">money not recorded</span>'}</header>
@@ -5301,7 +5395,10 @@ function appOrder(ids) {
 // refresh() reads the #app value this sets, so there must be no await
 // between the two.
 function loadAppFilter(apps, defaultApp, stores) {
-  _APPS = apps || [];
+  // The name a person reads is the registry's display_name, where it differs
+  // from the label ("Shoulder Surf", not "ShoulderSurf"), so the page uses
+  // one spelling everywhere (qa-ux r6).
+  _APPS = (apps || []).map(a => Object.assign({}, a, {label: a.display_name || a.label}));
   if (defaultApp) _DEFAULT_APP = defaultApp;
   // The store list rides in the same body. An older server sends none, and
   // then the only store there is is Apple's.
@@ -5402,10 +5499,6 @@ async function refresh(filterChanged = false) {
   // page showed headings over nothing for all of it. Retry from any of
   // them is a plain refresh().
   _DASH_TABS.forEach(t => panelState(`tab-${t}`, 'loading', 'Loading...', () => refresh()));
-  // Its own fetch, not awaited: the portfolio is cheap and paints while the
-  // slow dashboard group is still in flight, and its failure is its own.
-  loadPortfolio(days);
-  loadDigest();
   // allSettled, not all: one 500 used to throw out of the await and leave
   // every panel silently stale. Each payload paints the panels it feeds
   // and a failed one marks only those (dashboard feeds Overview and
@@ -5427,6 +5520,13 @@ async function refresh(filterChanged = false) {
   } finally {
     _dashInFlight = false;
   }
+  // Portfolio and the digest start only once the group has answered, not
+  // beside it (qa-ux r6 P1: fired together, the five queries contended on
+  // one SQLite file and the Refresh median went from 11.3 s to 18.4 s).
+  // Neither is awaited, so nothing below waits on them, and each failure
+  // is its own.
+  loadPortfolio(days);
+  loadDigest();
   const [dashR, usersR, tiersR] = settled;
   const got = r => r.status === 'fulfilled' ? r.value : null;
   const dash = got(dashR), users = got(usersR), tiers = got(tiersR);
@@ -6754,7 +6854,7 @@ function renderTierCard(name, t) {
       <div style="margin-top:10px;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:6px">
         <div class="lbl" style="margin-bottom:6px">Project Chat context cap (chars)</div>
         <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
-          <select id="pcc-locale-${name}" onchange="loadProjectChatCap(${jsArg(name)})"
+          <select id="pcc-locale-${name}" aria-label="Project Chat cap locale, ${esc(name)} tier" onchange="loadProjectChatCap(${jsArg(name)})"
                   style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:11px">
             <option value="">Default (en, es, …)</option>
             <option value="es">Spanish only</option>
@@ -6764,6 +6864,7 @@ function renderTierCard(name, t) {
         </div>
         <div style="display:flex;gap:6px;align-items:center">
           <input type="number" id="pcc-input-${name}" value="${t.max_input_tokens === -1 ? '' : t.max_input_tokens * 4}"
+                 aria-label="Project Chat context cap in characters, ${esc(name)} tier"
                  placeholder="${t.max_input_tokens === -1 ? 'unlimited' : ''}"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="-1" step="1000">
@@ -6777,6 +6878,7 @@ function renderTierCard(name, t) {
         <div style="display:flex;gap:6px;align-items:center;margin-bottom:4px">
           <span style="font-size:11px;color:var(--text-dim);width:60px">Hard cap</span>
           <input type="number" id="src-hard-${name}" value="${esc(t.searches_per_month != null ? t.searches_per_month : 0)}"
+                 aria-label="Web search hard cap per month, ${esc(name)} tier"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
           <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
@@ -6785,6 +6887,7 @@ function renderTierCard(name, t) {
         <div style="display:flex;gap:6px;align-items:center">
           <span style="font-size:11px;color:var(--text-dim);width:60px">Soft cap</span>
           <input type="number" id="src-soft-${name}" value="${esc(t.searches_soft_threshold != null ? t.searches_soft_threshold : '')}"
+                 aria-label="Web search soft threshold, ${esc(name)} tier"
                  placeholder="none"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
@@ -7680,11 +7783,11 @@ function renderRegistry() {
           <td style="padding:6px 8px;vertical-align:top;color:var(--text-dim)">${esc(c.purpose || '')}</td>
           <td style="padding:6px 8px;vertical-align:top">${esc(c.locales.join(', '))}</td>
           <td style="padding:6px 8px;vertical-align:top">${c.under_test
-            ? '<span style="color:var(--warn,#d29922)">under test</span>'
-            : '<span style="opacity:.6">production</span>'}</td>
+            ? '<span style="color:var(--orange)">under test</span>'
+            : '<span style="color:var(--text-dim)">production</span>'}</td>
           <td style="padding:6px 8px;vertical-align:top">${(c.build_pins && c.build_pins.length)
             ? c.build_pins.map(p => `<code>${esc(p).replace('build-lte-','&le; ')}</code>`).join(' ')
-            : '<span style="opacity:.4">same for all</span>'}</td>
+            : '<span style="color:var(--text-dim)">same for all</span>'}</td>
         </tr>`).join('')}
       </tbody>
     </table>
@@ -8263,7 +8366,7 @@ async function loadEntitlements(appId) {
   const stateColors = {enabled: 'var(--green)', teaser: 'var(--orange)', disabled: 'var(--text-dim)'};
   const cell = s => `<td style="color:${esc(stateColors[s] || 'var(--text-dim)')};font-weight:600">${esc(s)}</td>`;
   const matrixCell = (feature, tier, cur) =>
-    `<td><select class="period-select" style="color:${esc(stateColors[cur] || 'var(--text-dim)')};font-weight:600" onchange="saveMatrixCell(${jsArg(feature)},${jsArg(tier)},this.value)">`
+    `<td><select class="period-select" aria-label="${esc(feature)} for ${esc(tier)}" style="color:${esc(stateColors[cur] || 'var(--text-dim)')};font-weight:600" onchange="saveMatrixCell(${jsArg(feature)},${jsArg(tier)},this.value)">`
     + ['enabled', 'teaser', 'disabled'].map(s =>
       `<option value="${esc(s)}" ${s === cur ? 'selected' : ''}>${esc(s)}</option>`).join('')
     + '</select></td>';
@@ -8325,11 +8428,11 @@ async function loadEntitlements(appId) {
     : '<span style="color:var(--text-dim);font-weight:600">disabled</span>';
   const kv = (label, val) => `<tr><td style="width:280px">${label}</td><td>${val}</td></tr>`;
   const enabledSel = (scope, cur) =>
-    `<select class="period-select" style="color:${cur ? 'var(--green)' : 'var(--text-dim)'};font-weight:600" onchange="saveDocKnob(${jsArg(scope)},{enabled:this.value==='enabled'})">`
+    `<select class="period-select" aria-label="Documents enabled, ${esc(scope)}" style="color:${cur ? 'var(--green)' : 'var(--text-dim)'};font-weight:600" onchange="saveDocKnob(${jsArg(scope)},{enabled:this.value==='enabled'})">`
     + `<option value="enabled" ${cur ? 'selected' : ''}>enabled</option>`
     + `<option value="disabled" ${!cur ? 'selected' : ''}>disabled</option></select>`;
   const tierSel = (scope, cur) =>
-    `<select class="period-select" onchange="saveDocKnob(${jsArg(scope)},{min_tier:this.value})">`
+    `<select class="period-select" aria-label="Documents minimum tier, ${esc(scope)}" onchange="saveDocKnob(${jsArg(scope)},{min_tier:this.value})">`
     + ['free', 'plus', 'pro'].map(t =>
       `<option value="${esc(t)}" ${t === cur ? 'selected' : ''}>${esc(t)}</option>`).join('')
     + '</select>';
@@ -8353,10 +8456,10 @@ async function loadEntitlements(appId) {
   const ups = gen.upsell || {};
   h += kv('Below-tier upsell', enabledSel('upsell', ups.enabled));
   h += kv('Upsell copy',
-    '<select id="upsell-locale" class="period-select" style="margin-bottom:6px">'
+    '<select id="upsell-locale" class="period-select" aria-label="Upsell copy locale" style="margin-bottom:6px">'
     + ['en', 'es', 'ja', 'fr', 'pt'].map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('')
     + '</select>'
-    + `<textarea id="upsell-text" rows="3" style="width:100%;font-family:inherit;font-size:13px;padding:6px;box-sizing:border-box">${esc(ups.text || '')}</textarea>`
+    + `<textarea id="upsell-text" aria-label="Upsell copy" rows="3" style="width:100%;font-family:inherit;font-size:13px;padding:6px;box-sizing:border-box">${esc(ups.text || '')}</textarea>`
     + '<div style="color:var(--text-dim);font-size:12px;margin:4px 0 6px">'
     + '{tier} becomes the plan name. {artifact} becomes what they asked for, '
     + 'or a generic word when we could not tell. No em or en dashes.</div>'
@@ -9043,12 +9146,35 @@ switchTab = function(tab) {
 // this file and is already wrapped once just above; this never has to touch
 // or re-wrap it, and it also covers programmatic switchTab() calls that no
 // click or key ever went through.
+// ARIA tabs (qa-ux r6 A9, A10): one Tab stop for the strip (roving
+// tabindex), arrows move between tabs, every section is a tabpanel named by
+// its tab, and each panel opens with an h2 (screen-reader only) so the page
+// reads h1, then h2 per section, then the sections' own h3s.
 function wireTabKeyboard() {
   const strip = document.querySelector('.tabs[role="tablist"]');
   if (!strip) return;
   const tabs = () => Array.from(strip.querySelectorAll('[role="tab"]'));
-  const sync = () => tabs().forEach(t =>
-    t.setAttribute('aria-selected', t.classList.contains('active') ? 'true' : 'false'));
+  tabs().forEach(t => {
+    const name = t.dataset.tab;
+    t.id = 'tabbtn-' + name;
+    t.setAttribute('aria-controls', 'tab-' + name);
+    t.removeAttribute('onkeydown');
+    const panel = document.getElementById('tab-' + name);
+    if (!panel) return;
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', t.id);
+    if (!panel.querySelector(':scope > h2.panel-h2')) {
+      const h = document.createElement('h2');
+      h.className = 'sr-only panel-h2';
+      h.textContent = t.textContent.trim();
+      panel.insertBefore(h, panel.firstChild);
+    }
+  });
+  const sync = () => tabs().forEach(t => {
+    const on = t.classList.contains('active');
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+    t.tabIndex = on ? 0 : -1;
+  });
   strip.addEventListener('keydown', (e) => {
     const t = e.target.closest('[role="tab"]');
     if (!t) return;
@@ -9060,12 +9186,82 @@ function wireTabKeyboard() {
     else if (e.key === 'ArrowLeft') next = all[(i - 1 + all.length) % all.length];
     else if (e.key === 'Home') next = all[0];
     else if (e.key === 'End') next = all[all.length - 1];
-    if (next) { e.preventDefault(); next.focus(); }
+    if (next) { e.preventDefault(); all.forEach(x => { x.tabIndex = x === next ? 0 : -1; }); next.focus(); }
   });
   new MutationObserver(sync).observe(strip, { attributes: true, attributeFilter: ['class'], subtree: true });
   sync();
 }
+
+// Accessible names and keyboard reach for every control and clickable
+// element, including the ones renderers build later (qa-ux r6 A1 to A3).
+// One pass, run at start and on every DOM change, so a new select, input or
+// onclick row is covered without remembering to label it. An explicit
+// aria-label, aria-labelledby or <label> always wins.
+function _controlName(el) {
+  if (el.getAttribute('aria-label') || el.getAttribute('aria-labelledby')) return null;
+  if ((el.labels && el.labels.length) || (el.closest && el.closest('label'))) return null;
+  const own = el.getAttribute('title') || el.getAttribute('placeholder') || el.getAttribute('data-label');
+  if (own && own.trim()) return own.trim();
+  const near = [el.previousElementSibling, el.parentElement && el.parentElement.previousElementSibling];
+  for (const n of near) {
+    if (!n || (n.querySelector && n.querySelector('input,select,textarea,button'))) continue;
+    const t = (n.textContent || '').trim();
+    if (t && t.length <= 60) return t;
+  }
+  const td = el.closest && el.closest('td');
+  const table = td && td.closest('table');
+  const head = table && table.tHead && table.tHead.rows[0];
+  const th = head && head.cells[td.cellIndex];
+  if (th && th.textContent.trim()) return th.textContent.trim();
+  if (el.tagName === 'SELECT' && el.options && el.options.length) return el.options[0].textContent.trim();
+  return el.id ? el.id.replace(/[-_]+/g, ' ') : null;
+}
+const _KBD_SKIP = 'a, button, input, select, textarea, summary, label, [role="option"], [role="tab"], [onkeydown], .cmdk-backdrop';
+function _a11yPass(root) {
+  if (!root || !root.querySelectorAll) return;
+  const each = (sel, fn) => {
+    if (root.matches && root.matches(sel)) fn(root);
+    root.querySelectorAll(sel).forEach(fn);
+  };
+  each('select, input:not([type="hidden"]), textarea', el => {
+    const n = _controlName(el);
+    if (n) el.setAttribute('aria-label', n);
+  });
+  each('[onclick]', el => {
+    if (el.hasAttribute('data-kbd') || el.matches(_KBD_SKIP)) return;
+    if ((el.getAttribute('onclick') || '').includes('event.target === this')) return;
+    el.setAttribute('data-kbd', '');
+    if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
+    if (!el.hasAttribute('role') && !['TR', 'TH', 'TD', 'LI'].includes(el.tagName)) el.setAttribute('role', 'button');
+  });
+  // A scrolling box a keyboard can't reach (axe scrollable-region-focusable).
+  each('.table-wrap.scroll-y', el => { if (!el.hasAttribute('tabindex')) el.tabIndex = 0; });
+}
+function _wireA11y() {
+  if (typeof document === 'undefined' || !document.body) return;
+  _a11yPass(document.body);
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const el = e.target;
+    if (!el || !el.hasAttribute || !el.hasAttribute('data-kbd')) return;
+    e.preventDefault();
+    el.click();
+  });
+  let queued = new Set();
+  new MutationObserver(muts => {
+    muts.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) queued.add(n); }));
+    if (queued.size && !_wireA11y._pending) {
+      _wireA11y._pending = true;
+      Promise.resolve().then(() => {
+        const nodes = queued; queued = new Set(); _wireA11y._pending = false;
+        nodes.forEach(n => { if (n.isConnected) _a11yPass(n); });
+      });
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+}
+
 wireTabKeyboard();
+_wireA11y();
 wireGridBalance();
 </script>
 <div class="cmdk-backdrop" id="cmdk" hidden onclick="if (event.target === this) closePalette()">
