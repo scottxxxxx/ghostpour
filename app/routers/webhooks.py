@@ -375,7 +375,8 @@ def _config_app(slug: str) -> str:
         return "techrehearsal"
     if base == "model-routing":
         return "shared"
-    return "shouldersurf"
+    from app.services.app_registry import default_app_id
+    return default_app_id()
 
 
 @router.get("/admin/configs")
@@ -1357,10 +1358,19 @@ async def admin_apps(request: Request, x_admin_key: str = Header(...)):
     from app.routers.config import load_apps
 
     reg = load_apps()
-    apps = [
-        {"id": app_id, "label": (entry or {}).get("label") or app_id}
-        for app_id, entry in (reg.get("apps") or {}).items()
-    ]
+    from app.services import app_registry
+    specs = app_registry.all_apps()
+    # id and label are what the filter reads; the rest is additive (stores
+    # and platforms per app, 2026-12-08) so a dashboard can show them.
+    apps = []
+    for app_id, entry in (reg.get("apps") or {}).items():
+        spec = specs.get(app_id)
+        row = {"id": app_id, "label": (entry or {}).get("label") or app_id}
+        if spec is not None:
+            stores = ({"apple"} if spec.bundle_id else set()) | set(spec.stores)
+            row.update(display_name=spec.display_name, bundle_id=spec.bundle_id,
+                       platforms=list(spec.platforms), stores=sorted(stores))
+        apps.append(row)
     apps.append({"id": "unknown", "label": "Unknown / unattributed"})
     return {"default_app": reg.get("default_app"), "apps": apps}
 
@@ -2655,7 +2665,8 @@ async def get_entitlements(
     from app.services.search_caps import get_search_caps
 
     apps = load_apps()
-    app_id = (app or apps.get("default_app") or "shouldersurf").strip().lower()
+    from app.services.app_registry import FALLBACK_DEFAULT_APP
+    app_id = (app or apps.get("default_app") or FALLBACK_DEFAULT_APP).strip().lower()
     if app is not None and app_id not in (apps.get("apps") or {}):
         raise HTTPException(status_code=404, detail=f"Unknown app '{app}'")
     app_dir = resolve_app_dir(app_id)
