@@ -1644,6 +1644,11 @@ MIGRATIONS = [
     "ALTER TABLE purchases ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
     "ALTER TABLE app_entitlements ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
     "ALTER TABLE app_purchases ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
+    # Which app a subscription belongs to. NULL on every existing row and on
+    # every row the Apple tier paths write, and NULL means the tier app
+    # (Shoulder Surf), because those paths only ever move users.tier. A
+    # writer for another app's subscription sets it.
+    "ALTER TABLE subscription_status ADD COLUMN app_id TEXT",
 ]
 
 

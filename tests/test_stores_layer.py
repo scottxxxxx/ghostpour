@@ -323,3 +323,27 @@ def test_parse_notification_wraps_decode_notification(monkeypatch, app_env):
         asyncio.run(AppleProvider().parse_notification({"signedPayload": "x.y.z"}))
     with pytest.raises(stores.StoreError):
         asyncio.run(AppleProvider().parse_notification(b"not json"))
+
+
+def test_subscription_status_carries_app_and_store_to_the_admin_rows(tmp_path):
+    from app.database import init_db
+    from app.services import subscriptions
+    path = str(tmp_path / "s.db")
+    asyncio.run(init_db(f"sqlite+aiosqlite:///{path}"))
+    assert "app_id" in _columns(path, "subscription_status")
+
+    async def go():
+        async with aiosqlite.connect(path) as db:
+            db.row_factory = aiosqlite.Row
+            await subscriptions.upsert_subscription_status(
+                db, original_transaction_id=OTID, source="assn", environment="Production")
+            await subscriptions.upsert_subscription_status(
+                db, original_transaction_id="gp-token", source="rtdn", store="google_play",
+                app_id="techrehearsal", environment="Production")
+            # A later write with no app keeps the one on file.
+            await subscriptions.upsert_subscription_status(
+                db, original_transaction_id="gp-token", source="rtdn", store="google_play")
+            return await subscriptions.subscription_truth(db)
+    truth = asyncio.run(go())
+    got = {s["original_transaction_id"]: (s["store"], s["app_id"]) for s in truth["subscribers"]}
+    assert got == {OTID: ("apple", None), "gp-token": ("google_play", "techrehearsal")}

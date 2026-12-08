@@ -203,6 +203,7 @@ async def upsert_subscription_status(
     offer_discount_type: str | None = None, price_paid: float | None = None,
     currency: str | None = None, expires_at: str | None = None,
     transaction_id: str | None = None, commit: bool = True, store: str = "apple",
+    app_id: str | None = None,
 ) -> None:
     """One row per subscription. A None argument keeps the stored value
     (COALESCE), so a notification that carries no renewal info does not
@@ -220,8 +221,8 @@ async def upsert_subscription_status(
         """INSERT INTO subscription_status
              (original_transaction_id, user_id, product_id, tier, environment, status,
               auto_renew_status, offer_type, offer_discount_type, price_paid, currency,
-              expires_at, paid_ever, transaction_id, checked_at, source, store)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              expires_at, paid_ever, transaction_id, checked_at, source, store, app_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(original_transaction_id) DO UPDATE SET
              user_id=COALESCE(excluded.user_id, user_id),
              product_id=COALESCE(excluded.product_id, product_id),
@@ -240,10 +241,11 @@ async def upsert_subscription_status(
              transaction_id=COALESCE(excluded.transaction_id, transaction_id),
              checked_at=excluded.checked_at,
              source=excluded.source,
-             store=excluded.store""",
+             store=excluded.store,
+             app_id=COALESCE(excluded.app_id, app_id)""",
         (original_transaction_id, user_id, product_id, tier, environment, status,
          auto_renew_status, offer_type, offer_discount_type, price_paid, currency,
-         expires_at, paid_now, transaction_id, _now_iso(), source, store),
+         expires_at, paid_now, transaction_id, _now_iso(), source, store, app_id),
     )
     if commit:
         await db.commit()
@@ -418,6 +420,10 @@ async def subscription_truth(db: aiosqlite.Connection) -> dict:
             "expires_at": r.get("expires_at"), "paid_ever": bool(r.get("paid_ever")),
             "checked_at": r.get("checked_at"), "source": r.get("source"),
             "original_transaction_id": r.get("original_transaction_id"),
+            # Additive (2026-12-08, multi-store): which store sold it and for
+            # which app. app_id None means the tier app (Shoulder Surf).
+            "store": r.get("store") or "apple",
+            "app_id": r.get("app_id"),
         })
     received: dict[str, float] = {}
     async with db.execute(
