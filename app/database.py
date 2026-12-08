@@ -1632,6 +1632,27 @@ MIGRATIONS = [
     # DOWNGRADE does not. NULL on rows from before this column: the ordering
     # query falls back to the type list for those.
     "ALTER TABLE apple_notification_log ADD COLUMN moves_plan INTEGER",
+    # Which store a purchase or subscription row came from (multi-store,
+    # 2026-12-08; app/services/stores). Every row written before this column
+    # existed is Apple's, because Apple was the only store, so the default is
+    # 'apple' and nothing has to be backfilled. Additive and idempotent: a
+    # re-run fails with "duplicate column name", which the sweep treats as
+    # already applied. Every writer names its columns, so none of them has to
+    # change for Apple rows to keep landing as 'apple'.
+    "ALTER TABLE subscription_events ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
+    "ALTER TABLE subscription_status ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
+    "ALTER TABLE purchases ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
+    "ALTER TABLE app_entitlements ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
+    "ALTER TABLE app_purchases ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
+    # Which app a subscription belongs to. NULL on every existing row and on
+    # every row the Apple tier paths write, and NULL means the tier app
+    # (Shoulder Surf), because those paths only ever move users.tier. A
+    # writer for another app's subscription sets it.
+    "ALTER TABLE subscription_status ADD COLUMN app_id TEXT",
+    # When a pooled offer code stops working (QA H3, 2026-12-08), from the
+    # batch's expirationDate in App Store Connect. NULL = unknown, which
+    # dispenses as before; a code past it is never handed out.
+    "ALTER TABLE offer_code_pool ADD COLUMN expires_at TEXT",
 ]
 
 

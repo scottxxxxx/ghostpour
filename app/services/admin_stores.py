@@ -39,18 +39,13 @@ def store_label(store_id: str) -> str:
 
 
 def stores_for_app(entry: dict | None) -> list[str]:
-    """Store ids one registry entry sells through, by the registry's rule
-    (#1294, now on main): Apple only when the app has a bundle_id, plus each
-    key under its `stores:` mapping, sorted.
-
-    The entry is parsed by app_registry's own _spec, so a field the
-    registry reads differently is read the same way here. The rule itself
-    becomes a call to `app_registry.app_stores(app_id)` once dev-platform
-    lifts it into that helper (they said they will, after #1318).
+    """Store ids one registry entry sells through. The rule is
+    app_registry.spec_stores (#1322, the one /admin/apps and
+    app_registry.app_stores read); this only parses a raw entry with the
+    registry's own _spec, for callers that hold apps.yml rather than an id.
     """
-    from app.services.app_registry import _spec
-    spec = _spec("", entry if isinstance(entry, dict) else {})
-    return sorted(({"apple"} if spec.bundle_id else set()) | set(spec.stores))
+    from app.services.app_registry import _spec, spec_stores
+    return spec_stores(_spec("", entry if isinstance(entry, dict) else {}))
 
 
 def registry_stores(reg: dict) -> list[dict]:

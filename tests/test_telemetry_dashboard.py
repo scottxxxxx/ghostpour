@@ -307,8 +307,9 @@ def test_directory_prefers_display_name_when_present(client, tmp_db_path):
 
 
 def test_os_majors_count_each_device_once_per_major(client):
-    # A device that updated 26.0.1 to 26.1 inside the window sits under both
-    # minor rows, so the major total cannot be the sum of its minors.
+    # A device that updated 26.0.1 to 26.1 inside the window counts once,
+    # under the version it reported last (2026-12-08; it used to sit under
+    # both minor rows, and the Overview columns summed past 100%).
     upgraded = _seed_event(client, os_version="26.0.1")
     _seed_event(client, os_version="26.1", device_id=upgraded)
     _seed_event(client, os_version="18.6.2")
@@ -319,7 +320,7 @@ def test_os_majors_count_each_device_once_per_major(client):
     ).json()
     minors = {r["os_version"]: r["devices"] for r in data["os_versions"]}
     majors = {r["major"]: r["devices"] for r in data["os_majors"]}
-    assert minors["26.0.1"] == 1 and minors["26.1"] == 1
+    assert minors == {"26.1": 1, "18.6.2": 1, "unknown": 1}
     assert majors == {"26": 1, "18": 1, "unknown": 1}
 
 
@@ -342,3 +343,22 @@ def test_daily_counts_and_the_prior_window_for_the_kpi_cards(client, tmp_db_path
     month = client.get("/webhooks/admin/telemetry/rich?days=30", headers=headers).json()
     assert month["prior"] is None
     assert [(r["meetings"], r["devices"]) for r in month["daily"]] == [(1, 1), (2, 1)]
+
+
+def test_a_device_that_updated_ios_counts_once_under_its_latest_version(client):
+    """2026-12-08: counting distinct devices per version put a device that
+    updated mid-window under both versions, so the Overview columns summed
+    past the device total (69% + 63% + 56%). Each device now counts once,
+    under the version its latest event reported."""
+    upgraded = _seed_event(client, os_version="25.4")
+    _seed_event(client, device_id=upgraded, os_version="26.1")
+    _seed_event(client, device_id=upgraded, event_type="app_start")  # later, no os_version
+    _seed_event(client, os_version="26.0.1")
+    data = client.get("/webhooks/admin/telemetry/rich?days=30",
+                      headers={"X-Admin-Key": "test-admin-key"}).json()
+    by_version = {r["os_version"]: r["devices"] for r in data["os_versions"]}
+    by_major = {r["major"]: r["devices"] for r in data["os_majors"]}
+    assert by_version == {"26.1": 1, "26.0.1": 1}
+    assert by_major == {"26": 2}
+    total = data["kpis"]["distinct_devices"]
+    assert sum(by_version.values()) == total == sum(by_major.values())
