@@ -16,9 +16,9 @@ PLAY = ("https://androidpublisher.googleapis.com/androidpublisher/v3/application
         "purchases/subscriptionsv2/tokens/PURCHASETOKEN.AO-J1Ox")
 
 
-def test_http_client_loggers_are_quiet():
-    for name in ("httpx", "httpcore"):
-        assert logging.getLogger(name).getEffectiveLevel() >= logging.WARNING
+def test_httpx_request_lines_still_log_at_info():
+    """GP times the N-400 stream open from httpx's INFO request lines."""
+    assert logging.getLogger("httpx").getEffectiveLevel() <= logging.INFO
 
 
 @pytest.mark.parametrize("url,secret_parts", [
@@ -45,12 +45,46 @@ def test_an_ordinary_url_is_left_alone(caplog):
 
 
 def test_an_httpx_request_url_never_reaches_a_record(caplog):
-    """The real path: an httpx call to the RVS shape, with INFO capture on."""
+    """The real path: an httpx call to the RVS shape, with httpx at INFO. The
+    request line is still logged (the N-400 timing reads it), redacted."""
     transport = httpx.MockTransport(lambda req: httpx.Response(200, json={}))
     with caplog.at_level(logging.INFO):
         with httpx.Client(transport=transport) as c:
             c.get(RVS)
+    lines = [r.getMessage() for r in caplog.records if r.name == "httpx"]
+    assert any("HTTP Request: GET" in m and "200" in m for m in lines), lines
+    assert any("developer/[REDACTED]" in m for m in lines), lines
     assert not [r for r in caplog.records if SECRET in r.getMessage()]
+
+
+def test_a_traceback_is_redacted_for_every_formatter(caplog):
+    """exc_text is filled, redacted, at record creation, so a plain Formatter
+    (uvicorn's, pytest's) prints the redacted traceback too."""
+    with caplog.at_level(logging.INFO):
+        try:
+            raise RuntimeError("Client error for url '" + RVS + "'")
+        except RuntimeError:
+            logging.getLogger("anything").exception("rvs failed")
+    out = logging.Formatter().format(caplog.records[-1])
+    assert "rvs failed" in out and "RuntimeError" in out
+    assert SECRET not in out and "developer/[REDACTED]" in out
+
+
+def test_the_substring_gate_skips_clean_text():
+    calls = []
+
+    class Spy:
+        def sub(self, repl, text):
+            calls.append(text)
+            return text
+    saved = log_hygiene._PATTERNS
+    log_hygiene._PATTERNS = ((Spy(), ""),)
+    try:
+        log_hygiene.redact("usage user=u1 cost=0.5")      # has "=": scanned
+        log_hygiene.redact("stream opened in 120 ms")     # no marker: skipped
+    finally:
+        log_hygiene._PATTERNS = saved
+    assert calls == ["usage user=u1 cost=0.5"]
 
 
 def test_uvicorn_access_lines_keep_their_shape_and_lose_the_token():
