@@ -95,6 +95,14 @@ class GoogleAuthRequest(BaseModel):
     anonymous_token: str | None = None
 
 
+class AmazonAuthRequest(BaseModel):
+    # The Login with Amazon ACCESS token (Fire TV). GP verifies it with
+    # Amazon and never stores or logs it.
+    access_token: str
+    full_name: str | None = None
+    anonymous_token: str | None = None
+
+
 class AnonymousAuthRequest(BaseModel):
     # A UUID the client keeps in the Keychain. It is a CREDENTIAL: whoever
     # holds it can mint tokens for the account and its plan. GP stores only

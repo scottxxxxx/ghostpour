@@ -11,6 +11,7 @@ from app.database import get_db
 from app.models.user import (
     ANONYMOUS_SUB_PREFIX,
     AnonymousAuthRequest,
+    AmazonAuthRequest,
     AppleAuthRequest,
     AuthResponse,
     GoogleAuthRequest,
@@ -207,6 +208,27 @@ async def google_auth(
         db, request, provider="google", subject=str(claims["sub"]), email=email,
         display_name=body.full_name or claims.get("name"),
         anonymous_token=body.anonymous_token)
+
+
+@router.post("/amazon", response_model=AuthResponse)
+async def amazon_auth(
+    body: AmazonAuthRequest,
+    request: Request,
+    db: aiosqlite.Connection = Depends(get_db),
+):
+    """Exchange a Login with Amazon access token for GP tokens (Fire TV,
+    2026-12-08). Dark per app until `sign_in.amazon.client_ids` is set in
+    apps.yml; see app/services/amazon_auth.py for the checks."""
+    from app.services import amazon_auth as _amazon, provider_sign_in
+    client_ids = provider_sign_in.client_ids_or_403(request, "amazon")
+    try:
+        who = await _amazon.verify_access_token(body.access_token, client_ids)
+    except _amazon.AmazonTokenError as e:
+        raise HTTPException(status_code=401, detail={
+            "code": "invalid_amazon_token", "message": str(e)})
+    return await provider_sign_in.sign_in(
+        db, request, provider="amazon", subject=who["user_id"], email=who["email"],
+        display_name=body.full_name or who["name"], anonymous_token=body.anonymous_token)
 
 
 async def _anonymous_from_token(db, jwt_service, token: str) -> tuple[dict | None, str | None]:
