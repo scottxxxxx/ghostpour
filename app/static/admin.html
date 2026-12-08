@@ -4,6 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GhostPour Admin</title>
+<script>
+  // Light mode (2026-12-08). The saved choice is stamped on <html> before the
+  // first paint so a light-mode reader never sees a dark flash. No saved
+  // choice (or no storage at all) follows the OS via prefers-color-scheme.
+  try {
+    const t = localStorage.getItem('gp-admin-theme');
+    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  } catch (e) {}
+</script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230d1117'/><path d='M16 5c4.6 5.4 7.5 9.3 7.5 12.6a7.5 7.5 0 0 1-15 0C8.5 14.3 11.4 10.4 16 5z' fill='%237c5cff'/><circle cx='13.2' cy='18.4' r='1.9' fill='%23ffffff' opacity='.85'/></svg>">
 <!-- ApexCharts for the Telemetry dashboard. CDN load avoids a build
      step. Pinned exact, so a CDN release never changes the page under us. -->
@@ -31,6 +40,9 @@
     --red: #fb7185;
     --orange: #fbbf24;
     --purple: #a78bfa;
+    /* Portfolio series (dataviz reference dark steps, validated on --surface). */
+    --pf-in: #338ced;
+    --pf-cost: #e76624;
     /* Aliases for names the panels reach for but nobody ever defined. An
        undefined custom property makes the declaration invalid at computed
        value time, so background:var(--bg-card) painted NOTHING and the app
@@ -45,10 +57,52 @@
     /* Narrowest a column of the shared card grid may get. Each grid class
        sets its own; this is the value anything unclassed falls back to. */
     --dash-min: 340px;
+    /* Neutrals the panels used as literals until light mode (2026-12-08). */
+    --row-hover: #18212e;
+    --fill-neutral: #475569;
+    --fill-neutral-2: #334155;
+    --fill-lead: #3987e5;
+    --ana-card-a: #182238;
+    --ana-card-b: #121a28;
+    --ana-border: #263149;
+    --map-empty: #21262d;
+    --map-stroke: #30363d;
+    --map-bg: rgba(11,16,24,.45);
+    --on-accent: #000;
+    --chart-mode: dark;
     /* Dark native scrollbars and form controls. Without it the scrolling
        lists inside cards drew a white scrollbar on a dark card. */
     color-scheme: dark;
   }
+  /* Light mode: its own steps, not an inversion. Series values are the
+     dataviz reference light steps, run through its validator on #ffffff.
+     Applied when the OS asks for light and the reader has not chosen dark,
+     or when the reader chose light. */
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg: #f4f6f9; --surface: #ffffff; --surface-hover: #eef1f5; --border: #d5dce6;
+      --text: #0f172a; --text-dim: #526072;
+      --accent: #1f6fd1; --green: #0d7a3a; --red: #d1344f; --orange: #a86200; --purple: #6a4ce2;
+      --pf-in: #257de0; --pf-cost: #f47230;
+      --row-hover: #eef3fa; --fill-neutral: #94a3b8; --fill-neutral-2: #cbd5e1; --fill-lead: #257de0;
+      --ana-card-a: #ffffff; --ana-card-b: #f7f9fc; --ana-border: #d5dce6;
+      --map-empty: #e3e8ef; --map-stroke: #c3ccd8; --map-bg: #eef3f8;
+      --on-accent: #fff; --chart-mode: light;
+      color-scheme: light;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg: #f4f6f9; --surface: #ffffff; --surface-hover: #eef1f5; --border: #d5dce6;
+    --text: #0f172a; --text-dim: #526072;
+    --accent: #1f6fd1; --green: #0d7a3a; --red: #d1344f; --orange: #a86200; --purple: #6a4ce2;
+    --pf-in: #257de0; --pf-cost: #f47230;
+    --row-hover: #eef3fa; --fill-neutral: #94a3b8; --fill-neutral-2: #cbd5e1; --fill-lead: #257de0;
+    --ana-card-a: #ffffff; --ana-card-b: #f7f9fc; --ana-border: #d5dce6;
+    --map-empty: #e3e8ef; --map-stroke: #c3ccd8; --map-bg: #eef3f8;
+    --on-accent: #fff; --chart-mode: light;
+    color-scheme: light;
+  }
+  .theme-btn { min-width: 64px; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro', system-ui, sans-serif;
@@ -172,7 +226,7 @@
   /* As tall as its width allows, up to 420 px: a world map is about twice
      as wide as it is tall, so a fixed height in a narrow card was mostly
      empty box. */
-  .heat-map { position: relative; width: 100%; aspect-ratio: 2 / 1; min-height: 240px; max-height: 420px; border-radius: 10px; background: rgba(11,16,24,.45); outline: 1px solid transparent; transition: outline-color .15s; }
+  .heat-map { position: relative; width: 100%; aspect-ratio: 2 / 1; min-height: 240px; max-height: 420px; border-radius: 10px; background: var(--map-bg); outline: 1px solid transparent; transition: outline-color .15s; }
   .heat-map.active { outline-color: var(--accent); }
   .heat-canvas { position: absolute; inset: 0; cursor: grab; }
   .heat-canvas:active { cursor: grabbing; }
@@ -211,9 +265,9 @@
   .share-row:hover, .share-row:focus-visible { background: var(--surface-hover); outline: none; }
   .share-label { color: var(--text); line-height: 1.3; overflow-wrap: break-word; }
   .share-track { height: 10px; }
-  .share-fill { display: block; height: 100%; background: #475569; border-radius: 0 4px 4px 0; }
-  .share-row.lead .share-fill { background: #3987e5; }
-  .share-row.other .share-fill { background: #334155; }
+  .share-fill { display: block; height: 100%; background: var(--fill-neutral); border-radius: 0 4px 4px 0; }
+  .share-row.lead .share-fill { background: var(--fill-lead); }
+  .share-row.other .share-fill { background: var(--fill-neutral-2); }
   .share-value { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
   .share-pct { text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
   .share-empty { color: var(--text-dim); font-size: 13px; text-align: center; padding: 24px 0; }
@@ -222,7 +276,7 @@
   details.share-group > summary .share-label::before { content: '\25B8'; display: inline-block; width: 1em; color: var(--text-dim); }
   details.share-group[open] > summary .share-label::before { content: '\25BE'; }
   .share-row.child .share-label { padding-left: 1.6em; color: var(--text-dim); }
-  .share-row.child .share-fill { background: #334155; }
+  .share-row.child .share-fill { background: var(--fill-neutral-2); }
   .stack-bar { display: flex; gap: 2px; height: 14px; margin: 4px 0 12px; }
   .stack-seg { height: 100%; min-width: 2px; }
   .stack-seg:first-child { border-radius: 4px 0 0 4px; }
@@ -237,9 +291,83 @@
   .dq-row { font-size: 13px; color: var(--text-dim); padding: 3px 0; }
   /* Usage analytics, the top of Overview (Scott's mockup, 2026-11-07). */
   .ana-head { display: flex; align-items: baseline; gap: 12px; margin: 4px 0 16px; }
+  /* Portfolio (2026-12-08): money in against AI cost, one card per app, on
+     ONE shared scale so a big app and a small one compare by bar length.
+     Series hues are the dataviz reference dark steps, validated on --surface
+     (blue #338ced vs orange #e76624: CVD dE 27.5, normal 33.3, both >= 3:1). */
+  .pf { margin: 0 0 28px; }
+  .pf-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-dim); margin: -8px 0 12px; }
+  .pf-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  .pf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .pf-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; min-width: 0; }
+  .pf-card header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 12px; }
+  .pf-name { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pf-margin { font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; color: var(--text-dim); }
+  .pf-margin b { font-size: 18px; color: var(--text); margin-left: 4px; }
+  .pf-margin.pos b::before { content: '\25B2 '; color: var(--green); font-size: 11px; }
+  .pf-margin.neg b::before { content: '\25BC '; color: var(--red); font-size: 11px; }
+  .pf-row { display: grid; grid-template-columns: 64px 1fr auto; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); margin: 6px 0; }
+  .pf-row b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; min-width: 56px; text-align: right; }
+  .pf-track { height: 8px; background: var(--surface-hover); border-radius: 4px; overflow: hidden; }
+  .pf-track i { display: block; height: 100%; border-radius: 0 4px 4px 0; min-width: 2px; }
+  .pf-track i.in { background: var(--pf-in); } .pf-track i.cost { background: var(--pf-cost); }
+  .pf-track i.zero { min-width: 0; }
+  .pf-extra { font-size: 12px; color: var(--text-dim); margin: 4px 0 0 72px; }
+  .pf-spark { display: block; width: 100%; height: 44px; margin-top: 12px; }
+  .pf-spark polyline { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+  .pf-spark rect { fill: transparent; } .pf-spark rect:hover { fill: rgba(148,163,184,.12); }
+  .pf-card footer { font-size: 12px; color: var(--text-dim); margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .pf-quiet { font-size: 12px; color: var(--text-dim); margin-top: 10px; min-width: 0; max-width: 100%; }
+  .pf-quiet > div { overflow-wrap: anywhere; margin-top: 4px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .digest { margin-bottom: 20px; }
+  .digest .ana-head { flex-wrap: wrap; gap: 8px; }
+  .digest-modes { display: flex; gap: 6px; }
+  .digest-modes .refresh-btn { padding: 4px 10px; font-size: 12px; }
+  .digest-modes .refresh-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .digest-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+  .digest-list li { padding: 8px 12px 8px 14px; border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 14px; }
+  .digest-list li.good { border-left-color: var(--green); }
+  .digest-list li.bad { border-left-color: var(--red); }
+  .digest-list li.digest-quiet { color: var(--text-dim); }
+  .pf-matrix { margin-top: 16px; min-width: 0; max-width: 100%; }
+  .pf-margin.pf-floor small { display: block; text-align: right; font-size: 11px; color: var(--text-dim); }
+  /* The matrix scrolls inside its box, never the page (qa-ux, 390 px). The
+     edge shadows show there is more to the side: "local" covers stay with
+     the content and hide the "scroll" shadows at either end. */
+  .pf-mx-scroll {
+    max-width: 100%;
+    background:
+      linear-gradient(to right, var(--surface) 30%, transparent) left center / 40px 100% no-repeat local,
+      linear-gradient(to left, var(--surface) 30%, transparent) right center / 40px 100% no-repeat local,
+      radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, .45), transparent) right center / 16px 100% no-repeat scroll,
+      var(--surface);
+  }
+  .pf-mx-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .pf-mx-hint { display: none; font-size: 12px; color: var(--text-dim); margin: 0 0 6px; }
+  @media (max-width: 700px) { .pf-mx-hint { display: block; } }
+  .pf-matrix table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .pf-matrix th, .pf-matrix td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .pf-matrix th:first-child, .pf-matrix td:first-child { text-align: left; }
+  .pf-matrix td .pf-payers { display: block; font-size: 11px; color: var(--text-dim); }
+  .pf-matrix td.pf-nr { color: var(--text-dim); font-style: italic; }
+  .pf-matrix tr.pf-dim td { color: var(--text-dim); }
+  @media (max-width: 520px) { .pf-matrix th, .pf-matrix td { padding: 6px 6px; white-space: normal; } .pf-matrix td { white-space: nowrap; } }
+  .pf-total { grid-column: 1 / -1; }
+  .pf-total .pf-name { font-size: 17px; }
+  .pf-total-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: end; }
+  @media (max-width: 700px) { .pf-total-body { grid-template-columns: 1fr; gap: 8px; } }
+  .pf-dim { opacity: .62; }
+  .pf-dim:hover { opacity: 1; }
+  .pf-none { font-size: 11px; color: var(--text-dim); font-style: italic; }
+  .pf-spark-wrap { position: relative; margin-top: 12px; }
+  .pf-spark-wrap .pf-spark { margin-top: 0; }
+  .pf-peak { position: absolute; top: -2px; right: 0; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+  .pf-spark line.pf-base { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .pf-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-dim); margin-top: 2px; }
   .ana-head h3 { margin: 0; font-size: 24px; text-transform: none; letter-spacing: 0; color: var(--text); }
   .ana-head span { color: var(--text-dim); font-size: 14px; }
-  .ana .card { background: linear-gradient(165deg, #182238 0%, #121a28 70%); border: 1px solid #263149; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+  .ana .card { background: linear-gradient(165deg, var(--ana-card-a) 0%, var(--ana-card-b) 70%); border: 1px solid var(--ana-border); border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
   .ana-kpi { position: relative; overflow: hidden; padding: 20px 20px 96px; min-height: 182px; }
   .ana-kpi-top { display: flex; gap: 14px; align-items: flex-start; }
   .ana-icon { flex: 0 0 48px; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; }
@@ -248,8 +376,8 @@
   .ana-kpi .card-value { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .ana-delta { margin-left: auto; text-align: right; font-size: 12px; color: var(--text-dim); white-space: nowrap; }
   .ana-chip { display: inline-block; font-size: 13px; font-weight: 700; padding: 3px 8px; border-radius: 8px; margin-bottom: 6px; }
-  .ana-chip.good { color: #34d399; background: rgba(52,211,153,.14); }
-  .ana-chip.bad { color: #fb7185; background: rgba(251,113,133,.14); }
+  .ana-chip.good { color: var(--green); background: rgba(52,211,153,.14); }
+  .ana-chip.bad { color: var(--red); background: rgba(251,113,133,.14); }
   .ana-chip.flat { color: var(--text-dim); background: rgba(148,163,184,.14); }
   .ana-spark { position: absolute; left: 0; right: 0; bottom: 0; height: 88px; }
   .ana-spark .spark-peak { height: 14px; padding: 0 12px; text-align: right; font-size: 11px; line-height: 14px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
@@ -259,7 +387,7 @@
   .ana-spark .spark-axis { display: flex; justify-content: space-between; height: 18px; padding: 0 12px; font-size: 11px; line-height: 18px; color: var(--text-dim); }
   .spark-col { position: absolute; top: 0; bottom: 0; }
   .spark-col::after { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px solid var(--text-dim); opacity: 0; }
-  .spark-dot { position: absolute; left: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; box-shadow: 0 0 0 2px #121a28; opacity: 0; z-index: 2; }
+  .spark-dot { position: absolute; left: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; box-shadow: 0 0 0 2px var(--ana-card-b); opacity: 0; z-index: 2; }
   .spark-tip { position: absolute; bottom: calc(100% + 16px); left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 12px; padding: 4px 8px; border-radius: 6px; background: #0b1220; border: 1px solid #263149; color: var(--text); opacity: 0; pointer-events: none; z-index: 3; font-variant-numeric: tabular-nums; }
   .spark-l .spark-tip { left: 0; transform: none; }
   .spark-r .spark-tip { left: auto; right: 0; transform: none; }
@@ -303,7 +431,7 @@
     position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: 1px 0 0 var(--border);
   }
   .table-wrap.sticky-col thead th:first-child { z-index: 3; }
-  .table-wrap.sticky-col tr:hover td:first-child { background: #18212e; }
+  .table-wrap.sticky-col tr:hover td:first-child { background: var(--row-hover); }
   .table-wrap.nowrap th, .table-wrap.nowrap td { white-space: nowrap; }
   /* The user table: 22 columns never fit, so cells stay on one line, the
      table scrolls sideways, and both the name and the actions stay put. */
@@ -311,7 +439,7 @@
   #user-table th:last-child, #user-table td:last-child {
     position: sticky; right: 0; z-index: 1; background: var(--surface); box-shadow: -1px 0 0 var(--border);
   }
-  #user-table tr:hover td:last-child { background: #18212e; }
+  #user-table tr:hover td:last-child { background: var(--row-hover); }
   .cell-sub { font-size: 11px; color: var(--text-dim); }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th { text-align: left; padding: 10px 14px; color: var(--text-dim); font-weight: 500; border-bottom: 1px solid var(--border); font-size: 12px; }
@@ -350,6 +478,17 @@
   .tab.active { background: var(--surface); border-color: var(--border); color: var(--text); }
   .tab:hover { color: var(--text); }
   .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  /* Command palette (Cmd+K / Ctrl+K), 2026-12-08 */
+  .cmdk-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 200; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; }
+  .cmdk-backdrop[hidden] { display: none; }
+  .cmdk { width: min(560px, 100%); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 48px rgba(0,0,0,.35); overflow: hidden; }
+  .cmdk input { width: 100%; padding: 14px 16px; font-size: 16px; background: transparent; color: var(--text); border: 0; border-bottom: 1px solid var(--border); outline: none; }
+  .cmdk ul { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow-y: auto; }
+  .cmdk li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  .cmdk li .cmdk-kind { color: var(--text-dim); font-size: 12px; white-space: nowrap; }
+  .cmdk li[aria-selected="true"] { background: var(--surface-hover); outline: 2px solid var(--accent); outline-offset: -2px; }
+  .cmdk .cmdk-empty { color: var(--text-dim); padding: 12px 10px; font-size: 14px; }
+  .cmdk .cmdk-hint { color: var(--text-dim); font-size: 12px; padding: 8px 16px; border-top: 1px solid var(--border); }
 
   .section { display: none; }
   .section.active { display: block; }
@@ -422,8 +561,8 @@
   .perf-share { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
   .perf-share-row { display: grid; grid-template-columns: minmax(100px, 240px) 1fr 52px 80px; gap: 10px; align-items: center; font-size: 12px; }
   .perf-share-row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .perf-share-bar { height: 8px; background: rgba(255,255,255,0.06); border-radius: 2px; overflow: hidden; }
-  .perf-share-bar > i { display: block; height: 100%; background: #3987e5; border-radius: 0 2px 2px 0; }
+  .perf-share-bar { height: 8px; background: var(--surface-hover); border-radius: 2px; overflow: hidden; }
+  .perf-share-bar > i { display: block; height: 100%; background: var(--fill-lead); border-radius: 0 2px 2px 0; }
   .perf-multiples { --dash-min: 230px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-bottom: 12px; }
   .perf-mini { border: 1px solid var(--border); border-radius: 8px; padding: 8px 8px 0; min-width: 0; }
   .perf-mini .t { font-size: 12px; display: flex; justify-content: space-between; gap: 6px; }
@@ -584,6 +723,8 @@
         <option value="90">Last 90 days</option>
       </select>
       <button class="refresh-btn" onclick="refresh()">Refresh</button>
+      <button class="refresh-btn" onclick="openPalette()" aria-keyshortcuts="Meta+K Control+K" title="Command palette (Cmd+K or Ctrl+K)">Jump <kbd>⌘K</kbd></button>
+      <button class="refresh-btn theme-btn" id="theme-btn" onclick="cycleTheme()" title="Theme: follows the system until you pick one">Auto</button>
     </div>
   </div>
 
@@ -593,7 +734,7 @@
        only takes screen space when there's something to see. -->
   <div id="cert-pin-banner" style="display:none;margin:12px 0;padding:12px 14px;border-radius:8px;font-size:13px;line-height:1.4;">
     <span id="cert-pin-banner-text"></span>
-    <span id="cert-pin-banner-meta" style="margin-left:8px;color:rgba(255,255,255,0.65);font-size:11px;"></span>
+    <span id="cert-pin-banner-meta" style="margin-left:8px;color:var(--text-dim);font-size:11px;"></span>
   </div>
 
   <!-- Tabs. role/tabindex/aria-selected make the strip reachable by
@@ -626,6 +767,22 @@
   <div id="panel-error-banner" style="display:none;margin:8px 0;padding:10px 14px;border:1px solid var(--red);border-radius:6px;color:var(--red);font-size:13px"></div>
   <div id="tab-overview" class="section active">
     <div id="tab-overview-state" class="panel-state"><span id="tab-overview-state-text"></span><button id="tab-overview-state-retry" class="refresh-btn" onclick="panelRetry('tab-overview')" style="display:none">Retry</button></div>
+    <section class="digest" id="digest" aria-labelledby="digest-title" aria-live="polite">
+      <div class="ana-head"><h3 id="digest-title">What changed</h3>
+        <div class="digest-modes" role="group" aria-label="Compare">
+          <button type="button" class="refresh-btn" id="digest-mode-visit" aria-pressed="false" onclick="setDigestMode('visit')">Since last visit</button>
+          <button type="button" class="refresh-btn" id="digest-mode-day" aria-pressed="true" onclick="setDigestMode('day')">Last 24 h</button>
+        </div>
+        <span class="dash-note" id="digest-sub"></span></div>
+      <ul class="digest-list" id="digest-list"><li class="digest-quiet">Loading...</li></ul>
+    </section>
+    <section class="pf" id="pf" aria-labelledby="pf-title">
+      <div class="ana-head"><h3 id="pf-title">Portfolio</h3><span class="dash-note" id="pf-sub"></span></div>
+      <div class="pf-legend" aria-hidden="true"><span><i style="background:var(--pf-in)"></i>Money in (gross, USD)</span><span><i style="background:var(--pf-cost)"></i>AI cost</span></div>
+      <div class="pf-grid" id="pf-grid"><div class="share-empty">Loading...</div></div>
+      <div class="pf-quiet" id="pf-foot"></div>
+      <div class="pf-matrix" id="pf-matrix"></div>
+    </section>
     <div class="ana" id="ana">
       <div class="ana-head"><h3>Usage Analytics</h3><span id="ana-sub"></span></div>
       <div class="kpi-row" id="ana-kpis"></div>
@@ -779,7 +936,7 @@
       <th onclick="sortUserTable('app')" style="cursor:pointer" title="App version (build) from latest telemetry">App<span class="sa" data-sk="app"></span></th>
       <th onclick="sortUserTable('device')" style="cursor:pointer">Device<span class="sa" data-sk="device"></span></th>
       <th onclick="sortUserTable('events')" style="cursor:pointer" title="Lifetime telemetry events from this user's devices">Events<span class="sa" data-sk="events"></span></th>
-      <th onclick="sortUserTable('location')" style="cursor:pointer" title="Coarse location (city, region, country) from the user's latest telemetry — GeoIP-derived, never the raw IP">Location<span class="sa" data-sk="location"></span></th>
+      <th onclick="sortUserTable('location')" style="cursor:pointer" title="Coarse location (city, region, country) from the user's latest telemetry, GeoIP-derived, never the raw IP">Location<span class="sa" data-sk="location"></span></th>
       <th></th>
     </tr></thead><tbody></tbody></table></div>
     <div id="user-pagination" style="display:flex;justify-content:space-between;align-items:center;margin:8px 2px 0;font-size:13px;color:var(--text-dim)"></div>
@@ -863,7 +1020,7 @@
       <h3>Tier Simulation</h3>
       <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px;">
         Simulate a tier to test the upgrade flow end-to-end.
-        <strong>Simulate (exhausted)</strong> makes the iOS app see an exhausted allocation — triggering the upgrade prompt on the next query.
+        <strong>Simulate (exhausted)</strong> makes the iOS app see an exhausted allocation, triggering the upgrade prompt on the next query.
         Your real tier and usage data are preserved.
       </p>
     </div>
@@ -992,7 +1149,7 @@
         <div style="display:flex;gap:8px;align-items:center">
           <span id="config-editor-status" style="font-size:12px;color:var(--text-dim)"></span>
           <button class="refresh-btn" onclick="openSyncFromBundle()" style="background:var(--bg);color:var(--text);border:1px solid var(--border)">Sync from bundle…</button>
-          <button class="refresh-btn" onclick="saveConfig()" style="background:var(--green);color:#000;font-weight:600">Save</button>
+          <button class="refresh-btn" onclick="saveConfig()" style="background:var(--green);color:var(--on-accent);font-weight:600">Save</button>
         </div>
       </div>
       <textarea id="config-editor" style="width:100%;min-height:500px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:12px;font-family:'SF Mono',Menlo,monospace;font-size:13px;resize:vertical;tab-size:2" spellcheck="false"></textarea>
@@ -1013,7 +1170,7 @@
         <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;align-items:center">
           <span id="sync-modal-status" style="font-size:11px;color:var(--text-dim);margin-right:auto"></span>
           <button class="refresh-btn" onclick="closeSyncFromBundle()" style="background:var(--bg)">Cancel</button>
-          <button class="refresh-btn" onclick="applySyncFromBundle()" style="background:var(--accent);color:#000;font-weight:600">Apply selected</button>
+          <button class="refresh-btn" onclick="applySyncFromBundle()" style="background:var(--accent);color:var(--on-accent);font-weight:600">Apply selected</button>
         </div>
       </div>
     </div>
@@ -1024,7 +1181,7 @@
     <div id="tab-campaigns-state" class="panel-state"><span id="tab-campaigns-state-text"></span><button id="tab-campaigns-state-retry" class="refresh-btn" onclick="panelRetry('tab-campaigns')" style="display:none">Retry</button></div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
       <h3 style="margin:0">Promo Campaigns</h3>
-      <button class="refresh-btn" onclick="newCampaign()" style="background:var(--green);color:#000;font-weight:600">+ New campaign</button>
+      <button class="refresh-btn" onclick="newCampaign()" style="background:var(--green);color:var(--on-accent);font-weight:600">+ New campaign</button>
     </div>
     <p style="color:var(--text-dim);font-size:13px;margin-bottom:16px">Server-decided promo campaigns. GP owns targeting, frequency and scheduling; <code style="color:var(--accent)">variants</code> carry the app-facing render payload. The decision engine picks what (and whether) to show per device at <code style="color:var(--accent)">app_start</code>.</p>
     <div id="campaign-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(300px,30%)),1fr));gap:12px;margin-bottom:16px"></div>
@@ -1037,7 +1194,7 @@
           <span id="campaign-editor-status" style="font-size:12px;color:var(--text-dim)"></span>
           <button class="refresh-btn" onclick="deleteCampaign()" id="campaign-delete-btn" style="background:var(--bg);color:var(--red);border:1px solid var(--border)">Delete</button>
           <button class="refresh-btn" onclick="closeCampaign()" style="background:var(--bg);color:var(--text);border:1px solid var(--border)">Cancel</button>
-          <button class="refresh-btn" onclick="saveCampaign()" style="background:var(--green);color:#000;font-weight:600">Save</button>
+          <button class="refresh-btn" onclick="saveCampaign()" style="background:var(--green);color:var(--on-accent);font-weight:600">Save</button>
         </div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px;margin-bottom:16px">
@@ -1053,7 +1210,7 @@
       <!-- Targeting builder (Phase 1b) — writes the targeting JSON below. -->
       <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:14px">
         <div style="font-size:12px;font-weight:600;color:var(--text);margin-bottom:2px">Targeting builder</div>
-        <div style="font-size:11px;color:var(--text-dim);margin-bottom:12px">Fill what you want to constrain; blanks mean no constraint. Writes the <code style="color:var(--accent)">targeting</code> JSON below (which stays the source of truth — you can also edit it directly).</div>
+        <div style="font-size:11px;color:var(--text-dim);margin-bottom:12px">Fill what you want to constrain; blanks mean no constraint. Writes the <code style="color:var(--accent)">targeting</code> JSON below (which stays the source of truth, you can also edit it directly).</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px">
           <label class="cf"><span>Signed in</span><select id="tg-signed" onchange="_targetingFromFields()"><option value="">any</option><option value="true">signed-in only</option><option value="false">anonymous only</option></select></label>
           <label class="cf"><span>Tiers (comma)</span><input id="tg-tiers" placeholder="free, plus, pro" oninput="_targetingFromFields()"></label>
@@ -1068,7 +1225,7 @@
           <label class="cf"><span>Geo regions (name, comma)</span><input id="tg-regions" placeholder="California, Texas" oninput="_targetingFromFields()"></label>
           <label class="cf"><span>Geo cities (name, comma)</span><input id="tg-cities" placeholder="San Francisco, Austin" oninput="_targetingFromFields()"></label>
           <label class="cf"><span>Min audience (raises the floor)</span><input id="tg-minaud" type="number" min="25" placeholder="enforced minimum 25" oninput="_targetingFromFields()"></label>
-          <p class="cf" style="grid-column:1/-1;margin:2px 0 0;font-size:11px;color:#888">Geo levels AND together (country + region + city). Region/city names follow the data source; city matching is case-insensitive. Any geo-targeted campaign is withheld until its matched segment has at least <b>25 devices</b> (privacy floor, enforced at activation and at resolve); Min audience can only raise that floor. IP geolocation by DB-IP (db-ip.com), CC BY 4.0.</p>
+          <p class="cf" style="grid-column:1/-1;margin:2px 0 0;font-size:11px;color:var(--text-dim)">Geo levels AND together (country + region + city). Region/city names follow the data source; city matching is case-insensitive. Any geo-targeted campaign is withheld until its matched segment has at least <b>25 devices</b> (privacy floor, enforced at activation and at resolve); Min audience can only raise that floor. IP geolocation by DB-IP (db-ip.com), CC BY 4.0.</p>
           <label class="cf" style="grid-column:1/-1"><span>Users (emails or ids, comma)</span><input id="tg-users" placeholder="scott@weirtech.com" oninput="_targetingFromFields()"></label>
         </div>
       </div>
@@ -1156,7 +1313,7 @@
 
   <div id="tab-entitlements" class="section">
     <h3 style="margin:0 0 4px">Entitlements</h3>
-    <p style="color:var(--text-dim);font-size:13px;margin:0 0 14px">Everything that decides what a user may do: the features × tiers matrix, the config-shaped knobs outside it, and where each served value comes from. What the server actually does right now — defaults merged, overlay wins. Matrix cells and the Documents knobs are editable here and take effect immediately (the matrix is the persistent entitlements config, the single source enforcement reads).</p>
+    <p style="color:var(--text-dim);font-size:13px;margin:0 0 14px">Everything that decides what a user may do: the features × tiers matrix, the config-shaped knobs outside it, and where each served value comes from. What the server actually does right now: defaults merged, overlay wins. Matrix cells and the Documents knobs are editable here and take effect immediately (the matrix is the persistent entitlements config, the single source enforcement reads).</p>
     <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px">
       <select id="ent-app" class="period-select" onchange="loadEntitlements(this.value)"></select>
       <button class="refresh-btn" onclick="loadEntitlements(document.getElementById('ent-app').value)" style="background:var(--bg);color:var(--text);border:1px solid var(--border)">Refresh</button>
@@ -1170,7 +1327,7 @@
     <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap">
       <input id="tx-meeting-id" placeholder="meeting_id (e.g. 3B2BFDE9-EEBB-4C2C-9D6E-5BE63CCBF257)" style="flex:1;min-width:340px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:9px 12px;font-family:monospace;font-size:12px">
       <button class="refresh-btn" onclick="loadTranscripts()" style="background:var(--bg);color:var(--text);border:1px solid var(--border)">Load</button>
-      <button class="refresh-btn" id="tx-clean-btn" onclick="cleanTranscript()" style="background:var(--green);color:#000;font-weight:600">Clean now</button>
+      <button class="refresh-btn" id="tx-clean-btn" onclick="cleanTranscript()" style="background:var(--green);color:var(--on-accent);font-weight:600">Clean now</button>
     </div>
     <div id="tx-status" style="font-size:12px;color:var(--text-dim);margin-bottom:12px"></div>
     <div style="display:flex;gap:14px;flex-wrap:wrap">
@@ -1192,7 +1349,7 @@
     <p style="color:var(--text-dim);font-size:13px;margin-bottom:16px">Control which model serves each query type per app and subscription tier. Changes take effect immediately.</p>
     <div id="routing-grid"></div>
     <div style="margin-top:12px;display:flex;gap:8px">
-      <button id="routing-save-btn" class="refresh-btn" onclick="saveRouting()" style="background:var(--green);color:#000;font-weight:600">Save Changes</button>
+      <button id="routing-save-btn" class="refresh-btn" onclick="saveRouting()" style="background:var(--green);color:var(--on-accent);font-weight:600">Save Changes</button>
       <span id="routing-tab-status" style="font-size:12px;color:var(--text-dim);line-height:32px" aria-live="polite"></span>
     </div>
   </div>
@@ -1208,7 +1365,7 @@
         <select id="tel-model" onchange="loadTelemetry()" class="period-select"><option value="">All models</option></select>
       </div>
     </div>
-    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Anonymous lifecycle events from iOS — app starts, meeting starts/stops, AI model used, device model, and OS version. Raw events are retained 30 days. Apply filters above to slice every chart.</p>
+    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Anonymous lifecycle events from iOS: app starts, meeting starts/stops, AI model used, device model, and OS version. Raw events are retained 30 days. Apply filters above to slice every chart.</p>
     <div class="card" style="padding:12px 14px;margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
         <h4 style="margin:0">Meetings in progress <span id="live-meetings-count" style="font-weight:400;color:var(--text-dim);font-size:0.8em"></span></h4>
@@ -1265,7 +1422,7 @@
       </div>
     </div>
     <h3 style="margin:28px 0 8px">Onboarding funnel</h3>
-    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">First-run onboarding outcomes from the <code>onboarding_completed</code> event. Booleans are end-state — name / voice / Apple sign-in reflect whether the user has done it at all, not just this run. Dev and TestFlight rows are included; the correlation view will filter by distribution when a real cohort matters.</p>
+    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">First-run onboarding outcomes from the <code>onboarding_completed</code> event. Booleans are end-state: name / voice / Apple sign-in reflect whether the user has done it at all, not just this run. Dev and TestFlight rows are included; the correlation view will filter by distribution when a real cohort matters.</p>
     <div class="cards" id="onb-kpis"></div>
     <div class="dash-grid">
       <div class="card dash-card"><h4>Completion (completed vs abandoned)</h4><div id="onb-chart-completion"></div></div>
@@ -1307,6 +1464,7 @@
     <p id="sub-store-scope" style="color:var(--text-dim);margin-bottom:12px;font-size:13px"></p>
     <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Money is recognised only where Apple reported a non-zero charge for the current period. A free trial or an offer code is not revenue, whatever tier it unlocks. "Refresh from Apple" pulls each subscription's status (trial, offer, auto-renew on or off, price) straight from Apple's subscription-status endpoint; Reconcile fixes tier drift.</p>
     <div class="cards" id="sub-kpis"></div>
+    <div class="card" id="sub-by-store" style="padding:16px;margin-top:16px;display:none"></div>
     <div class="card" style="padding:16px;margin-top:16px">
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">
         <h4 style="margin:0">Subscribers, as Apple sees them</h4>
@@ -1436,7 +1594,7 @@
   <div id="tab-alerts" class="section">
     <div id="tab-alerts-state" class="panel-state"><span id="tab-alerts-state-text"></span><button id="tab-alerts-state-retry" class="refresh-btn" onclick="panelRetry('tab-alerts')" style="display:none">Retry</button></div>
     <h3>Recipients</h3>
-    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Emails that receive operator alerts when a critical system failure is detected (CQ unreachable, managed-provider key rejected, managed-provider budget exhausted). Recipients with no category filter receive every category. Suppression is once-per-incident — re-fires only after 30 min of quiet.</p>
+    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">Emails that receive operator alerts when a critical system failure is detected (CQ unreachable, managed-provider key rejected, managed-provider budget exhausted). Recipients with no category filter receive every category. Suppression is once-per-incident, re-fires only after 30 min of quiet.</p>
 
     <!-- Add new recipient -->
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:4px">
@@ -1452,9 +1610,9 @@
         <label style="display:block;font-size:12px;color:var(--text-dim);margin-bottom:4px">Categories (leave empty for all)</label>
         <div id="alert-add-categories" style="display:flex;flex-wrap:wrap;gap:8px;padding:6px;border:1px solid var(--border);border-radius:4px;background:var(--bg);min-height:32px"></div>
       </div>
-      <button onclick="addAlertRecipient()" style="padding:8px 16px;background:#2563eb;color:#fff;border:0;border-radius:4px;cursor:pointer">Add</button>
+      <button onclick="addAlertRecipient()" style="padding:8px 16px;background:var(--accent);color:#fff;border:0;border-radius:4px;cursor:pointer">Add</button>
     </div>
-    <div id="alert-add-error" style="color:#dc2626;margin-bottom:12px;font-size:13px"></div>
+    <div id="alert-add-error" style="color:var(--red);margin-bottom:12px;font-size:13px"></div>
 
     <div class="table-wrap"><table id="alert-recipients-table"><thead><tr>
       <th>Email</th><th>Display Name</th><th>Categories</th><th>Active</th><th>Added</th><th></th>
@@ -1471,7 +1629,7 @@
         <label style="display:block;font-size:12px;color:var(--text-dim);margin-bottom:4px">Note (optional)</label>
         <input type="text" id="alert-test-note" placeholder="Verifying new on-call email" style="width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px">
       </div>
-      <button onclick="testSendAlert()" style="padding:8px 16px;background:#16a34a;color:#fff;border:0;border-radius:4px;cursor:pointer">Send Test</button>
+      <button onclick="testSendAlert()" style="padding:8px 16px;background:var(--green);color:#fff;border:0;border-radius:4px;cursor:pointer">Send Test</button>
     </div>
     <div id="alert-test-result" style="margin-bottom:24px;font-size:13px"></div>
 
@@ -1714,7 +1872,7 @@ function handleAdminAuthFailure() {
     document.getElementById('dashboard').style.display = 'none';
     document.getElementById('auth-screen').style.display = '';
     document.getElementById('auth-error').textContent =
-      'Admin key was rejected — it may have been rotated. Paste the new key.';
+      'Admin key was rejected; it may have been rotated. Paste the new key.';
   }
 }
 
@@ -1939,13 +2097,70 @@ window.addEventListener('hashchange', () => {
 // Chart instances cached so re-renders update in place instead of leaking.
 const _telCharts = {};
 
-// Dark theme that matches the rest of the admin surface.
+// Chart theme, read from the CSS tokens at render time so a chart drawn in
+// light mode gets light ink. Charts are redrawn when the theme changes.
+function _cssVar(name) {
+  try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); } catch (e) { return ''; }
+}
+function _isLight() { return _cssVar('--chart-mode') === 'light'; }
+// Auto -> Light -> Dark -> Auto. The choice is a per-browser convenience; if
+// storage is blocked the page still switches, it just forgets on reload.
+function _themeChoice() { return document.documentElement.dataset.theme || 'auto'; }
+function _paintThemeBtn() {
+  const b = document.getElementById('theme-btn');
+  if (!b) return;
+  const c = _themeChoice();
+  b.textContent = c === 'auto' ? 'Auto' : c === 'light' ? 'Light' : 'Dark';
+  b.title = c === 'auto' ? 'Theme follows the system. Click for light.' : `Theme: ${c}. Click to change.`;
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _paintThemeBtn); else _paintThemeBtn();
+function cycleTheme() {
+  const next = {auto: 'light', light: 'dark', dark: 'auto'}[_themeChoice()] || 'auto';
+  if (next === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = next;
+  try { next === 'auto' ? localStorage.removeItem('gp-admin-theme') : localStorage.setItem('gp-admin-theme', next); } catch (e) {}
+  _paintThemeBtn();
+  // Charts and maps bake their colours in when drawn: redraw the view.
+  if (typeof refresh === 'function') { try { refresh(); } catch (e) {} }
+}
 const _telTheme = {
   mode: 'dark',
   palette: 'palette3',  // ApexCharts built-in vibrant palette
 };
 const _telForeground = '#94a3b8';
 const _telGrid = '#293342';
+// Every series colour the charts use (picked for the dark surface) mapped to
+// a light-surface step of the same hue: the dataviz reference light steps,
+// validated on #ffffff (2026-12-08). Values not listed pass through.
+const _LIGHT_STEPS = {
+  '#58a6ff': '#257de0', '#4c9aff': '#257de0', '#3987e5': '#257de0', '#6c8cff': '#3b5bdb',
+  '#79c0ff': '#1b5fae', '#a5d6ff': '#84b9f3', '#86b6ef': '#84b9f3', '#388bfd': '#1f6fd1',
+  '#3fb950': '#008a17', '#34d399': '#008a17',
+  '#d29922': '#d28e05', '#fbbf24': '#d28e05', '#fab219': '#d28e05',
+  '#bc8cff': '#6a4ce2', '#b48cff': '#6a4ce2', '#a78bfa': '#6a4ce2', '#9085e9': '#6a4ce2',
+  '#ff7b72': '#ec4647', '#f85149': '#ec4647', '#fb7185': '#ec4647',
+  '#f0883e': '#f47230', '#38bdf8': '#0a8fa8', '#f472b6': '#d6457f',
+  '#199e70': '#0a7d5e', '#8b949e': '#6e7781', '#94a3b8': '#6e7781', '#475569': '#94a3b8',
+  '#293342': '#d5dce6', '#21262d': '#d5dce6', '#161b22': '#ffffff',
+  // the dataviz reference categorical steps, dark -> light
+  '#338ced': '#257de0', '#e76624': '#f47230', '#00a888': '#00b894', '#d28e05': '#f2a600',
+  '#e24d8b': '#ee7fac', '#0aac23': '#008a17', '#9887ef': '#6a4ce2', '#eb6263': '#ec4647',
+  // the activity heatmap's green ladder, light to dark on a light card
+  '#0e4429': '#9be9a8', '#006d32': '#40c463', '#26a641': '#30a14e', '#39d353': '#216e39',
+};
+function _themeColor(c) {
+  return typeof c === 'string' && _isLight() ? (_LIGHT_STEPS[c.toLowerCase()] || c) : c;
+}
+// Swap every colour string in a chart's options for its light step.
+function _lightenOptions(o) {
+  if (Array.isArray(o)) return o.map(_lightenOptions);
+  if (o && typeof o === 'object' && Object.getPrototypeOf(o) === Object.prototype) {
+    const out = {};
+    for (const k of Object.keys(o)) out[k] = _lightenOptions(o[k]);
+    return out;
+  }
+  return typeof o === 'string' && /^#[0-9a-f]{6}$/i.test(o) ? _themeColor(o) : o;
+}
 
 function _renderChart(divId, options) {
   if (_telCharts[divId]) {
@@ -1960,16 +2175,18 @@ function _renderChart(divId, options) {
   // own `chart` (all of them, for type and height) replaced the whole
   // object: sixteen charts lost the transparent background and the hidden
   // toolbar and drew a grey panel with zoom and download buttons.
-  const merged = Object.assign({theme: _telTheme}, options, {
+  const light = _isLight();
+  let merged = Object.assign({theme: light ? Object.assign({}, _telTheme, {mode: 'light'}) : _telTheme}, options, {
     chart: Object.assign({
-      foreColor: _telForeground,
+      foreColor: light ? _cssVar('--text-dim') : _telForeground,
       toolbar: {show: false},
       animations: {enabled: true, speed: 400, animateGradually: {enabled: false}},
       background: 'transparent',
     }, options.chart || {}),
     grid: Object.assign({borderColor: _telGrid, strokeDashArray: 0}, options.grid || {}),
-    tooltip: Object.assign({theme: 'dark'}, options.tooltip || {}),
+    tooltip: Object.assign({theme: light ? 'light' : 'dark'}, options.tooltip || {}),
   });
+  if (light) merged = _lightenOptions(merged);
   _escChartText(merged);
   _telCharts[divId] = new ApexCharts(el, merged);
   _telCharts[divId].render();
@@ -2196,7 +2413,7 @@ function _anaColumns(divId, rows, opts) {
     `<div class="ana-cols" role="img" aria-label="${esc(list.map(r => `${r.label} ${r.value}`).join(', '))}">` +
     list.map((r, n) => `<div class="ana-col" title="${esc(`${r.label}: ${r.value}, ${pct(r.value)}%`)}">` +
       `<div class="ana-col-val">${r.value.toLocaleString()}</div><div class="ana-col-pct">(${pct(r.value)}%)</div>` +
-      `<div class="ana-col-bar" style="height:${(78 * r.value / top).toFixed(1)}%;background:${esc(r.other ? '#475569' : _ANA_PALETTE[n % _ANA_PALETTE.length])}"></div></div>`).join('') +
+      `<div class="ana-col-bar" style="height:${(78 * r.value / top).toFixed(1)}%;background:${esc(_themeColor(r.other ? '#475569' : _ANA_PALETTE[n % _ANA_PALETTE.length]))}"></div></div>`).join('') +
     `</div><div class="ana-col-labels">${list.map(r => `<span>${esc(r.label)}</span>`).join('')}</div>`;
 }
 
@@ -2394,6 +2611,43 @@ function _renderSubStoreScope(rep) {
       : 'This server did not apply the store filter, so every number here is every store.');
 }
 
+// Production subscriptions by store and app, from truth.by_store (#1312):
+// one row per (store, app), a zero row for a store not selling yet. The
+// store filter narrows the rows; with no filter every store shows, so
+// Google Play and Amazon have a place before they carry money. The Apple
+// rows sum to the headline cards above (#1312 tests that). Hidden when the
+// server does not send by_store.
+function _subByStoreHtml(t, picked) {
+  if (!t.by_store) return '';
+  // Rows are the UNION of tier subscriptions (by_store) and app plans
+  // (app_plans_by_store): an app that sells only its own plans, N-400 or
+  // I-765, has no by_store row and would otherwise vanish (qa-ux r5).
+  const plans = {};
+  (t.app_plans_by_store || []).forEach(r => { plans[`${r.store}|${r.app_id || ''}`] = r; });
+  const seen = new Set((t.by_store || []).map(r => `${r.store}|${r.app_id || ''}`));
+  const planOnly = (t.app_plans_by_store || []).filter(r => !seen.has(`${r.store}|${r.app_id || ''}`))
+    .map(r => ({store: r.store, app_id: r.app_id, planOnly: true}));
+  const rows = (t.by_store || []).concat(planOnly).filter(r => !picked.length || picked.includes(r.store));
+  const app = id => appLabel(id || _DEFAULT_APP);
+  const money = v => v == null ? 'n/a' : '$' + Number(v).toLocaleString();
+  const body = rows.map(r => {
+    const p = plans[`${r.store}|${r.app_id || ''}`];
+    const empty = !(r.subscriptions || r.paying_now || r.trialing || (p && p.active_production));
+    return `<tr${empty ? ' style="color:var(--text-dim)"' : ''}>
+      <td>${esc(storeLabel(r.store))}</td><td>${r.app_id || !empty ? esc(app(r.app_id)) : ''}</td>
+      <td>${esc((r.paying_now || 0).toLocaleString())}</td><td>${esc((r.trialing || 0).toLocaleString())}</td>
+      <td>${esc((r.on_offer || 0).toLocaleString())}</td><td>${esc((r.billing_retry || 0).toLocaleString())}</td>
+      <td>${esc((r.lapsed || 0).toLocaleString())}</td>
+      <td${r.planOnly ? ' title="No subscription plans for this app in this store"' : ''}>${esc(r.planOnly ? '$0' : money(r.mrr_recognized_usd))}</td>
+      <td title="${r.planOnly ? '' : r.net_factor == null ? 'Commission for this store is not configured, so no net figure' : ''}">${esc(r.planOnly ? '$0' : money(r.mrr_recognized_net_usd))}</td>
+      <td>${p ? esc(p.active_production.toLocaleString()) : ''}</td></tr>`;
+  }).join('');
+  return `<h4 style="margin:0 0 8px">By store</h4>
+    <div class="table-wrap"><table><thead><tr><th>Store</th><th>App</th><th>Paying now</th><th>Trialing</th><th>On offer</th>
+    <th>Payment failed</th><th>Lapsed</th><th>Recognised MRR</th><th>Net</th><th title="Active Production plans an app sells on its own (one-time unlocks and app plans)">App plans</th></tr></thead>
+    <tbody>${body || '<tr><td colspan="10" style="text-align:center;color:var(--text-dim)">No rows for this store.</td></tr>'}</tbody></table></div>`;
+}
+
 async function loadSubscriptions() {
   try {
     const [repResp, evResp] = await Promise.all([
@@ -2512,7 +2766,7 @@ function _renderUnlocks(d) {
 
 function _renderSubscriptions(rep, events) {
   const s = rep.summary || {};
-  const tierStr = Object.entries(s.active_by_tier || {}).map(([t, n]) => `${n} ${t}`).join(', ') || '—';
+  const tierStr = Object.entries(s.active_by_tier || {}).map(([t, n]) => `${n} ${t}`).join(', ') || 'n/a';
   // Money figures are Production only. TestFlight testers cycle their own
   // renewals and would otherwise be counted as revenue, so Sandbox and
   // unclassified accounts are shown beside the number, never inside it.
@@ -2623,14 +2877,20 @@ function _renderSubscriptions(rep, events) {
 
   const mt = document.querySelector('#sub-monthly-table tbody');
   mt.innerHTML = months.slice().reverse().map(m => {
-    const bt = Object.entries(m.active_by_tier || {}).map(([t, n]) => `${n} ${t}`).join(', ') || '—';
+    const bt = Object.entries(m.active_by_tier || {}).map(([t, n]) => `${n} ${t}`).join(', ') || 'n/a';
     return `<tr><td>${esc(m.month)}</td><td>${esc(m.active_total)}</td><td>${bt}</td><td>${esc(m.new_subscriptions)}</td><td>${esc(m.churns)}</td><td>$${m.gross_usd.toFixed(2)}</td><td>$${m.net_usd.toFixed(2)}</td></tr>`;
   }).join('') || '<tr><td colspan="7" style="color:var(--text-dim)">No data yet</td></tr>';
 
   _renderSubscriberTruth(rep.truth || {});
+  const bs = document.getElementById('sub-by-store');
+  if (bs) {
+    const html = _subByStoreHtml(rep.truth || {}, rep.store_filter || []);
+    bs.innerHTML = html;
+    bs.style.display = html ? '' : 'none';
+  }
   const et = document.querySelector('#sub-events-table tbody');
   et.innerHTML = events.map(e =>
-    `<tr><td>${esc((e.effective_at || '').replace('T', ' ').slice(0, 16))}</td><td>${esc(e.email || e.user_id || '—')}</td><td>${esc(e.event_type)}</td><td>${esc(e.from_tier || '—')} → ${esc(e.to_tier || '—')}</td><td>${esc(e.source || '')}</td><td>${esc(e.environment || '')}</td></tr>`
+    `<tr><td>${esc((e.effective_at || '').replace('T', ' ').slice(0, 16))}</td><td>${esc(e.email || e.user_id || 'n/a')}</td><td>${esc(e.event_type)}</td><td>${esc(e.from_tier || 'n/a')} → ${esc(e.to_tier || 'n/a')}</td><td>${esc(e.source || '')}</td><td>${esc(e.environment || '')}</td></tr>`
   ).join('') || '<tr><td colspan="6" style="color:var(--text-dim)">No events yet</td></tr>';
 }
 
@@ -2661,10 +2921,10 @@ function _renderSubscriberTruth(t) {
         : esc(r.email || (r.user_id || '').slice(0, 8))}${(r.linked_devices || 1) > 1 ? ` <span class="badge" title="One person, ${esc(r.linked_devices)} ${r.is_anonymous ? 'devices' : 'accounts'} (linked by a restore or sign-in)">${esc(r.linked_devices)} ${r.is_anonymous ? 'devices' : 'accounts'}</span>` : ''}</td>
       <td>${esc(r.tier || '')}${r.store && r.store !== 'apple' ? ` <span class="badge" title="Bought through ${esc(storeLabel(r.store))}">${esc(storeLabel(r.store))}</span>` : ''}</td>
       <td>${r.current_tier && r.current_tier !== r.tier
-        ? `<span style="color:#d29922" title="Not on the plan's tier: no paid access">${esc(r.current_tier)}</span>`
+        ? `<span style="color:var(--orange)" title="Not on the plan's tier: no paid access">${esc(r.current_tier)}</span>`
         : esc(r.current_tier || '')}</td>
       <td>${stateLabel[r.state] || esc(r.state)}</td>
-      <td>${r.auto_renew === 1 ? (r.state === 'billing_retry' ? 'on <span style="color:var(--text-dim)">(retrying)</span>' : 'on') : r.auto_renew === 0 ? '<span style="color:#ff7b72">off</span>' : '?'}</td>
+      <td>${r.auto_renew === 1 ? (r.state === 'billing_retry' ? 'on <span style="color:var(--text-dim)">(retrying)</span>' : 'on') : r.auto_renew === 0 ? '<span style="color:var(--red)">off</span>' : '?'}</td>
       <td>${offerLabel(r)}</td>
       <td>${r.price_paid == null ? '?' : (r.price_paid > 0 ? `${esc(r.currency || '')} ${esc(r.price_paid)}` : 'free')}</td>
       <td>${esc((r.expires_at || '').slice(0, 10))}</td>
@@ -2692,7 +2952,7 @@ async function reconcileSubs() {
     const r = await fetch(`${BASE}/webhooks/admin/subscriptions/reconcile`, {method: 'POST', headers: {'X-Admin-Key': adminKey}});
     const d = await r.json();
     if (d.skipped) alert('Reconcile is dormant: App Store Server API key not configured.');
-    else alert(`Reconcile done — checked ${d.checked}, fixed ${d.fixed}.`);
+    else alert(`Reconcile done: checked ${d.checked}, fixed ${d.fixed}.`);
   } catch (e) {
     alert('Reconcile failed: ' + e.message);
   }
@@ -2728,7 +2988,7 @@ async function loadLiveMeetings() {
     body.innerHTML = `<div style="color:var(--red);font-size:12px">Could not load: ${esc(e.message)}</div>`;
     return;
   }
-  const fmt = (s) => s == null ? '—' : (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
+  const fmt = (s) => s == null ? 'n/a' : (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
   const ago = (iso) => iso ? fmt(Math.max(0, Math.round((new Date(d.now) - new Date(iso)) / 1000))) + ' ago' : 'never';
   const color = {live: 'var(--green)', paused: 'var(--orange)', early: 'var(--text-dim)', quiet: 'var(--red)'};
   const s = d.summary;
@@ -2746,7 +3006,7 @@ async function loadLiveMeetings() {
       d.meetings.map(m => `<tr>
         <td><span style="color:${esc(color[m.state] || 'inherit')};font-weight:600">${esc(m.state)}</span></td>
         <td>${m.email ? esc(m.email) : '<span style="color:var(--text-dim)">anonymous</span>'}</td>
-        <td>${esc(m.device_model || '—')}</td>
+        <td>${esc(m.device_model || 'n/a')}</td>
         <td>${esc(m.app_version || '?')}${m.app_build ? ' (' + esc(m.app_build) + ')' : ''}${m.signal !== 'heartbeat' && !m.build_heartbeats && m.running_seconds > 120 ? ' <span style="color:var(--text-dim)" title="This build has never sent a heartbeat, so no heartbeat means nothing here">no heartbeat on this build</span>' : ''}</td>
         <td>${new Date(m.started_at).toLocaleTimeString()}</td>
         <td><b>${fmt(m.running_seconds)}</b>${m.phone_seconds != null ? ` <span style="color:var(--text-dim)">(${fmt(m.phone_seconds)} on the phone)</span>` : ''}</td>
@@ -2848,12 +3108,15 @@ function _renderActivity(d) {
     dataLabels: {enabled: false},
     xaxis: {categories: m.days.map(x => x.slice(5))},
     yaxis: {labels: {formatter: (v) => Math.round(v)}, min: 0, forceNiceScale: true},
-    // Green is the rolling-window line: a point is everyone seen in the
+    // Aqua is the rolling-window line: a point is everyone seen in the
     // SEVEN DAYS ENDING that day, not that day's total, so it sits above
     // the daily line by design rather than by error.
-    // Orange is regular users: the green line's people who had an account
-    // before that 7-day window opened, so it always sits at or under green.
-    colors: ['#6c8cff', '#b48cff', '#3fb950', '#f0883e'],
+    // Yellow is regular users: the aqua line's people who had an account
+    // before that 7-day window opened, so it always sits at or under aqua.
+    // Colours: the dataviz reference order (blue, orange, aqua, yellow),
+    // validated in both themes; the old blue beside violet failed the
+    // colour-blind check in both (2026-12-08).
+    colors: ['#338ced', '#e76624', '#00a888', '#d28e05'],
     legend: {position: 'top'},
     tooltip: {y: {formatter: (v, o) => v == null ? 'no data'
       : (o && o.seriesIndex >= 2 ? `${Math.round(v)} in the 7 days ending here`
@@ -3249,7 +3512,7 @@ function _renderCases(d) {
 
 function _renderOnboarding(d) {
   const k = d.kpis || {};
-  const fmtDur = (s) => s == null ? '—' : (s >= 60 ? `${Math.round(s / 60)}m ${Math.round(s) % 60}s` : `${Math.round(s)}s`);
+  const fmtDur = (s) => s == null ? 'n/a' : (s >= 60 ? `${Math.round(s / 60)}m ${Math.round(s) % 60}s` : `${Math.round(s)}s`);
   document.getElementById('onb-kpis').innerHTML = [
     {label: 'Onboardings', value: (k.total || 0).toLocaleString(), hint: `last ${d.days}d`},
     {label: 'Completion rate', value: `${k.completion_rate || 0}%`, hint: `${(k.completed || 0).toLocaleString()} of ${(k.total || 0).toLocaleString()}`},
@@ -3449,7 +3712,7 @@ function _renderTelemetry(d, current) {
     // A row focuses its country on the map (its state, on the US view).
     locBody.innerHTML = (d.by_location || []).map(x => `<tr${/^[A-Z]{2}$/.test(x.country || '') ? ` class="heat-row" data-region="${esc(x.country)}" data-state="${(x.country === 'US' && usStateCode(x.region)) || ''}" onclick="focusHeatMapRegion('tel-world-map',${jsArg(x.country)},this.dataset.state)"` : ''}>
       <td>${esc(x.country)}</td>
-      <td>${x.region ? esc(x.region) : '<span style="color:var(--text-dim)">—</span>'}</td>
+      <td>${x.region ? esc(x.region) : '<span style="color:var(--text-dim)">n/a</span>'}</td>
       <td>${(x.devices || 0).toLocaleString()}</td>
       <td>${(x.users || 0).toLocaleString()}</td>
       <td>${(x.events || 0).toLocaleString()}</td>
@@ -3486,7 +3749,7 @@ function _renderTelemetry(d, current) {
     plotOptions: {heatmap: {
       shadeIntensity: 0.6,
       colorScale: {ranges: [
-        {from: 0, to: 0, color: '#161b22', name: 'none'},
+        {from: 0, to: 0, color: _isLight() ? _cssVar('--surface-hover') : '#161b22', name: 'none'},
         {from: 1, to: 2, color: '#0e4429', name: '1-2'},
         {from: 3, to: 5, color: '#006d32', name: '3-5'},
         {from: 6, to: 9, color: '#26a641', name: '6-9'},
@@ -3517,7 +3780,7 @@ function _renderTelemetry(d, current) {
         return `${val.toLocaleString()}  (${(pct * 100).toFixed(0)}%)`;
       },
     },
-    colors: ['#58a6ff','#bc8cff','#3fb950'],
+    colors: ['#338ced', '#e76624', '#00a888'],  // reference order; blue beside violet failed CVD
   });
 }
 
@@ -3584,7 +3847,7 @@ function renderAlertRecipients(rows) {
       ? r.categories.map(c => esc(catLookup[c] || c)).join(', ')
       : '<em style="color:var(--text-dim)">all</em>';
     const activeBadge = r.active
-      ? '<span style="color:#16a34a">Active</span>'
+      ? '<span style="color:var(--green)">Active</span>'
       : '<span style="color:var(--text-dim)">Paused</span>';
     return `<tr>
       <td>${esc(r.email)}</td>
@@ -3594,7 +3857,7 @@ function renderAlertRecipients(rows) {
       <td style="font-size:12px;color:var(--text-dim)">${timeAgo(r.created_at)}</td>
       <td style="text-align:right">
         <button onclick="toggleAlertRecipient(${jsArg(r.id)}, ${!r.active})" style="padding:4px 8px;margin-right:4px;font-size:12px;background:transparent;color:var(--text);border:1px solid var(--border);border-radius:4px;cursor:pointer">${r.active ? 'Pause' : 'Resume'}</button>
-        <button onclick="deleteAlertRecipient(${jsArg(r.id)}, ${jsArg(r.email)})" style="padding:4px 8px;font-size:12px;background:transparent;color:#dc2626;border:1px solid #dc2626;border-radius:4px;cursor:pointer">Remove</button>
+        <button onclick="deleteAlertRecipient(${jsArg(r.id)}, ${jsArg(r.email)})" style="padding:4px 8px;font-size:12px;background:transparent;color:var(--red);border:1px solid var(--red);border-radius:4px;cursor:pointer">Remove</button>
       </td>
     </tr>`;
   }).join('');
@@ -3610,11 +3873,11 @@ function renderAlertIncidents(rows) {
   _alertCategories.forEach(c => { catLookup[c.id] = c.label; });
   tbody.innerHTML = rows.map(r => {
     const status = r.status === 'open'
-      ? '<span style="color:#dc2626;font-weight:600">OPEN</span>'
-      : '<span style="color:#16a34a">resolved</span>';
+      ? '<span style="color:var(--red);font-weight:600">OPEN</span>'
+      : '<span style="color:var(--green)">resolved</span>';
     const emailed = r.emailed_recipients && r.emailed_recipients.length
       ? `${r.emailed_recipients.length}`
-      : '<span style="color:var(--text-dim)">—</span>';
+      : '<span style="color:var(--text-dim)">n/a</span>';
     return `<tr>
       <td>${status}</td>
       <td>${esc(catLookup[r.category] || r.category)}</td>
@@ -3689,22 +3952,22 @@ async function testSendAlert() {
   });
   const j = await resp.json();
   if (!resp.ok) {
-    resultEl.innerHTML = `<span style="color:#dc2626">Failed: ${esc(j.detail || resp.status)}</span>`;
+    resultEl.innerHTML = `<span style="color:var(--red)">Failed: ${esc(j.detail || resp.status)}</span>`;
     return;
   }
   if (j.suppressed_reason === 'incident_already_open') {
-    resultEl.innerHTML = `<span style="color:#f59e0b">Test fingerprint already has an open incident — won't re-email until quiet window passes. Use a different subject or wait 30 min.</span>`;
+    resultEl.innerHTML = `<span style="color:var(--orange)">Test fingerprint already has an open incident, so it won't re-email until quiet window passes. Use a different subject or wait 30 min.</span>`;
   } else if (j.suppressed_reason === 'no_recipients') {
-    resultEl.innerHTML = `<span style="color:#f59e0b">No active recipients matched. Add an address (or check subscription categories).</span>`;
+    resultEl.innerHTML = `<span style="color:var(--orange)">No active recipients matched. Add an address (or check subscription categories).</span>`;
   } else {
-    resultEl.innerHTML = `<span style="color:#16a34a">Sent to ${esc(j.emailed_to.length)} recipient${j.emailed_to.length === 1 ? '' : 's'}: ${esc(j.emailed_to.join(', ') || '(none)')}</span>`;
+    resultEl.innerHTML = `<span style="color:var(--green)">Sent to ${esc(j.emailed_to.length)} recipient${j.emailed_to.length === 1 ? '' : 's'}: ${esc(j.emailed_to.join(', ') || '(none)')}</span>`;
   }
   // Re-render the history table to surface the new incident row.
   loadAlerts();
 }
 
-function fmt(n) { return n == null ? '-' : n.toLocaleString(); }
-function fmtCost(n) { return n == null ? '-' : '$' + n.toFixed(4); }
+function fmt(n) { return n == null ? 'n/a' : n.toLocaleString(); }
+function fmtCost(n) { return n == null ? 'n/a' : '$' + n.toFixed(4); }
 
 // Observed meeting time, beside the spend-derived "Hours Billed" column.
 // The two answer different questions and disagreed by about 2x on most of
@@ -3722,7 +3985,7 @@ function signedOutTime(u) {
 function meetingTime(u) {
   const hrs = u.meeting_hours || 0;
   const n = u.meeting_count || 0;
-  if (!n) return '<span style="color:var(--text-dim)">—</span>' + signedOutTime(u);
+  if (!n) return '<span style="color:var(--text-dim)">n/a</span>' + signedOutTime(u);
   const label = hrs >= 1 ? hrs.toFixed(1) + ' hrs' : Math.round(hrs * 60) + ' min';
   // A start with no stop contributes zero seconds, so the total is a floor.
   const missing = u.meetings_unfinished || 0;
@@ -3794,7 +4057,7 @@ function _renderUserPagination(total) {
     }
     nums += btn(p, p, false, p === _userPage);
   }
-  el.innerHTML = `<span>Showing ${from}–${to} of ${total} users</span>` +
+  el.innerHTML = `<span>Showing ${from} to ${to} of ${total} users</span>` +
     `<span style="display:flex;gap:4px;align-items:center">` +
     btn('Prev', _userPage - 1, _userPage <= 1, false) + nums +
     btn('Next', _userPage + 1, _userPage >= pages, false) + `</span>`;
@@ -3813,8 +4076,8 @@ function renderUserRows() {
   _renderUserPagination(sortedAll.length);
   const sorted = sortedAll.slice((_userPage - 1) * _USER_PAGE_SIZE, _userPage * _USER_PAGE_SIZE);
   const utbody = document.querySelector('#user-table tbody');
-  const dimc = '<span style="color:var(--text-dim)">\u2014</span>';
-  const CH = {appstore: ['App Store', '#3fb950'], testflight: ['TestFlight', '#d29922'], dev: ['Dev', '#8b949e']};
+  const dimc = '<span style="color:var(--text-dim)">n/a</span>';
+  const CH = {appstore: ['App Store', 'var(--green)'], testflight: ['TestFlight', 'var(--orange)'], dev: ['Dev', 'var(--text-dim)']};
   const chBadge = u => {
     const c = CH[u.channel];
     return c ? `<span style="color:${esc(c[1])};font-size:0.85em">${esc(c[0])}</span>` : dimc;
@@ -3874,7 +4137,7 @@ function renderUserRows() {
       + (u.is_trial && !u.subscription_offer_id
         ? ' <span style="color:var(--accent);font-size:11px">TRIAL</span>'
         : '');
-    const simBadge = u.simulated_tier ? ` <span style="color:#FF9500;font-size:11px" title="Simulated as ${esc(u.simulated_tier)}">SIM:${esc(u.simulated_tier)}</span>` : '';
+    const simBadge = u.simulated_tier ? ` <span style="color:var(--orange);font-size:11px" title="Simulated as ${esc(u.simulated_tier)}">SIM:${esc(u.simulated_tier)}</span>` : '';
     const hrsUsed = u.hours_used != null ? u.hours_used.toFixed(1) : '0';
     const hrsLimit = u.hours_limit === -1 ? '&infin;' : (u.hours_limit != null ? u.hours_limit.toFixed(1) : '?');
     const pct = u.percent_used || 0;
@@ -3887,7 +4150,7 @@ function renderUserRows() {
     const resetRel = timeUntil(u.allocation_resets_at);
     const resets = u.allocation_resets_at
       ? `<span title="${new Date(u.allocation_resets_at).toUTCString()}"${resetRel === 'due' ? ' style="color:var(--orange)"' : ''}>${resetRel}</span>`
-      : '—';
+      : 'n/a';
     // Files-generated this period, with the tier cap as denominator when
     // one is configured (tierCaps loaded from the entitlements payload).
     const genCap = (window.tierGenCaps || {})[u.simulated_tier || u.tier];
@@ -3897,7 +4160,7 @@ function renderUserRows() {
       ? `<span style="color:${genOver ? 'var(--red)' : 'inherit'}">${genUsed} / ${genCap}</span>`
       : `${genUsed}`;
     const mkt = u.marketing_opt_in
-      ? '<span style="color:#4CAF50">Yes</span>'
+      ? '<span style="color:var(--green)">Yes</span>'
       : '<span style="color:var(--text-dim)">No</span>';
     return `<tr>
     <td>${u.is_anonymous
@@ -3919,12 +4182,12 @@ function renderUserRows() {
     <td>${fmtCost(u.lifetime_cost_usd)}</td>
     <td>${timeAgo(u.last_request)}</td>
     <td>${mkt}</td>
-    <td>${u.language ? esc(u.language) : '<span style="color:var(--text-dim)">—</span>'}</td>
-    <td>${u.ios_version ? esc(u.ios_version) : '<span style="color:var(--text-dim)">—</span>'}</td>
+    <td>${u.language ? esc(u.language) : '<span style="color:var(--text-dim)">n/a</span>'}</td>
+    <td>${u.ios_version ? esc(u.ios_version) : '<span style="color:var(--text-dim)">n/a</span>'}</td>
     <td>${appCell(u)}</td>
-    <td>${u.device ? esc(u.device) : '<span style="color:var(--text-dim)">—</span>'}</td>
+    <td>${u.device ? esc(u.device) : '<span style="color:var(--text-dim)">n/a</span>'}</td>
     <td>${(u.telemetry_events || 0).toLocaleString()}</td>
-    <td>${u.location ? esc([u.location.city, u.location.region, u.location.country].filter(Boolean).join(', ')) : '<span style="color:var(--text-dim)">—</span>'}</td>
+    <td>${u.location ? esc([u.location.city, u.location.region, u.location.country].filter(Boolean).join(', ')) : '<span style="color:var(--text-dim)">n/a</span>'}</td>
     <td><div style="display:flex;gap:4px;align-items:center">
       <select class="period-select" style="font-size:11px;padding:3px 6px" onchange="changeTier(${jsArg(u.id)},this.value,${jsArg(u.tier)})" ${u.tier === 'admin' ? 'disabled' : ''}>
         ${tierNames.map(t => `<option value="${esc(t)}" ${t === u.tier ? 'selected' : ''}>${esc(t)}</option>`).join('')}
@@ -3984,10 +4247,10 @@ function renderUserAnalytics(rows) {
         return `<div class="heat-row" data-region="${esc(code)}" role="button" tabindex="0" title="Show ${esc(name)} on the map" onclick="focusHeatMapRegion('users-world-map',${jsArg(code)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
           <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
             <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</span>
-            <span style="white-space:nowrap">${n} · ${act}${grew ? ` <span style=\"color:#3fb950;font-size:11px\" title=\"${grew} new this week\">&#8593;${grew}</span>` : ''}</span>
+            <span style="white-space:nowrap">${n} · ${act}${grew ? ` <span style=\"color:var(--green);font-size:11px\" title=\"${grew} new this week\">&#8593;${grew}</span>` : ''}</span>
           </div>
           <div style="height:3px;background:var(--bg-card);border-radius:2px;margin-top:3px;overflow:hidden">
-            <div style="width:${Math.max(6, Math.round(n / maxC * 100))}%;height:100%;background:#58a6ff"></div>
+            <div style="width:${Math.max(6, Math.round(n / maxC * 100))}%;height:100%;background:var(--accent)"></div>
           </div>
         </div>`;
       }).join('') || '<div style="color:var(--text-dim)">No location data yet.</div>';
@@ -4050,12 +4313,12 @@ function renderUserAnalytics(rows) {
     <div style="display:flex;align-items:center;gap:8px;margin:7px 0">
       <div style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(place)}</div>
       <div style="width:90px;height:6px;background:var(--bg-card);border-radius:3px;overflow:hidden">
-        <div style="width:${Math.round(n / maxN * 100)}%;height:100%;background:#58a6ff"></div></div>
+        <div style="width:${Math.round(n / maxN * 100)}%;height:100%;background:var(--accent)"></div></div>
       <div style="width:22px;text-align:right;color:var(--text-dim)">${n}</div>
     </div>`).join('') || '<div style="color:var(--text-dim)">No location data yet.</div>';
 }
 
-function fmtMs(n) { return n == null ? '-' : (n > 1000 ? (n/1000).toFixed(1) + 's' : n + 'ms'); }
+function fmtMs(n) { return n == null ? 'n/a' : (n > 1000 ? (n/1000).toFixed(1) + 's' : n + 'ms'); }
 
 // HTML-escape for anything interpolated into a template. Lives at top level
 // as a hoisted declaration: it was previously a `const` INSIDE
@@ -4440,8 +4703,8 @@ function _drawHeatMap(elId, keepViewport) {
       zoomStep: 1.6,
       zoomAnimate: true,
       regionStyle: {
-        initial: { fill: '#21262d', stroke: '#30363d', strokeWidth: 0.4 },
-        hover: { fill: '#388bfd' },
+        initial: { fill: _cssVar('--map-empty') || '#21262d', stroke: _cssVar('--map-stroke') || '#30363d', strokeWidth: 0.4 },
+        hover: { fill: _themeColor('#388bfd') },
       },
       series: {regions: [{attribute: 'fill', scale: heatScale(values), values: values}]},
       onRegionTooltipShow(event, tooltip, code) {
@@ -4661,8 +4924,9 @@ function usStateCode(region) {
 // would put every country except the biggest at the floor colour, and the
 // map would look almost as uninformative as the bug it replaces.
 function heatScale(values, lo, hi) {
-  lo = lo || [31, 58, 95];      // #1f3a5f
-  hi = hi || [88, 166, 255];    // #58a6ff
+  // Light mode runs pale to dark blue, so busy still reads as strong.
+  lo = lo || (_isLight() ? [204, 224, 248] : [31, 58, 95]);   // #cce0f8 / #1f3a5f
+  hi = hi || (_isLight() ? [26, 93, 176] : [88, 166, 255]);   // #1a5db0 / #58a6ff
   const nums = Object.values(values).filter(n => n > 0);
   const max = nums.length ? Math.max.apply(null, nums) : 1;
   const span = Math.log(1 + max);
@@ -4713,7 +4977,7 @@ function timeAgo(iso) {
 // applies on the user's next call (or the startup sweep) — so surface that
 // as "due" instead of hiding it.
 function timeUntil(iso) {
-  if (!iso) return '—';
+  if (!iso) return 'n/a';
   const diff = (new Date(iso) - new Date()) / 1000;
   if (diff <= 0) return 'due';
   if (diff < 3600) return 'in ' + Math.max(1, Math.floor(diff/60)) + 'm';
@@ -4737,7 +5001,7 @@ async function refreshCertPinBanner() {
   const banner = document.getElementById('cert-pin-banner');
   const text = document.getElementById('cert-pin-banner-text');
   const meta = document.getElementById('cert-pin-banner-meta');
-  const quiet = {bg: 'rgba(255, 255, 255, 0.04)', border: 'rgba(255,255,255,0.18)', fg: 'rgba(255,255,255,0.55)'};
+  const quiet = {bg: 'var(--surface-hover)', border: 'var(--border)', fg: 'var(--text-dim)'};
   let s;
   try {
     s = await adminFetch('/webhooks/admin/cert-pins/status');
@@ -4760,9 +5024,9 @@ async function refreshCertPinBanner() {
   // a quiet line instead of vanishing, because the thing worth seeing
   // in the healthy case is WHICH hosts the health was computed from.
   const palette = s.level === 'red'
-    ? {bg: 'rgba(220, 53, 69, 0.18)', border: '#dc3545', fg: '#ffb3bc'}
+    ? {bg: 'rgba(220, 53, 69, 0.18)', border: '#dc3545', fg: _isLight() ? '#b3261e' : '#ffb3bc'}
     : s.level === 'yellow'
-    ? {bg: 'rgba(255, 193, 7, 0.18)', border: '#ffc107', fg: '#ffe48a'}
+    ? {bg: 'rgba(255, 193, 7, 0.18)', border: '#ffc107', fg: _isLight() ? '#8a5300' : '#ffe48a'}
     : quiet;
   banner.style.background = palette.bg;
   banner.style.borderLeft = `4px solid ${palette.border}`;
@@ -4793,6 +5057,209 @@ function appQuery() {
 
 // Selected store as a URL suffix ('' = every store), the store twin of
 // appQuery(). Only endpoints whose rows carry a store take it.
+// --- Portfolio (2026-12-08) ---------------------------------------------
+// Money in against AI cost per app, from /admin/portfolio. Bars in every
+// card share one scale (the largest USD figure on screen), so the cards
+// compare by length. Money in other currencies is listed, never converted,
+// and margin is only shown when an app's money is all USD.
+function _pfMoney(v) {
+  const a = Math.abs(v);
+  return (v < 0 ? '-$' : '$') + (a >= 100 ? Math.round(a).toLocaleString() : a.toFixed(2));
+}
+function _pfOther(total) {
+  return Object.entries(total || {}).filter(([c]) => c !== 'USD')
+    .map(([c, v]) => `${esc(c)} ${esc(Number(v).toLocaleString())}`).join(', ');
+}
+// One scale for every card's line (`top`), so a flat line means a small app
+// and not a zoomed-in big one. Axis cues: the first and last date under the
+// line and the peak value above it; each day has a hover title.
+function _pfSpark(daily, top) {
+  if (!daily || daily.length < 2) return '';
+  const W = 200, H = 40, n = daily.length;
+  top = Math.max(0.01, top || 0);
+  const x = i => (i / (n - 1)) * W, y = v => H - 2 - (v / top) * (H - 4);
+  const line = (k, color) => `<polyline stroke="${color}" points="${daily.map((d, i) => `${x(i).toFixed(1)},${y(d[k]).toFixed(1)}`).join(' ')}"/>`;
+  const cells = daily.map((d, i) => `<rect x="${(x(i) - W / (2 * (n - 1))).toFixed(1)}" y="0" width="${(W / (n - 1)).toFixed(1)}" height="${H}"><title>${esc(d.day)}: in ${_pfMoney(d.money_in_usd)}, AI cost ${_pfMoney(d.cost_usd)}</title></rect>`).join('');
+  const short = d => esc(new Date(d + 'T00:00:00Z').toLocaleDateString(undefined, {month: 'short', day: 'numeric', timeZone: 'UTC'}));
+  return `<div class="pf-spark-wrap"><span class="pf-peak">scale ${_pfMoney(top)}</span>` +
+    `<svg class="pf-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Daily money in and AI cost, ${short(daily[0].day)} to ${short(daily[n - 1].day)}">` +
+    `<line class="pf-base" x1="0" x2="${W}" y1="${H - 2}" y2="${H - 2}"/>${line('cost_usd', 'var(--pf-cost)')}${line('money_in_usd', 'var(--pf-in)')}${cells}</svg>` +
+    `<div class="pf-axis"><span>${short(daily[0].day)}</span><span>${short(daily[n - 1].day)}</span></div></div>`;
+}
+// "EUR and PLN" from a money-by-currency map, USD left out.
+function _pfCurList(total) {
+  const c = Object.keys(total || {}).filter(k => k !== 'USD').sort();
+  return c.length < 2 ? (c[0] || '') : c.slice(0, -1).join(', ') + ' and ' + c[c.length - 1];
+}
+// The margin, or when other currencies keep it from being exact, its USD
+// floor (USD money minus AI cost; every AI cost is USD), labelled "at least".
+function _pfMargin(m, why, floor, total) {
+  if (m == null && floor != null) {
+    const cur = _pfCurList(total);
+    return `<span class="pf-margin pf-floor ${floor >= 0 ? 'pos' : 'neg'}" title="USD money in minus AI cost; ${esc(cur)} money would add to it">margin at least<b>${_pfMoney(floor)}</b><small>${esc(cur)} not converted</small></span>`;
+  }
+  return m == null
+    ? `<span class="pf-margin" title="${esc(why)}">margin n/a</span>`
+    : `<span class="pf-margin ${m >= 0 ? 'pos' : 'neg'}">margin<b>${_pfMoney(m)}</b></span>`;
+}
+function _pfBars(inUsd, cost, pct, recorded, costLabel) {
+  const inRow = recorded
+    ? `<div class="pf-row"><span>Money in</span><div class="pf-track"><i class="in${inUsd > 0 ? '' : ' zero'}" style="width:${pct(inUsd)}%"></i></div><b>${_pfMoney(inUsd)}</b></div>`
+    : `<div class="pf-row"><span>Money in</span><div class="pf-none">not recorded</div><b>n/a</b></div>`;
+  return inRow + `<div class="pf-row"><span>${costLabel}</span><div class="pf-track"><i class="cost${cost > 0 ? '' : ' zero'}" style="width:${pct(cost)}%"></i></div><b>${_pfMoney(cost)}</b></div>`;
+}
+// Apps by stores (2026-12-08). A cell is that store's money in for that app
+// and its payers; "not recorded" when no charge was ever written for the
+// pair, never $0 of loss. AI cost and margin are per app (usage_log has no
+// store), so they sit in their own columns after the stores.
+function _pfMatrixHtml(m) {
+  if (!m || !m.rows || !m.rows.length) return '';
+  const head = m.stores.map(id => `<th scope="col">${esc(storeLabel(id))}</th>`).join('');
+  const cell = c => {
+    if (!c.recorded && !Object.keys(c.money_in || {}).length) return '<td class="pf-nr">not recorded</td>';
+    const other = _pfOther(c.money_in);
+    const usd = c.money_in && c.money_in.USD != null ? _pfMoney(c.money_in.USD) : (other ? '' : _pfMoney(0));
+    return `<td>${usd}${usd && other ? ' + ' : ''}${other}<span class="pf-payers">${esc(c.payers.toLocaleString())} ${c.payers === 1 ? 'payer' : 'payers'}</span></td>`;
+  };
+  const body = m.rows.map(r => `<tr${r.money_recorded ? '' : ' class="pf-dim"'}>
+      <th scope="row">${esc(r.label)}</th>${m.stores.map(id => cell(r.cells[id] || {money_in: {}, payers: 0})).join('')}
+      <td>${_pfMoney(r.ai_cost_usd)}</td>
+      <td>${r.margin_usd != null ? _pfMoney(r.margin_usd)
+        : r.margin_floor_usd != null ? `<span title="USD money in minus AI cost; money in other currencies would add to it">at least ${_pfMoney(r.margin_floor_usd)}</span>`
+        : `<span title="${r.money_recorded ? 'No USD money in' : 'No charge ever recorded for this app'}">n/a</span>`}</td></tr>`).join('');
+  return `<div class="ana-head"><h3 id="pf-matrix-title">By app and store</h3><span class="dash-note">money in and payers per store; AI cost has no store, so it and the margin are per app</span></div>
+    <div class="pf-mx-hint" aria-hidden="true">Scroll sideways for AI cost and margin \u2192</div>
+    <div class="table-wrap sticky-col pf-mx-scroll" role="region" aria-labelledby="pf-matrix-title" tabindex="0"><table aria-labelledby="pf-matrix-title"><thead><tr><th scope="col">App</th>${head}<th scope="col">AI cost</th><th scope="col">Margin</th></tr></thead>
+    <tbody>${body}</tbody></table></div>`;
+}
+function renderPortfolio(p) {
+  const grid = document.getElementById('pf-grid');
+  const days = p.days;
+  const storeFiltered = !!(p.store_filter && p.store_filter.length);
+  const costLabel = storeFiltered ? 'AI cost*' : 'AI cost';
+  const all = p.apps || [];
+  const unknown = all.find(a => a.app === 'unknown');
+  const apps = all.filter(a => a.app !== 'unknown' && (a.calls || a.money_recorded || Object.keys(a.money_in.total || {}).length));
+  const quiet = all.filter(a => a.app !== 'unknown' && !apps.includes(a));
+  const earning = apps.filter(a => a.money_recorded), costOnly = apps.filter(a => !a.money_recorded);
+  // Whole business, summed from the cards (unknown included in cost).
+  const counted = apps.concat(unknown ? [unknown] : []);
+  const sum = k => counted.reduce((t, a) => t + (a[k] || 0), 0);
+  // Money no app claims is the business's too: its own "No app" line, in
+  // the USD total when it is USD and in the not-converted line when not.
+  const noApp = {};
+  (p.unattributed || []).forEach(u => Object.entries(u.money_in || {}).forEach(([c, v]) => { noApp[c] = (noApp[c] || 0) + v; }));
+  const hasNoApp = Object.keys(noApp).length > 0;
+  const totIn = earning.reduce((t, a) => t + a.money_in_usd, 0) + (noApp.USD || 0), totCost = sum('ai_cost_usd'), priorCost = sum('ai_cost_prior_usd');
+  const merged = Object.assign({}, noApp);
+  counted.forEach(a => Object.entries((a.money_in || {}).total || {}).forEach(([c, v]) => { merged[c] = (merged[c] || 0) + v; }));
+  const other = _pfOther(merged);
+  const hasMoney = earning.length > 0 || hasNoApp;
+  const totDaily = (counted[0] && counted[0].daily || []).map((d, i) => ({day: d.day,
+    money_in_usd: counted.reduce((t, a) => t + ((a.daily[i] || {}).money_in_usd || 0), 0),
+    cost_usd: counted.reduce((t, a) => t + ((a.daily[i] || {}).cost_usd || 0), 0)}));
+  const totMargin = hasMoney && !other ? totIn - totCost : null;
+  const totFloor = hasMoney && merged.USD != null ? totIn - totCost : null;
+  const scale = Math.max(0.01, ...apps.map(a => Math.max(a.money_in_usd, a.ai_cost_usd)));
+  const pct = v => v > 0 ? Math.max(1, 100 * v / scale).toFixed(1) : 0;
+  const totPct = v => v > 0 ? Math.max(1, 100 * v / Math.max(0.01, totIn, totCost)).toFixed(1) : 0;
+  const sparkTop = Math.max(0, ...apps.flatMap(a => (a.daily || []).map(d => Math.max(d.money_in_usd, d.cost_usd))));
+  const totTop = Math.max(0, ...totDaily.map(d => Math.max(d.money_in_usd, d.cost_usd)));
+  document.getElementById('pf-sub').textContent =
+    `${days === 1 ? 'today' : 'last ' + days + ' days'}, money in against AI cost per app` +
+    (storeFiltered ? `, ${p.store_filter.map(storeLabel).join(', ')} money only` : '');
+  const trend = priorCost > 0 ? `AI cost ${totCost >= priorCost ? 'up' : 'down'} ${Math.abs(Math.round(100 * (totCost - priorCost) / priorCost))}% on the prior ${days === 1 ? 'day' : days + ' days'}` : '';
+  const totalCard = counted.length ? `<article class="pf-card pf-total">
+      <header><span class="pf-name">Whole business</span>${_pfMargin(totMargin, other ? 'Money in more than one currency; nothing here converts currencies' : 'No money recorded for any app', totFloor, merged)}</header>
+      <div class="pf-total-body"><div>${_pfBars(totIn, totCost, totPct, hasMoney, costLabel)}
+        ${other ? `<div class="pf-extra">plus ${other}, not converted</div>` : ''}
+        ${hasNoApp ? `<div class="pf-extra pf-noapp" title="Charges for products no app claims, counted in the lines above; the daily line leaves them out">No app: ${[noApp.USD != null ? _pfMoney(noApp.USD) : '', _pfOther(noApp)].filter(Boolean).join(', ')} of this</div>` : ''}
+        <footer>${esc(earning.length)} of ${esc(apps.length)} apps with money recorded${trend ? ' · ' + trend : ''}</footer></div>
+        <div>${_pfSpark(totDaily, totTop)}</div></div>
+    </article>` : '';
+  const cardHtml = a => {
+    const oth = _pfOther(a.money_in.total);
+    const why = !a.money_recorded ? 'No charge has ever been recorded for this app, so a margin would only be its AI cost' : 'Money in more than one currency; nothing here converts currencies';
+    const prior = a.ai_cost_prior_usd > 0
+      ? ` · cost ${a.ai_cost_usd >= a.ai_cost_prior_usd ? 'up' : 'down'} ${Math.abs(Math.round(100 * (a.ai_cost_usd - a.ai_cost_prior_usd) / a.ai_cost_prior_usd))}% on the prior ${days === 1 ? 'day' : days + ' days'}` : '';
+    const per = a.callers ? ` · ${_pfMoney(a.ai_cost_usd / a.callers)} per caller` : '';
+    return `<article class="pf-card${a.money_recorded ? '' : ' pf-dim'}" data-app="${esc(a.app)}">
+      <header><span class="pf-name" title="${esc(a.label)}">${esc(a.label)}</span>${a.money_recorded ? _pfMargin(a.margin_usd, why, a.margin_floor_usd, a.money_in.total) : '<span class="pf-margin">money not recorded</span>'}</header>
+      ${_pfBars(a.money_in_usd, a.ai_cost_usd, pct, a.money_recorded, costLabel)}
+      ${oth ? `<div class="pf-extra">plus ${oth}, not converted</div>` : ''}
+      ${_pfSpark(a.daily, sparkTop)}
+      <footer>${esc((a.callers || 0).toLocaleString())} ${a.callers === 1 ? 'caller' : 'callers'} · ${esc((a.calls || 0).toLocaleString())} ${a.calls === 1 ? 'call' : 'calls'}${per}${prior}</footer>
+    </article>`;
+  };
+  grid.innerHTML = apps.length
+    ? totalCard + earning.concat(costOnly).map(cardHtml).join('')
+    : '<div class="share-empty">No money in and no AI calls in this window.</div>';
+  const notes = [];
+  if (storeFiltered) notes.push('* AI cost covers every store: calls are not bought in a store.');
+  if (unknown && (unknown.calls || unknown.ai_cost_usd)) notes.push(`Calls with no app id: ${_pfMoney(unknown.ai_cost_usd)} AI cost across ${esc(unknown.calls.toLocaleString())} calls (in the whole-business total).`);
+  if (quiet.length) notes.push(`Nothing in this window: ${quiet.map(a => esc(a.label)).join(', ')}.`);
+  (p.unattributed || []).forEach(u => notes.push(
+    `Money with no app: ${Object.entries(u.money_in).map(([c, v]) => `${esc(c)} ${esc(v)}`).join(', ')} from ${esc(u.product_id)}, in the whole business (add it to an app's entitlement_products, or give the app the bundle id it starts with, to place it).`));
+  notes.push('Money in is gross store charges in Production, before commission, and includes stats-excluded accounts; AI cost leaves them out, as Overview does.');
+  document.getElementById('pf-foot').innerHTML = notes.map(n => `<div>${n}</div>`).join('');
+  const mx = document.getElementById('pf-matrix');
+  if (mx) mx.innerHTML = _pfMatrixHtml(p.matrix);
+}
+// "What changed" (2026-12-08): GET /admin/digest compares a window ending
+// now with the one before it. "Since last visit" uses the time this page was
+// last opened in this browser (a per-browser convenience in localStorage,
+// read once at load); "Last 24 h" is the server's default. Each item's text
+// is a sentence the server wrote; the page only escapes it and adds the
+// tone, which is also stated in words for screen readers.
+let _digestMode = 'day';
+let _lastVisit = null;
+(function readLastVisit() {
+  try {
+    _lastVisit = localStorage.getItem('gp-admin-last-visit');
+    localStorage.setItem('gp-admin-last-visit', new Date().toISOString());
+    _digestMode = localStorage.getItem('gp-admin-digest-mode') === 'visit' && _lastVisit ? 'visit' : 'day';
+  } catch (e) { _lastVisit = null; }
+})();
+function setDigestMode(mode) {
+  _digestMode = mode === 'visit' && _lastVisit ? 'visit' : 'day';
+  try { localStorage.setItem('gp-admin-digest-mode', _digestMode); } catch (e) {}
+  loadDigest();
+}
+function _digestHtml(d) {
+  const tone = {good: 'better', bad: 'worse', neutral: ''};
+  if (!d.items || !d.items.length) return '<li class="digest-quiet">Quiet: nothing moved in this window.</li>';
+  return d.items.map(i => `<li class="${esc(i.tone || 'neutral')}">${tone[i.tone] ? `<span class="sr-only">${esc(tone[i.tone])}: </span>` : ''}${esc(i.text)}</li>`).join('');
+}
+async function loadDigest() {
+  const list = document.getElementById('digest-list');
+  if (!list) return;
+  ['visit', 'day'].forEach(m => {
+    const b = document.getElementById('digest-mode-' + m);
+    if (b) { b.setAttribute('aria-pressed', String(_digestMode === m)); if (m === 'visit') b.disabled = !_lastVisit; }
+  });
+  const q = ((_digestMode === 'visit' && _lastVisit ? `&since=${encodeURIComponent(_lastVisit)}` : '') + appQuery()).replace(/^&/, '?');
+  try {
+    const d = await adminFetch(`/webhooks/admin/digest${q}`);
+    list.innerHTML = _digestHtml(d);
+    const when = new Date(d.since);
+    document.getElementById('digest-sub').textContent = _digestMode === 'visit'
+      ? `since ${when.toLocaleString()} (${d.hours} h), against the ${d.hours} h before`
+      : 'last 24 hours, against the 24 before';
+  } catch (e) {
+    list.innerHTML = `<li class="digest-quiet">What changed did not load: ${esc(panelErrorText(e))}</li>`;
+  }
+}
+
+async function loadPortfolio(days) {
+  const grid = document.getElementById('pf-grid');
+  if (!grid) return;
+  try {
+    renderPortfolio(await adminFetch(`/webhooks/admin/portfolio?days=${days}${appQuery()}${storeQuery()}`));
+  } catch (e) {
+    grid.innerHTML = `<div class="share-empty">Portfolio did not load: ${esc(panelErrorText(e))}</div>`;
+  }
+}
+
 function storeQuery() {
   const store = document.getElementById('store')?.value || '';
   return store ? `&store=${encodeURIComponent(store)}` : '';
@@ -4936,6 +5403,10 @@ async function refresh(filterChanged = false) {
   // page showed headings over nothing for all of it. Retry from any of
   // them is a plain refresh().
   _DASH_TABS.forEach(t => panelState(`tab-${t}`, 'loading', 'Loading...', () => refresh()));
+  // Its own fetch, not awaited: the portfolio is cheap and paints while the
+  // slow dashboard group is still in flight, and its failure is its own.
+  loadPortfolio(days);
+  loadDigest();
   // allSettled, not all: one 500 used to throw out of the await and leave
   // every panel silently stale. Each payload paints the panels it feeds
   // and a failed one marks only those (dashboard feeds Overview and
@@ -5154,7 +5625,10 @@ async function refresh(filterChanged = false) {
         {name: 'Cost', type: 'column', data: daily.map(d => +(d.cost || 0).toFixed(4))},
         {name: 'Requests', type: 'line', data: daily.map(d => d.requests || 0)},
       ],
-      colors: ['#58a6ff', '#bc8cff'],
+      // Cost in the Portfolio's cost orange, requests in its blue: the same
+      // two hues mean the same two things on one page, and the pair passes
+      // the dataviz validator in both themes (blue beside violet did not).
+      colors: ['#e76624', '#338ced'],
       stroke: {width: [0, 3], curve: 'smooth'},
       plotOptions: {bar: {columnWidth: '55%', borderRadius: 3}},
       dataLabels: {enabled: false},
@@ -5180,10 +5654,10 @@ async function refresh(filterChanged = false) {
         custom: ({dataPointIndex}) => {
           const d = daily[dataPointIndex];
           return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
-            '<div style="color:#8b949e;margin-bottom:2px">' + esc(d.day) + '</div>' +
-            '<div><span style="color:#58a6ff">●</span> Cost: <b>' + fmtCost(d.cost) + '</b></div>' +
-            '<div><span style="color:#bc8cff">●</span> Requests: <b>' + fmt(d.requests) + '</b></div>' +
-            '<div style="color:' + (d.errors > 0 ? '#f85149' : '#8b949e') + '">' +
+            '<div style="color:var(--text-dim);margin-bottom:2px">' + esc(d.day) + '</div>' +
+            '<div><span style="color:var(--pf-cost)">●</span> Cost: <b>' + fmtCost(d.cost) + '</b></div>' +
+            '<div><span style="color:var(--pf-in)">●</span> Requests: <b>' + fmt(d.requests) + '</b></div>' +
+            '<div style="color:' + (d.errors > 0 ? 'var(--red)' : 'var(--text-dim)') + '">' +
               '<span>●</span> Errors: <b>' + d.errors + '</b></div>' +
           '</div>';
         },
@@ -5472,8 +5946,8 @@ function _latBucketLabel(key, bucket) {
   if (!key) return '';
   return bucket === 'hour' ? key.slice(5, 10) + ' ' + key.slice(11, 13) + 'h' : key.slice(5, 10);
 }
-function _latPct(v) { return v == null ? '-' : (v * 100).toFixed(1) + '%'; }
-function _latTps(v) { return v == null ? '-' : v.toFixed(1); }
+function _latPct(v) { return v == null ? 'n/a' : (v * 100).toFixed(1) + '%'; }
+function _latTps(v) { return v == null ? 'n/a' : v.toFixed(1); }
 
 async function loadLatency() {
   const daysEl = document.getElementById('lat-days');
@@ -5556,7 +6030,7 @@ async function loadJevHealth() {
 
 function renderJevHealth(d) {
   const p = d.process || {}, b = p.breaker || {}, s = d.summary || {}, h = d.haiku_judge || {};
-  const pct = (n, of) => (of ? (100 * n / of).toFixed(1) + '%' : '-');
+  const pct = (n, of) => (of ? (100 * n / of).toFixed(1) + '%' : 'n/a');
   const status = document.getElementById('jev-status');
   if (status) {
     const modePill = p.mode === 'off'
@@ -5568,7 +6042,7 @@ function renderJevHealth(d) {
     const key = p.key_configured ? '' : '<span class="jev-pill bad">no API key</span>';
     status.innerHTML = `${esc(p.model || '')}${modePill}${breakerPill}${key}`
       + ` <span title="Mode and breaker belong to the server process, so they are the same under every app filter">`
-      + `failures in a row ${esc(b.consecutive_failures ?? 0)} of ${esc(b.threshold ?? '-')} allowed, opened ${esc(b.opened_count_since_boot ?? 0)}x since boot</span>`;
+      + `failures in a row ${esc(b.consecutive_failures ?? 0)} of ${esc(b.threshold ?? 'n/a')} allowed, opened ${esc(b.opened_count_since_boot ?? 0)}x since boot</span>`;
   }
   const tile = (label, value, sub, cls) =>
     `<div class="card"><div class="label">${label}</div><div class="value">${value}</div>`
@@ -5577,14 +6051,14 @@ function renderJevHealth(d) {
   const kp = document.getElementById('jev-kpis');
   if (kp) kp.innerHTML = [
     tile('Attempts', (s.attempts ?? 0).toLocaleString(), `${(s.asked ?? 0).toLocaleString()} reached Jev`),
-    tile('Failure rate', s.failure_rate == null ? '-' : (100 * s.failure_rate).toFixed(1) + '%',
+    tile('Failure rate', s.failure_rate == null ? 'n/a' : (100 * s.failure_rate).toFixed(1) + '%',
          `${esc(s.failed ?? 0)} errors or timeouts`, failBad ? 'bad' : 'good'),
     tile('Haiku decided', pct(s.fell_back ?? 0, s.attempts), `${esc(s.fell_back ?? 0)} fallbacks`),
     tile('Jev p50', fmtMs(s.jev_p50_ms), `p95 ${fmtMs(s.jev_p95_ms)}`),
     tile('Haiku judge p50', fmtMs(h.p50_ms), `${esc(h.calls ?? 0)} calls, from the usage log`),
     tile('Shadow agreement', pct(s.shadow_agreed ?? 0, s.shadow_compared), `${esc(s.shadow_agreed ?? 0)} of ${esc(s.shadow_compared ?? 0)} compared`),
     tile('Jev cost', '$' + (s.cost_usd ?? 0).toFixed(4), 'input tokens only, output is free'),
-    tile('Marks per turn', (s.marks && s.marks.mark_rate_per_turn != null) ? (100 * s.marks.mark_rate_per_turn).toFixed(1) + '%' : '-',
+    tile('Marks per turn', (s.marks && s.marks.mark_rate_per_turn != null) ? (100 * s.marks.mark_rate_per_turn).toFixed(1) + '%' : 'n/a',
          s.marks && s.marks.turns_judged
            ? `${esc(s.marks.turns_with_a_mark)} of ${esc(s.marks.turns_judged)} turns; ${esc(s.marks.facts_marked)} of ${esc(s.marks.facts_checked)} facts`
            : 'no fact judgments yet'),
@@ -5612,7 +6086,7 @@ function renderJevHealth(d) {
     'judgment', 'judgments', {buckets: d.buckets || [], bucket: d.bucket || 'day'});
   const marksCell = r => {
     const m = r.marks || {};
-    if (!m.turns_judged) return '<td>-</td>';
+    if (!m.turns_judged) return '<td>n/a</td>';
     return `<td title="${esc(m.facts_marked)} of ${esc(m.facts_checked)} facts">${(100 * m.mark_rate_per_turn).toFixed(1)}% <span class="perf-sub">${esc(m.turns_with_a_mark)} of ${esc(m.turns_judged)}</span></td>`;
   };
   const jt = document.querySelector('#jev-judgments-table');
@@ -5620,7 +6094,7 @@ function renderJevHealth(d) {
     jt.querySelector('thead').innerHTML = '<tr><th>Judgment</th><th>Attempts</th><th>Reached Jev</th><th>Failed</th><th>Failure rate</th><th>Haiku decided</th><th>Jev p50</th><th>Jev p95</th><th>Marks per turn</th><th>Cost</th></tr>';
     jt.querySelector('tbody').innerHTML = (d.by_judgment || []).map(r =>
       `<tr><td title="${esc(r.judgment)}">${esc(JEV_JUDGMENTS[r.judgment] || r.judgment)}</td><td>${esc(r.attempts)}</td><td>${esc(r.asked)}</td><td>${esc(r.failed)}</td>`
-      + `<td>${r.failure_rate == null ? '-' : (100 * r.failure_rate).toFixed(1) + '%'}</td><td>${esc(r.fell_back)}</td>`
+      + `<td>${r.failure_rate == null ? 'n/a' : (100 * r.failure_rate).toFixed(1) + '%'}</td><td>${esc(r.fell_back)}</td>`
       + `<td>${fmtMs(r.jev_p50_ms)}</td><td>${fmtMs(r.jev_p95_ms)}</td>${marksCell(r)}<td>$${(r.cost_usd ?? 0).toFixed(4)}</td></tr>`
     ).join('') || '<tr><td colspan="10" class="perf-empty">Nothing recorded yet.</td></tr>';
   }
@@ -5629,10 +6103,10 @@ function renderJevHealth(d) {
     days.querySelector('thead').innerHTML = '<tr><th>Day (UTC)</th><th>Attempts</th><th>Reached Jev</th><th>Failed</th><th>Failure rate</th><th>Haiku decided</th><th>Skipped (breaker)</th><th>Jev p50</th><th>Jev p95</th><th>Marks per turn</th><th>Agreed</th></tr>';
     days.querySelector('tbody').innerHTML = (d.by_day || []).slice().reverse().map(r =>
       `<tr><td>${esc(r.date)}</td><td>${esc(r.attempts)}</td><td>${esc(r.asked)}</td><td>${esc(r.failed)}</td>`
-      + `<td>${r.failure_rate == null ? '-' : (100 * r.failure_rate).toFixed(1) + '%'}</td>`
+      + `<td>${r.failure_rate == null ? 'n/a' : (100 * r.failure_rate).toFixed(1) + '%'}</td>`
       + `<td>${esc(r.fell_back)}</td><td>${(r.outcomes || {}).breaker_open || 0}</td>`
       + `<td>${fmtMs(r.jev_p50_ms)}</td><td>${fmtMs(r.jev_p95_ms)}</td>${marksCell(r)}`
-      + `<td>${r.shadow_compared ? r.shadow_agreed + ' of ' + r.shadow_compared : '-'}</td></tr>`
+      + `<td>${r.shadow_compared ? r.shadow_agreed + ' of ' + r.shadow_compared : 'n/a'}</td></tr>`
     ).join('') || '<tr><td colspan="11" class="perf-empty">Nothing recorded yet.</td></tr>';
   }
   const fails = document.querySelector('#jev-failures-table');
@@ -5640,7 +6114,7 @@ function renderJevHealth(d) {
     fails.querySelector('thead').innerHTML = '<tr><th>When (UTC)</th><th>Judgment</th><th>Mode</th><th>Outcome</th><th>Error</th><th>Waited</th></tr>';
     fails.querySelector('tbody').innerHTML = (d.recent_failures || []).map(r =>
       `<tr><td>${esc((r.ts || '').slice(0, 19).replace('T', ' '))}</td><td>${esc(r.judgment)}</td><td>${esc(r.mode)}</td>`
-      + `<td>${esc(r.outcome)}</td><td>${esc(r.error_type || '-')}</td><td>${fmtMs(r.jev_ms)}</td></tr>`
+      + `<td>${esc(r.outcome)}</td><td>${esc(r.error_type || 'n/a')}</td><td>${fmtMs(r.jev_ms)}</td></tr>`
     ).join('') || '<tr><td colspan="6" class="perf-empty">No failures in this window.</td></tr>';
   }
 }
@@ -5663,7 +6137,7 @@ const _PERF_ICONS = {
 function _perfHeroCards(d) {
   const c = d.current || {}, p = d.previous || {}, b = d.buckets || [];
   const days = d.days;
-  const ms = v => (v == null ? '-' : fmtMs(Math.round(v)));
+  const ms = v => (v == null ? 'n/a' : fmtMs(Math.round(v)));
   // A previous window with no calls has no latency to compare against, so
   // its chip says so instead of inventing a change.
   const prevOk = p.n > 0;
@@ -5675,7 +6149,7 @@ function _perfHeroCards(d) {
      delta: delta(c.p50, p.p50, true), series: b.map(x => ({key: x.bucket, v: x.p50})), fmtv: x => 'median ' + ms(x)},
     {label: 'Slow tail (p95)', value: ms(c.p95), icon: 'tail', color: '#a78bfa',
      delta: delta(c.p95, p.p95, true), series: b.map(x => ({key: x.bucket, v: x.p95})), fmtv: x => 'p95 ' + ms(x)},
-    {label: 'Cost per call', value: c.cost_per_call == null ? '-' : '$' + c.cost_per_call.toFixed(4), icon: 'cost', color: '#fbbf24',
+    {label: 'Cost per call', value: c.cost_per_call == null ? 'n/a' : '$' + c.cost_per_call.toFixed(4), icon: 'cost', color: '#fbbf24',
      delta: delta(c.cost_per_call, p.cost_per_call, true), series: b.map(x => ({key: x.bucket, v: x.cost_per_call})), fmtv: x => '$' + x.toFixed(4) + ' a call'},
   ];
   return cards.map(k => `<div class="card ana-kpi">` +
@@ -5829,7 +6303,7 @@ function renderPerfKpis(d) {
   const c = d.current || {}, p = d.previous || {};
   const ms = v => fmtMs(v == null ? null : Math.round(v));
   const pctAbs = v => (v * 100).toFixed(1) + ' pts';
-  const tps = v => v == null ? '-' : v.toFixed(1);
+  const tps = v => v == null ? 'n/a' : v.toFixed(1);
   const hasTtft = !!d.ttft_recorded && c.ttft_p50 != null;
   const ttftValue = hasTtft
     ? `${ms(c.ttft_p50)}<span class="cov">· ${_latPct(c.ttft_coverage)} of calls</span>`
@@ -5891,14 +6365,14 @@ function _perfXAxis(labels, compact) {
 // time axis. Values lead, labels follow.
 function _perfBucketTip(b) {
   if (!b) return '';
-  const row = (k, v) => `<div><b>${v}</b> <span style="color:#8b949e">${k}</span></div>`;
+  const row = (k, v) => `<div><b>${v}</b> <span style="color:var(--text-dim)">${k}</span></div>`;
   const ttft = b.ttft_n
     ? row(`first token p50 / p95, ${_latPct(b.ttft_coverage)} coverage (${fmt(b.ttft_n)} of ${fmt(b.n)})`, `${fmtMs(b.ttft_p50)} / ${fmtMs(b.ttft_p95)}`) +
       row('generation p50 per call / streaming calls p50', `${fmtMs(b.generation_p50_ms)} / ${fmtMs(b.streaming_p50)}`) +
       row('generation tok/s (streaming calls)', _latTps(b.generation_tokens_per_second))
-    : '<div style="color:#8b949e">no streaming calls, so no first-token data</div>';
+    : '<div style="color:var(--text-dim)">no streaming calls, so no first-token data</div>';
   return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
-    `<div style="color:#8b949e;margin-bottom:2px">${esc(b.bucket)} UTC</div>` +
+    `<div style="color:var(--text-dim);margin-bottom:2px">${esc(b.bucket)} UTC</div>` +
     row('p50 / p95 / p99', `${fmtMs(b.p50)} / ${fmtMs(b.p95)} / ${fmtMs(b.p99)}`) +
     row(`ok, ${fmt(b.errors)} errors (${_latPct(b.error_rate)})`, fmt(b.n)) +
     ttft +
@@ -6052,10 +6526,10 @@ function renderPerfModelShare(d) {
 
 function _perfMiniTip(name, key, t, i) {
   return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
-    `<div style="color:#8b949e">${esc(name)}, ${esc(key)} UTC</div>` +
-    `<div><b>${fmtMs(t.p50 ? t.p50[i] : null)}</b> <span style="color:#8b949e">p50</span></div>` +
-    `<div><b>${fmtMs(t.p95 ? t.p95[i] : null)}</b> <span style="color:#8b949e">p95</span></div>` +
-    `<div><b>${fmt(t.n ? t.n[i] : null)}</b> <span style="color:#8b949e">calls</span></div>` +
+    `<div style="color:var(--text-dim)">${esc(name)}, ${esc(key)} UTC</div>` +
+    `<div><b>${fmtMs(t.p50 ? t.p50[i] : null)}</b> <span style="color:var(--text-dim)">p50</span></div>` +
+    `<div><b>${fmtMs(t.p95 ? t.p95[i] : null)}</b> <span style="color:var(--text-dim)">p95</span></div>` +
+    `<div><b>${fmt(t.n ? t.n[i] : null)}</b> <span style="color:var(--text-dim)">calls</span></div>` +
     '</div>';
 }
 
@@ -6296,7 +6770,7 @@ function renderTierCard(name, t) {
                  placeholder="${t.max_input_tokens === -1 ? 'unlimited' : ''}"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="-1" step="1000">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveProjectChatCap(${jsArg(name)})">Save</button>
         </div>
         <div id="pcc-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px"></div>
@@ -6308,7 +6782,7 @@ function renderTierCard(name, t) {
           <input type="number" id="src-hard-${name}" value="${esc(t.searches_per_month != null ? t.searches_per_month : 0)}"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveSearchCap(${jsArg(name)}, 'searches_per_month')">Save</button>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
@@ -6317,7 +6791,7 @@ function renderTierCard(name, t) {
                  placeholder="none"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveSearchCap(${jsArg(name)}, 'searches_soft_threshold')">Save</button>
         </div>
         <div id="src-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">0 = search disabled (Free)</div>
@@ -6330,7 +6804,7 @@ function renderTierCard(name, t) {
                  placeholder="uncapped"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveGenerationCap(${jsArg(name)})">Save</button>
         </div>
         <div id="gen-cap-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = uncapped; at cap the user is told in chat and answered inline</div>
@@ -6343,7 +6817,7 @@ function renderTierCard(name, t) {
                  placeholder="unlimited"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveRecallWindow(${jsArg(name)})">Save</button>
         </div>
         <div id="recall-window-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = unlimited. Independent of the memory mode cell (Entitlements matrix). Sent to CQ as metadata.max_age_days on every recall. Memory only since 2026-10-15: project chat has its own window below. Nudges read these dials, not tier names. Mirror to the repo after saving.</div>
@@ -6356,7 +6830,7 @@ function renderTierCard(name, t) {
                  placeholder="unlimited"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveProjectChatWindow(${jsArg(name)})">Save</button>
         </div>
         <div id="pc-window-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = unlimited. Drops project chat meeting blocks older than this; fills {recall_window_days} in this tier's own strings (shared strings read the upgrade target's). Mirror to the repo after saving.</div>
@@ -6369,7 +6843,7 @@ function renderTierCard(name, t) {
                  placeholder="no cap"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveShareCap(${jsArg(name)})">Save</button>
         </div>
         <div id="share-cap-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = no cap (real bundles run 0.3 to 37 MB; audio is ~14 MB per hour). Over the cap the client gets a 413 naming both numbers. Creations/day: ${esc(t.share_creations_per_day)}.</div>
@@ -6382,7 +6856,7 @@ function renderTierCard(name, t) {
                  placeholder="e.g. 1568"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="256" step="64">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveImageConfig(${jsArg(name)},'max_long_edge')">Save</button>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
@@ -6391,7 +6865,7 @@ function renderTierCard(name, t) {
                  placeholder="0.0-1.0"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" max="1" step="0.05">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveImageConfig(${jsArg(name)},'jpeg_quality')">Save</button>
         </div>
         <div id="img-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">GP dictates; SS honors on the chat and generation send path. Model reads to 1568px.</div>
@@ -6544,7 +7018,7 @@ async function loadSearchActivity(userId, days) {
   }
   const resetsAt = cur.resets_at
     ? new Date(cur.resets_at).toLocaleDateString([], {month:'short',day:'numeric',year:'numeric'})
-    : '—';
+    : 'n/a';
 
   document.getElementById('user-search-cards').innerHTML =
     card(
@@ -6566,10 +7040,10 @@ async function loadSearchActivity(userId, days) {
     const ts = new Date(r.timestamp);
     const timeStr = ts.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
     const dateStr = ts.toLocaleDateString([], {month:'short',day:'numeric'});
-    const modelShort = (r.model || '').split('/').pop() || r.model || '—';
+    const modelShort = (r.model || '').split('/').pop() || r.model || 'n/a';
     const meetingCell = r.meeting_id
       ? `<span class="mono" style="font-size:11px">${esc(r.meeting_id.slice(0, 8))}…</span>`
-      : '<span style="color:var(--text-dim)">—</span>';
+      : '<span style="color:var(--text-dim)">n/a</span>';
     // Anthropic's max_uses=5 — flag any row at the ceiling so the
     // operator can investigate whether the user is regularly maxing it.
     const countCell = r.searches_count >= 5
@@ -6604,8 +7078,8 @@ async function loadQueryLog(userId, offset) {
     const hasDetail = q.raw_request || q.raw_response;
     return `<tr style="cursor:${hasDetail ? 'pointer' : 'default'}" onclick="${hasDetail ? `showQueryDetail(${i})` : ''}">
       <td class="mono" style="font-size:11px">${dateStr} ${timeStr}</td>
-      <td><span class="badge ${q.call_type === 'summary' ? 'subscriber' : q.call_type === 'query' ? 'admin' : 'free'}">${esc(q.call_type || '—')}</span></td>
-      <td style="font-size:12px">${esc(q.prompt_mode || '—')}</td>
+      <td><span class="badge ${q.call_type === 'summary' ? 'subscriber' : q.call_type === 'query' ? 'admin' : 'free'}">${esc(q.call_type || 'n/a')}</span></td>
+      <td style="font-size:12px">${esc(q.prompt_mode || 'n/a')}</td>
       <td class="mono" style="font-size:11px">${esc((q.model || '').split('/').pop())}</td>
       <td>${fmt(q.input_tokens)}</td><td>${fmt(q.output_tokens)}</td>
       <td>${fmtCost(q.cost)}</td><td>${fmtMs(q.latency_ms)}</td>
@@ -6618,7 +7092,7 @@ async function loadQueryLog(userId, offset) {
   const pagEl = document.getElementById('query-log-pagination');
   const showing = Math.min(offset + data.limit, data.total);
   pagEl.innerHTML = `
-    <span style="color:var(--text-dim);font-size:13px">Showing ${offset + 1}–${showing} of ${esc(data.total)}</span>
+    <span style="color:var(--text-dim);font-size:13px">Showing ${offset + 1} to ${showing} of ${esc(data.total)}</span>
     ${offset > 0 ? `<button class="refresh-btn" onclick="loadQueryLog(${jsArg(userId)}, ${offset - 50})">← Prev</button>` : ''}
     ${offset + data.limit < data.total ? `<button class="refresh-btn" onclick="loadQueryLog(${jsArg(userId)}, ${offset + 50})">Next →</button>` : ''}
   `;
@@ -6665,7 +7139,7 @@ async function simulateTier(tierName, exhausted) {
   if (!currentUserId) { alert('No user found'); return; }
 
   const mode = exhausted ? 'exhausted allocation' : 'normal allocation';
-  const ok = confirm(`Simulate "${tierName}" tier (${mode}) for your account?\n\nYour real tier (${currentUserTier}) is preserved — this only affects what the iOS app sees.`);
+  const ok = confirm(`Simulate "${tierName}" tier (${mode}) for your account?\n\nYour real tier (${currentUserTier}) is preserved; this only affects what the iOS app sees.`);
   if (!ok) return;
 
   const resp = await fetch(`${BASE}/webhooks/admin/simulate-tier`, {
@@ -6804,7 +7278,7 @@ async function promptUpdateKey(provider, displayName) {
     if (data.persisted) {
       saved = `Saved to Secret Manager (${data.secret_name}). Survives restarts.`;
     } else {
-      saved = 'Active in memory only — will revert on container restart.';
+      saved = 'Active in memory only; it will revert on container restart.';
       if (data.detail) saved += `\n\nReason: ${data.detail}`;
     }
     alert(`Key updated for ${displayName} (${data.key_masked})\n\n${saved}`);
@@ -6850,9 +7324,9 @@ async function _loadEmail() {
   const evRows = events.events.map(e => `<tr>
     <td style="white-space:nowrap" title="${esc(e.received_at)}">${timeAgo(e.received_at)}</td>
     <td><span class="badge">${esc(e.event_type)}</span></td>
-    <td>${esc(e.recipient) || '<span style="color:var(--text-dim)">-</span>'}</td>
-    <td class="mono" style="font-size:11px">${esc(e.email_id) || '-'}</td>
-    <td>${esc(e.bounce_type) || '-'}</td>
+    <td>${esc(e.recipient) || '<span style="color:var(--text-dim)">n/a</span>'}</td>
+    <td class="mono" style="font-size:11px">${esc(e.email_id) || 'n/a'}</td>
+    <td>${esc(e.bounce_type) || 'n/a'}</td>
   </tr>`).join('');
   document.querySelector('#email-events-table tbody').innerHTML =
     evRows || '<tr><td colspan="5" style="text-align:center;color:var(--text-dim)">No events match current filters</td></tr>';
@@ -6864,7 +7338,7 @@ async function _loadEmail() {
       <td>${esc(s.recipient)}</td>
       <td><span class="badge ${cls}">${esc(s.reason)}</span></td>
       <td style="white-space:nowrap" title="${esc(s.suppressed_at)}">${timeAgo(s.suppressed_at)}</td>
-      <td class="mono" style="font-size:11px">${esc(s.source_event_id) || '-'}</td>
+      <td class="mono" style="font-size:11px">${esc(s.source_event_id) || 'n/a'}</td>
     </tr>`;
   }).join('');
   document.querySelector('#email-suppression-table tbody').innerHTML =
@@ -6893,9 +7367,9 @@ async function _loadErrors() {
     <td>${esc(e.provider)}</td>
     <td class="mono" style="font-size:11px">${esc(e.model)}</td>
     <td><span class="badge ${esc(e.status)}">${esc(e.status)}</span></td>
-    <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.error_message || '')}">${esc(e.error_message || '-')}</td>
+    <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.error_message || '')}">${esc(e.error_message || 'n/a')}</td>
     <td>${fmtMs(e.response_time_ms)}</td>
-    <td>${esc(e.call_type || '-')}</td>
+    <td>${esc(e.call_type || 'n/a')}</td>
   </tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--text-dim)">No errors</td></tr>';
 }
 
@@ -6939,7 +7413,7 @@ async function loadProjectChatCap(tierName) {
       headers: {'X-Admin-Key': adminKey}
     });
     if (!resp.ok) {
-      status.textContent = `No ${slug}.json yet — saving will create it.`;
+      status.textContent = `No ${slug}.json yet; saving will create it.`;
       status.style.color = 'var(--text-dim)';
       input.value = '';
       return;
@@ -7248,7 +7722,7 @@ async function _loadConfigs() {
       const drifted = baseVersion != null && lc.version !== baseVersion;
       const color = drifted ? 'var(--orange)' : 'var(--accent)';
       const title = drifted
-        ? `version ${lc.version} differs from base ${baseVersion} — locale drift`
+        ? `version ${lc.version} differs from base ${baseVersion}: locale drift`
         : '';
       return `<span onclick="event.stopPropagation();openConfig(${jsArg(lc.slug)})" title="${esc(title)}" style="cursor:pointer;display:inline-block;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:2px 8px;font-size:11px;color:${color};transition:border-color 0.2s" onmouseover="this.style.borderColor=${jsArg(color)}" onmouseout="this.style.borderColor='var(--border)'">${esc(lang.toUpperCase())} v${esc(lc.version)}${drifted ? ' ⚠' : ''}</span>`;
     }).join(' ');
@@ -7368,7 +7842,7 @@ async function openSyncFromBundle() {
       fetch(`${BASE}/webhooks/admin/config/${slug}`, {headers:{'X-Admin-Key':adminKey}}),
     ]);
     if (!b.ok) {
-      bodyEl.innerHTML = `<span style="color:var(--red)">No bundled file for slug "${esc(slug)}". Locale variants don't ship in the repo bundle by default — only the base file does.</span>`;
+      bodyEl.innerHTML = `<span style="color:var(--red)">No bundled file for slug "${esc(slug)}". Locale variants don't ship in the repo bundle by default; only the base file does.</span>`;
       return;
     }
     bundle = (await b.json()).data || {};
@@ -7445,7 +7919,7 @@ async function openSyncFromBundle() {
     </tbody>
   </table>
   <p style="font-size:11px;color:var(--text-dim);margin-top:10px">
-    Highlighted rows differ between bundle and persistent. Same-value rows are pre-disabled. Each row is a JSON pointer to a leaf — checking it copies only that leaf from bundle to persistent, preserving dashboard edits to sibling paths.
+    Highlighted rows differ between bundle and persistent. Same-value rows are pre-disabled. Each row is a JSON pointer to a leaf; checking it copies only that leaf from bundle to persistent, preserving dashboard edits to sibling paths.
   </p>`;
 }
 
@@ -7480,7 +7954,7 @@ async function applySyncFromBundle() {
     const synced = (data.changes || []).filter(c => c.status === 'synced').length;
     statusEl.textContent = synced > 0
       ? `Synced ${synced} key(s); persistent now at v${data.version}.`
-      : `No diffs — persistent already matched bundle.`;
+      : `No diffs: persistent already matched bundle.`;
     statusEl.style.color = 'var(--green)';
     // Refresh the editor + the config list
     await openConfig(slug);
@@ -7623,7 +8097,7 @@ async function showCampaignActivity(id) {
   const wrap = document.getElementById('campaign-activity-wrap');
   wrap.style.display = 'block';
   wrap.scrollIntoView({behavior: 'smooth', block: 'start'});
-  document.getElementById('campaign-activity-title').textContent = 'Funnel & activity — ' + id;
+  document.getElementById('campaign-activity-title').textContent = 'Funnel & activity: ' + id;
   const funnelEl = document.getElementById('campaign-funnel');
   const tableEl = document.getElementById('campaign-activity-table');
   funnelEl.innerHTML = '<span style="color:var(--text-dim)">Loading…</span>';
@@ -7645,8 +8119,8 @@ async function showCampaignActivity(id) {
     stat('Clicks', esc(rep.clicks ?? 0)) +
     stat('Dismisses', esc(rep.dismisses ?? 0)) +
     stat('Converts', esc(rep.converts ?? 0)) +
-    stat('CTR', rep.ctr==null ? '—' : (Math.round(rep.ctr*1000)/10)+'%') +
-    stat('Avg dwell', avgDwell==null ? '—' : avgDwell+'s') +
+    stat('CTR', rep.ctr==null ? 'n/a' : (Math.round(rep.ctr*1000)/10)+'%') +
+    stat('Avg dwell', avgDwell==null ? 'n/a' : avgDwell+'s') +
     stat('Devices', esc(rep.reach_devices ?? 0));
 
   if (!evs.length) {
@@ -7709,7 +8183,7 @@ async function showCampaignActivity(id) {
     chart: {type:'bar', height:240, toolbar:{show:false}},
     series: [{name:'Clicks', data: ckeys.map(k=>cta[k])}],
     plotOptions: {bar:{horizontal:true, borderRadius:4, distributed:true}},
-    colors: ['#3fb950','#58a6ff','#bc8cff','#d29922','#ff7b72'],
+    colors: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b'],  // reference order
     xaxis: {categories: ckeys, labels:{style:{colors:_telForeground}}},
     yaxis: {labels:{style:{colors:_telForeground}}},
     legend: {show:false},
@@ -7727,7 +8201,7 @@ function closeCampaignActivity() {
 function _txMid() { return document.getElementById('tx-meeting-id').value.trim(); }
 function _txRender(d) {
   document.getElementById('tx-raw').textContent = d.raw || '(empty)';
-  document.getElementById('tx-cleaned').textContent = d.cleaned || '(not cleaned yet — click “Clean now”)';
+  document.getElementById('tx-cleaned').textContent = d.cleaned || '(not cleaned yet: click “Clean now”)';
   document.getElementById('tx-raw-chars').textContent = d.raw_chars ? `(${d.raw_chars.toLocaleString()} chars)` : '';
   document.getElementById('tx-cleaned-chars').textContent = d.cleaned_chars
     ? `(${d.cleaned_chars.toLocaleString()} chars${d.cleaned_at ? ', ' + d.cleaned_at.slice(0,19).replace('T',' ') + ' UTC' : ''})` : '';
@@ -7833,12 +8307,12 @@ async function loadEntitlements(appId) {
 
   // Per-tier knobs
   const knobRow = (label, vals, fmt2) => `<tr><td>${label}</td>`
-    + d.tiers.map(t => `<td>${fmt2 ? fmt2(vals[t], t) : esc(vals[t] == null ? '—' : vals[t])}</td>`).join('') + '</tr>';
+    + d.tiers.map(t => `<td>${fmt2 ? fmt2(vals[t], t) : esc(vals[t] == null ? 'n/a' : vals[t])}</td>`).join('') + '</tr>';
   h += '<h4 style="margin:22px 0 8px">Per-tier knobs <span style="color:var(--text-dim);font-weight:400;font-size:12px">(config-shaped, outside the matrix)</span></h4>';
   h += '<div class="table-wrap"><table><thead><tr><th>Knob</th>'
     + d.tiers.map(t => `<th>${esc(t)}</th>`).join('') + '</tr></thead><tbody>';
   h += knobRow('Project Chat max input chars', k.project_chat_max_input_chars,
-    v => v == null ? '—' : (v === -1 ? 'uncapped' : Number(v).toLocaleString()));
+    v => v == null ? 'n/a' : (v === -1 ? 'uncapped' : Number(v).toLocaleString()));
   h += knobRow('Searches / month', Object.fromEntries(d.tiers.map(t => [t, k.search[t].searches_per_month])),
     v => v === 0 ? '<span style="color:var(--text-dim)">0 (disabled)</span>' : Number(v).toLocaleString());
   h += knobRow('Search soft threshold', Object.fromEntries(d.tiers.map(t => [t, k.search[t].searches_soft_threshold])));
@@ -7964,7 +8438,7 @@ async function loadTranscripts() {
   if (!r.ok) { st.textContent = r.status===404 ? 'No transcript for that meeting_id.' : `Error ${r.status}`; return; }
   const d = await r.json();
   _txRender(d);
-  st.textContent = d.cleaned ? 'Loaded — cleaned version present.' : 'Loaded — not cleaned yet. Click “Clean now”.';
+  st.textContent = d.cleaned ? 'Loaded: cleaned version present.' : 'Loaded: not cleaned yet. Click “Clean now”.';
 }
 async function cleanTranscript() {
   const id = _txMid();
@@ -8596,6 +9070,160 @@ function wireTabKeyboard() {
 }
 wireTabKeyboard();
 wireGridBalance();
+</script>
+<div class="cmdk-backdrop" id="cmdk" hidden onclick="if (event.target === this) closePalette()">
+  <div class="cmdk" role="dialog" aria-modal="true" aria-labelledby="cmdk-label">
+    <label id="cmdk-label" class="sr-only" for="cmdk-input">Command palette: jump to a tab, app, store or user, or run an action</label>
+    <input id="cmdk-input" type="text" role="combobox" aria-expanded="true" aria-controls="cmdk-list"
+      aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Jump to a tab, app, user, or action">
+    <ul id="cmdk-list" role="listbox" aria-label="Results"></ul>
+    <div id="cmdk-count" class="sr-only" role="status" aria-live="polite"></div>
+    <div class="cmdk-hint" aria-hidden="true">Up and down to move, Enter to run, Esc to close</div>
+  </div>
+</div>
+<script>
+// Command palette (2026-12-08). Cmd+K or Ctrl+K opens it from anywhere; it
+// is keyboard-only end to end: type to filter, arrows to move, Enter to run,
+// Esc to close and return focus where it was. The input is an ARIA combobox
+// over a listbox, the active option is named by aria-activedescendant, and
+// Tab stays inside the dialog. Nothing in it writes to the server: tabs,
+// filters, theme and refresh are all things the page already does on a
+// click. Users come from the Users tab's loaded rows; before that tab has
+// loaded, one item opens it.
+let _cmdkItems = [], _cmdkActive = 0, _cmdkReturn = null;
+
+// Pure: the commands for a query. `ctx` carries what the page knows
+// (tabs, apps, stores, users), so a test can drive it without a DOM.
+function _paletteItems(query, ctx) {
+  const q = (query || '').trim().toLowerCase();
+  const all = [];
+  (ctx.tabs || []).forEach(t => all.push({kind: 'Tab', label: t.label, run: {tab: t.id}}));
+  all.push({kind: 'App', label: 'All apps', run: {app: ''}});
+  (ctx.apps || []).filter(a => a.id !== 'unknown').forEach(a => all.push({kind: 'App', label: a.label || a.id, run: {app: a.id}}));
+  if ((ctx.stores || []).length > 1) {
+    all.push({kind: 'Store', label: 'All stores', run: {store: ''}});
+    ctx.stores.forEach(st => all.push({kind: 'Store', label: st.label || st.id, run: {store: st.id}}));
+  }
+  [['1', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days']]
+    .forEach(([v, l]) => all.push({kind: 'Period', label: l, run: {period: v}}));
+  all.push({kind: 'Action', label: 'Refresh', run: {action: 'refresh'}});
+  all.push({kind: 'Action', label: 'Switch theme (auto, light, dark)', run: {action: 'theme'}});
+  if (ctx.users) {
+    ctx.users.forEach(u => all.push({kind: 'User', label: u.email || u.id, run: {user: u.id, email: u.email || ''}}));
+  } else {
+    all.push({kind: 'User', label: 'Load users to search them', run: {tab: 'users'}});
+  }
+  if (!q) return all.filter(i => i.kind !== 'User' || !ctx.users).slice(0, 40);
+  const score = label => {
+    const l = label.toLowerCase();
+    if (l.startsWith(q)) return 0;
+    if (l.split(/[\s@._]+/).some(w => w.startsWith(q))) return 1;
+    if (l.includes(q)) return 2;
+    let i = 0;
+    for (const ch of l) if (ch === q[i]) i++;
+    return i === q.length ? 3 : -1;
+  };
+  return all.map((it, n) => ({it, n, s: score(`${it.label} ${it.kind}`)}))
+    .filter(x => x.s >= 0)
+    .sort((a, b) => a.s - b.s || a.n - b.n)
+    .slice(0, 40).map(x => x.it);
+}
+
+function _paletteCtx() {
+  const tabs = Array.from(document.querySelectorAll('.tabs .tab')).map(t => ({id: t.dataset.tab, label: t.textContent.trim()}));
+  const st = window._userTableState;
+  return {tabs, apps: _APPS, stores: _STORES, users: st && st.rows ? st.rows : null};
+}
+
+function _paintPalette() {
+  const list = document.getElementById('cmdk-list');
+  const input = document.getElementById('cmdk-input');
+  const count = document.getElementById('cmdk-count');
+  if (count) count.textContent = _cmdkItems.length ? `${_cmdkItems.length} ${_cmdkItems.length === 1 ? 'result' : 'results'}` : 'No results';
+  if (!_cmdkItems.length) {
+    list.innerHTML = '<li class="cmdk-empty" role="option" aria-disabled="true" aria-selected="false">Nothing matches.</li>';
+    input.removeAttribute('aria-activedescendant');
+    return;
+  }
+  list.innerHTML = _cmdkItems.map((it, i) =>
+    `<li id="cmdk-opt-${i}" role="option" aria-selected="${i === _cmdkActive}" onmousedown="event.preventDefault()" onclick="_runPalette(${i})"><span>${esc(it.label)}</span><span class="cmdk-kind">${esc(it.kind)}</span></li>`).join('');
+  input.setAttribute('aria-activedescendant', `cmdk-opt-${_cmdkActive}`);
+  const el = document.getElementById(`cmdk-opt-${_cmdkActive}`);
+  if (el && el.scrollIntoView) el.scrollIntoView({block: 'nearest'});
+}
+
+function openPalette() {
+  const box = document.getElementById('cmdk');
+  if (!box || !box.hidden) return;
+  _cmdkReturn = document.activeElement;
+  box.hidden = false;
+  const input = document.getElementById('cmdk-input');
+  input.value = '';
+  _cmdkItems = _paletteItems('', _paletteCtx());
+  _cmdkActive = 0;
+  _paintPalette();
+  input.focus();
+}
+
+function closePalette() {
+  const box = document.getElementById('cmdk');
+  if (!box || box.hidden) return;
+  box.hidden = true;
+  if (_cmdkReturn && _cmdkReturn.focus) _cmdkReturn.focus();
+}
+
+function _runPalette(i) {
+  const it = _cmdkItems[i];
+  if (!it) return;
+  closePalette();
+  const r = it.run;
+  if (r.tab) switchTab(r.tab);
+  else if (r.app !== undefined) {
+    document.querySelectorAll('.app-filter-cb').forEach(cb => { cb.checked = cb.value === r.app; });
+    const allBox = document.getElementById('app-filter-all');
+    if (allBox) allBox.checked = !r.app;
+    applyAppFilter();
+  } else if (r.store !== undefined) {
+    const sel = document.getElementById('store');
+    if (sel) { sel.value = r.store; applyStoreFilter(); }
+  } else if (r.period) {
+    const sel = document.getElementById('period');
+    if (sel) { sel.value = r.period; refresh(true); }
+  } else if (r.action === 'refresh') refresh();
+  else if (r.action === 'theme') cycleTheme();
+  else if (r.user) {
+    switchTab('users');
+    // Focus lands on the user's panel once it has loaded, not back on the
+    // element that opened the palette (qa-ux r5).
+    Promise.resolve(showUserDetail(r.user, r.email || 'User')).then(() => {
+      const t = document.getElementById('user-detail-title');
+      if (t) { t.tabIndex = -1; t.focus(); }
+    }).catch(() => {});
+  }
+}
+
+document.addEventListener('keydown', e => {
+  const box = document.getElementById('cmdk');
+  if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+    e.preventDefault();
+    box && box.hidden ? openPalette() : closePalette();
+    return;
+  }
+  if (!box || box.hidden) return;
+  const n = _cmdkItems.length;
+  if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+  else if (e.key === 'ArrowDown' && n) { e.preventDefault(); _cmdkActive = (_cmdkActive + 1) % n; _paintPalette(); }
+  else if (e.key === 'ArrowUp' && n) { e.preventDefault(); _cmdkActive = (_cmdkActive - 1 + n) % n; _paintPalette(); }
+  else if (e.key === 'Home' && n && e.target.id !== 'cmdk-input') { e.preventDefault(); _cmdkActive = 0; _paintPalette(); }
+  else if (e.key === 'End' && n && e.target.id !== 'cmdk-input') { e.preventDefault(); _cmdkActive = n - 1; _paintPalette(); }
+  else if (e.key === 'Enter') { e.preventDefault(); _runPalette(_cmdkActive); }
+  else if (e.key === 'Tab') { e.preventDefault(); document.getElementById('cmdk-input').focus(); }
+});
+document.getElementById('cmdk-input').addEventListener('input', e => {
+  _cmdkItems = _paletteItems(e.target.value, _paletteCtx());
+  _cmdkActive = 0;
+  _paintPalette();
+});
 </script>
 </body>
 </html>

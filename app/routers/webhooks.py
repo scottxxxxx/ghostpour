@@ -1362,7 +1362,7 @@ async def admin_apps(request: Request, x_admin_key: str = Header(...)):
     _verify_admin(request, x_admin_key)
     from app.routers.config import load_apps
 
-    from app.services.admin_stores import registry_stores, stores_for_app
+    from app.services.admin_stores import registry_stores
 
     reg = load_apps()
     from app.services import app_registry
@@ -6457,6 +6457,82 @@ async def subscriptions_events(
     stores = parse_store_filter(store)
     return {"events": await subs.recent_events(db, limit=limit, stores=stores),
             "store_filter": list(stores)}
+
+
+@router.get("/admin/portfolio")
+async def admin_portfolio(
+    request: Request,
+    db: aiosqlite.Connection = Depends(get_db),
+    x_admin_key: str = Header(...),
+    days: int = Query(default=30, ge=1, le=365),
+    app: str | None = Query(default=None),
+    store: str | None = Query(default=None),
+):
+    """Money in against AI cost, per app, for one window (2026-12-08).
+
+    Read-only and built from the tables the other cards already read; see
+    app/services/admin_portfolio.py for where each figure comes from and how
+    a product is attributed to an app."""
+    _verify_admin(request, x_admin_key)
+    from app.routers.config import load_apps
+    from app.services import unlocks as _unlocks
+    from app.services.admin_portfolio import attribute_products, portfolio
+    from app.services.admin_stores import parse_store_filter
+
+    reg = load_apps()
+    default_app = reg.get("default_app") or next(iter(reg.get("apps") or {}), "unknown")
+    tier_products: set[str] = set()
+    for t in request.app.state.tier_config.tiers.values():
+        tier_products.update(v for v in t.all_product_ids.values() if v)
+    product_apps = attribute_products(reg, default_app, tier_products, set(_unlocks.products()))
+    from app.services.admin_portfolio import store_matrix
+    from app.services.admin_stores import registry_stores
+    body = await portfolio(db, days=days, apps_filter=_apps_from_filter(app),
+                           stores=parse_store_filter(store), reg=reg,
+                           default_app=default_app, product_apps=product_apps)
+    # Additive (2026-12-08): apps by stores. Its columns ARE the stores, so
+    # the store filter does not narrow it; the app filter does.
+    body["matrix"] = await store_matrix(
+        db, days=days, apps_filter=_apps_from_filter(app), reg=reg, product_apps=product_apps,
+        store_ids=[s["id"] for s in registry_stores(reg) if s["apps"]], app_rows=body["apps"])
+    return body
+
+
+@router.get("/admin/digest")
+async def admin_digest(
+    request: Request,
+    db: aiosqlite.Connection = Depends(get_db),
+    x_admin_key: str = Header(...),
+    since: str | None = Query(default=None, max_length=40),
+    app: str | None = Query(default=None),
+):
+    """What changed since `since` (the reader's last visit), else in the
+    last 24 hours, against the window of the same length before it
+    (2026-12-08). Read-only; app/services/admin_digest.py says what each
+    sentence counts."""
+    _verify_admin(request, x_admin_key)
+    from app.routers.config import load_apps
+    from app.services import unlocks as _unlocks
+    from app.services.admin_digest import digest
+    from app.services.admin_portfolio import attribute_products
+
+    parsed = None
+    if since:
+        try:
+            parsed = datetime.fromisoformat(since.replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(status_code=422, detail="since must be an ISO 8601 time")
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+    reg = load_apps()
+    default_app = reg.get("default_app") or next(iter(reg.get("apps") or {}), "unknown")
+    tier_products: set[str] = set()
+    for t in request.app.state.tier_config.tiers.values():
+        tier_products.update(v for v in t.all_product_ids.values() if v)
+    product_apps = attribute_products(reg, default_app, tier_products, set(_unlocks.products()))
+    labels = {k: (v or {}).get("label") or k for k, v in (reg.get("apps") or {}).items()}
+    return await digest(db, now=datetime.now(timezone.utc), since=parsed,
+                        apps_filter=_apps_from_filter(app), product_apps=product_apps, labels=labels)
 
 
 @router.get("/admin/subscriptions/unlocks")
