@@ -1,9 +1,9 @@
 """One definition of "error" on every admin surface (2026-12-08).
 
-Second ruling (QA on #1313): a RESOLVED retry row (status ending `_retry`,
-envelope_retry and the N-400 guard retries) is the good second call of a
-turn the user got fine, so it is not an error; it is counted as `retried`.
-`*_retry_failed` is an error.
+Second ruling (QA on #1313): a row whose status ends `_retry` is not an
+error; it is counted as `retried` (calls that were retried). envelope_retry
+is the discarded FIRST call, logged before the retry whatever the retry did;
+a guard retry row is the resolved retry itself. `*_retry_failed` is an error.
 
 Overview counted only status='error'; the Errors tab and Performance counted
 every non-success row, including `client_disconnect` (a user who left a
