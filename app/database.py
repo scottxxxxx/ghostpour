@@ -1632,6 +1632,18 @@ MIGRATIONS = [
     # DOWNGRADE does not. NULL on rows from before this column: the ordering
     # query falls back to the type list for those.
     "ALTER TABLE apple_notification_log ADD COLUMN moves_plan INTEGER",
+    # Which store a purchase or subscription row came from (multi-store,
+    # 2026-12-08; app/services/stores). Every row written before this column
+    # existed is Apple's, because Apple was the only store, so the default is
+    # 'apple' and nothing has to be backfilled. Additive and idempotent: a
+    # re-run fails with "duplicate column name", which the sweep treats as
+    # already applied. Every writer names its columns, so none of them has to
+    # change for Apple rows to keep landing as 'apple'.
+    "ALTER TABLE subscription_events ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
+    "ALTER TABLE subscription_status ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
+    "ALTER TABLE purchases ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
+    "ALTER TABLE app_entitlements ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
+    "ALTER TABLE app_purchases ADD COLUMN store TEXT NOT NULL DEFAULT 'apple'",
 ]
 
 

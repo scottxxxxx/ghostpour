@@ -56,13 +56,10 @@ _BILLING_RETRY_TYPES = {"DID_FAIL_TO_RENEW"}
 
 
 def _build_product_to_tier(tier_config) -> dict[str, str]:
-    """Build a product_id → tier_name mapping from tier config."""
-    mapping = {}
-    for name, tier in tier_config.tiers.items():
-        for product_id in tier.all_product_ids.values():
-            if product_id:
-                mapping[product_id] = name
-    return mapping
+    """Build a product_id → tier_name mapping from tier config (the shared
+    implementation in stores.catalog, so every store maps tiers one way)."""
+    from app.services.stores.catalog import tier_product_map
+    return tier_product_map(tier_config)
 
 
 async def _get_user_by_apple_sub(db: aiosqlite.Connection, apple_sub: str) -> dict | None:

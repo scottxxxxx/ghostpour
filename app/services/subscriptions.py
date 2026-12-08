@@ -110,6 +110,7 @@ async def record_subscription_event(
     offer_type: int | None = None,
     offer_discount_type: str | None = None,
     auto_renew_status: int | None = None,
+    store: str = "apple",
 ) -> str:
     """Append one subscription event and keep the user-row caches in lockstep.
 
@@ -133,14 +134,16 @@ async def record_subscription_event(
              to_tier, product_id, original_transaction_id, transaction_id,
              expires_at, environment, source, price_usd, effective_at,
              recorded_at, raw, offer_id,
-             price_paid, currency, offer_type, offer_discount_type, auto_renew_status)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+             price_paid, currency, offer_type, offer_discount_type, auto_renew_status,
+             store)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             event_id, user_id, event_type, notification_type, subtype, from_tier,
             to_tier, product_id, original_transaction_id, transaction_id,
             expires_at, environment, source, price_usd, eff,
             _now_iso(), json.dumps(raw) if raw is not None else None, offer_id,
             price_paid, currency, offer_type, offer_discount_type, auto_renew_status,
+            store,
         ),
     )
     # Advance the caches when this event marks a paid state.
@@ -199,7 +202,7 @@ async def upsert_subscription_status(
     auto_renew_status: int | None = None, offer_type: int | None = None,
     offer_discount_type: str | None = None, price_paid: float | None = None,
     currency: str | None = None, expires_at: str | None = None,
-    transaction_id: str | None = None, commit: bool = True,
+    transaction_id: str | None = None, commit: bool = True, store: str = "apple",
 ) -> None:
     """One row per subscription. A None argument keeps the stored value
     (COALESCE), so a notification that carries no renewal info does not
@@ -217,8 +220,8 @@ async def upsert_subscription_status(
         """INSERT INTO subscription_status
              (original_transaction_id, user_id, product_id, tier, environment, status,
               auto_renew_status, offer_type, offer_discount_type, price_paid, currency,
-              expires_at, paid_ever, transaction_id, checked_at, source)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              expires_at, paid_ever, transaction_id, checked_at, source, store)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(original_transaction_id) DO UPDATE SET
              user_id=COALESCE(excluded.user_id, user_id),
              product_id=COALESCE(excluded.product_id, product_id),
@@ -236,10 +239,11 @@ async def upsert_subscription_status(
              paid_ever=MAX(paid_ever, excluded.paid_ever),
              transaction_id=COALESCE(excluded.transaction_id, transaction_id),
              checked_at=excluded.checked_at,
-             source=excluded.source""",
+             source=excluded.source,
+             store=excluded.store""",
         (original_transaction_id, user_id, product_id, tier, environment, status,
          auto_renew_status, offer_type, offer_discount_type, price_paid, currency,
-         expires_at, paid_now, transaction_id, _now_iso(), source),
+         expires_at, paid_now, transaction_id, _now_iso(), source, store),
     )
     if commit:
         await db.commit()

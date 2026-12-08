@@ -43,7 +43,7 @@ def _ms_to_iso(ms) -> str | None:
 
 async def record_notification(db: aiosqlite.Connection, *, app_id: str, bundle_id: str,
                               notification_type: str, transaction_info: dict,
-                              environment: str | None) -> str:
+                              environment: str | None, store: str = "apple") -> str:
     """Write one Apple notification into app_purchases. Returns the action
     taken: recorded | duplicate | revoked | none."""
     txn = transaction_info.get("transactionId")
@@ -56,8 +56,8 @@ async def record_notification(db: aiosqlite.Connection, *, app_id: str, bundle_i
             """INSERT OR IGNORE INTO app_purchases
                  (transaction_id, original_transaction_id, app_id, bundle_id, product_id,
                   app_account_token, purchased_at, price_milli, currency, storefront,
-                  environment, recorded_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                  environment, recorded_at, store)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (txn, transaction_info.get("originalTransactionId"), app_id, bundle_id,
              transaction_info.get("productId"),
              (transaction_info.get("appAccountToken") or "").lower() or None,
@@ -65,7 +65,7 @@ async def record_notification(db: aiosqlite.Connection, *, app_id: str, bundle_i
              transaction_info.get("price"), transaction_info.get("currency"),
              transaction_info.get("storefront"),
              transaction_info.get("environment") or environment,
-             datetime.now(timezone.utc).isoformat()))
+             datetime.now(timezone.utc).isoformat(), store))
         await db.commit()
         action = "recorded" if cur.rowcount else "duplicate"
         logger.info("app_purchase_%s app=%s txn=%s product=%s",
