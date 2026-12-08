@@ -3134,7 +3134,7 @@ function _renderHelpTour(d) {
       <div class="card dash-card span-all">
         <h4>Settings tour: where people leave</h4>
         ${cap('The last slide seen by people who closed the tour before the end, in slide order.')}
-        <div class="kpi-minor">${stat('Views', n(t.views))}${stat('Devices', n(t.distinct_devices))}${stat('Reached the end', `${esc(t.completion_rate || 0)}%`)}${stat('Median slides seen', t.median_slides_seen == null ? 'n/a' : t.median_slides_seen)}${stat('Narration on', `${esc(t.narration_on_rate || 0)}%`)}</div>
+        <div class="kpi-minor">${stat('Views', n(t.views))}${stat('Devices', n(t.distinct_devices))}${stat('Reached the end', `${esc(t.completion_rate || 0)}%`)}${stat('Median slides seen', t.median_slides_seen == null ? 'n/a' : esc(t.median_slides_seen))}${stat('Narration on', `${esc(t.narration_on_rate || 0)}%`)}</div>
         <div id="helptour-chart-dropoff"></div>
       </div>
       <div class="card dash-card">
@@ -3221,8 +3221,8 @@ function _renderCases(d) {
   const blocks = (d.apps || []).map(a => {
     const u = a.usage || {}, p = a.purchases || {}, t = a.to_purchase_inferred || {};
     const m = t.match_counts || {};
-    const rev = (p.revenue || []).map(r => `${r.total.toLocaleString()} ${r.currency}`).join(', ') || 'none';
-    const env = Object.entries(p.by_environment || {}).map(([k, v]) => `${k} ${v}`).join(', ');
+    const rev = (p.revenue || []).map(r => `${esc(r.total.toLocaleString())} ${esc(r.currency)}`).join(', ') || 'none';
+    const env = Object.entries(p.by_environment || {}).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(', ');
     const conv = u.cases ? `${Math.round(100 * (t.cases_with_matched_purchase || 0) / u.cases)}%` : 'n/a';
     return `
       <h4 style="margin:12px 0 8px">${esc(a.app_id)} <span style="font-weight:400;color:var(--text-dim);font-size:0.8em">last ${esc(d.days)}d</span></h4>
@@ -3819,7 +3819,7 @@ function renderUserRows() {
     return c ? `<span style="color:${esc(c[1])};font-size:0.85em">${esc(c[0])}</span>` : dimc;
   };
   const appCell = u => u.app_version
-    ? `${u.app_version}${u.app_build ? ` <span style=\"color:var(--text-dim);font-size:0.85em\">(${esc(u.app_build)})</span>` : ''}`
+    ? `${esc(u.app_version)}${u.app_build ? ` <span style=\"color:var(--text-dim);font-size:0.85em\">(${esc(u.app_build)})</span>` : ''}`
     : dimc;
   utbody.innerHTML = sorted.map(u => {
     // Anonymous device rows (never signed in): telemetry-only columns,
@@ -5575,15 +5575,15 @@ function renderJevHealth(d) {
   if (kp) kp.innerHTML = [
     tile('Attempts', (s.attempts ?? 0).toLocaleString(), `${(s.asked ?? 0).toLocaleString()} reached Jev`),
     tile('Failure rate', s.failure_rate == null ? '-' : (100 * s.failure_rate).toFixed(1) + '%',
-         `${s.failed ?? 0} errors or timeouts`, failBad ? 'bad' : 'good'),
-    tile('Haiku decided', pct(s.fell_back ?? 0, s.attempts), `${s.fell_back ?? 0} fallbacks`),
+         `${esc(s.failed ?? 0)} errors or timeouts`, failBad ? 'bad' : 'good'),
+    tile('Haiku decided', pct(s.fell_back ?? 0, s.attempts), `${esc(s.fell_back ?? 0)} fallbacks`),
     tile('Jev p50', fmtMs(s.jev_p50_ms), `p95 ${fmtMs(s.jev_p95_ms)}`),
-    tile('Haiku judge p50', fmtMs(h.p50_ms), `${h.calls ?? 0} calls, from the usage log`),
-    tile('Shadow agreement', pct(s.shadow_agreed ?? 0, s.shadow_compared), `${s.shadow_agreed ?? 0} of ${s.shadow_compared ?? 0} compared`),
+    tile('Haiku judge p50', fmtMs(h.p50_ms), `${esc(h.calls ?? 0)} calls, from the usage log`),
+    tile('Shadow agreement', pct(s.shadow_agreed ?? 0, s.shadow_compared), `${esc(s.shadow_agreed ?? 0)} of ${esc(s.shadow_compared ?? 0)} compared`),
     tile('Jev cost', '$' + (s.cost_usd ?? 0).toFixed(4), 'input tokens only, output is free'),
     tile('Marks per turn', (s.marks && s.marks.mark_rate_per_turn != null) ? (100 * s.marks.mark_rate_per_turn).toFixed(1) + '%' : '-',
          s.marks && s.marks.turns_judged
-           ? `${s.marks.turns_with_a_mark} of ${s.marks.turns_judged} turns; ${s.marks.facts_marked} of ${s.marks.facts_checked} facts`
+           ? `${esc(s.marks.turns_with_a_mark)} of ${esc(s.marks.turns_judged)} turns; ${esc(s.marks.facts_marked)} of ${esc(s.marks.facts_checked)} facts`
            : 'no fact judgments yet'),
   ].join('');
   // An empty window folds the card to its status line and one sentence;
@@ -6645,12 +6645,12 @@ function showQueryDetail(index) {
     `${q.call_type || 'query'} · ${q.prompt_mode || ''} · ${ts.toLocaleString()}`;
 
   document.getElementById('query-detail-meta').innerHTML =
-    card('Model', q.model || '—', '') +
+    card('Model', esc(q.model || 'n/a'), '') +
     card('Input', fmt(q.input_tokens), '') +
     card('Output', fmt(q.output_tokens), '') +
     card('Cost', fmtCost(q.cost), '') +
     card('Latency', fmtMs(q.latency_ms), '') +
-    card('Status', q.status, q.status === 'success' ? 'green' : 'red');
+    card('Status', esc(q.status), q.status === 'success' ? 'green' : 'red');
 
   document.getElementById('query-detail-request').textContent =
     q.raw_request || '(not stored: removed after 30 days, or made before requests were recorded)';
@@ -7638,13 +7638,13 @@ async function showCampaignActivity(id) {
   const avgDwell = dwells.length ? Math.round(dwells.reduce((a,b)=>a+b,0)/dwells.length/100)/10 : null;
   const stat = (label,val) => `<div style="min-width:74px"><div style="font-size:22px;font-weight:700;color:var(--text)">${val}</div><div style="font-size:11px;color:var(--text-dim)">${label}</div></div>`;
   funnelEl.innerHTML =
-    stat('Impressions', rep.impressions ?? 0) +
-    stat('Clicks', rep.clicks ?? 0) +
-    stat('Dismisses', rep.dismisses ?? 0) +
-    stat('Converts', rep.converts ?? 0) +
+    stat('Impressions', esc(rep.impressions ?? 0)) +
+    stat('Clicks', esc(rep.clicks ?? 0)) +
+    stat('Dismisses', esc(rep.dismisses ?? 0)) +
+    stat('Converts', esc(rep.converts ?? 0)) +
     stat('CTR', rep.ctr==null ? '—' : (Math.round(rep.ctr*1000)/10)+'%') +
     stat('Avg dwell', avgDwell==null ? '—' : avgDwell+'s') +
-    stat('Devices', rep.reach_devices ?? 0);
+    stat('Devices', esc(rep.reach_devices ?? 0));
 
   if (!evs.length) {
     tableEl.innerHTML = '<div style="color:var(--text-dim);font-size:12px">No interactions recorded yet.</div>';
