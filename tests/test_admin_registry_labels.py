@@ -124,3 +124,22 @@ def test_live_log_path_gets_its_own_line_on_a_phone():
     assert re.search(r"\.ll-path\s*\{[^}]*flex-basis:\s*100%", phone.group(1)), \
         "under 600 px the path must take a full line or it gets zero width"
     assert re.search(r"\.ll-path\s*\{[^}]*min-width:\s*0", src)
+
+
+def test_a_hidden_map_never_gets_a_transform_from_a_zero_size():
+    """QA round 3: the library's own resize handler reached the
+    _applyTransform override for maps in hidden tabs and drew scale(NaN)."""
+    from tests.test_admin_load_path import _extract, _node
+    out = _node(_extract("_heatPanRange") + _extract("_freeHeatPan") + r"""
+    const calls = [];
+    const mk = (w, h, off) => ({_width: w, _height: h, container: {offsetWidth: off}, scale: 2, _baseScale: 1,
+      _defaultWidth: 100, _defaultHeight: 50, transX: 0, transY: 0,
+      canvas: {applyTransformParams: (...a) => calls.push(a)}, _repositionLabels() {},
+      _applyTransform() { calls.push('strict'); }});
+    const hidden = mk(0, 0, 0), visible = mk(400, 200, 400);
+    _freeHeatPan(hidden); _freeHeatPan(visible);
+    hidden._applyTransform(); const afterHidden = calls.length;
+    visible._applyTransform();
+    console.log(JSON.stringify({afterHidden, after: calls.length}));
+    """)
+    assert out == {"afterHidden": 0, "after": 1}
