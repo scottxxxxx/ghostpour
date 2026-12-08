@@ -37,7 +37,14 @@ from __future__ import annotations
 
 # The app whose subject stays unnamespaced, forever. Not a default so much
 # as a historical fact: it wrote every subject that exists.
-_UNNAMESPACED_APP = "shouldersurf"
+# Read from apps.yml (`legacy_unnamespaced: true`); app_registry falls back to
+# shouldersurf when apps.yml cannot be read, so the answer never moves.
+def _unnamespaced_app() -> str:
+    from app.services.app_registry import legacy_unnamespaced_app_id
+    return legacy_unnamespaced_app_id()
+
+
+_UNNAMESPACED_APP = _unnamespaced_app()
 
 
 def subject_for(app_id: str | None, user_id: str) -> str:
