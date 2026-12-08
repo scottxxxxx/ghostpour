@@ -245,11 +245,16 @@ def _expected(today: datetime) -> dict:
         "users": {"total": 4, "active": 4, "by_tier": {"automation": 1, "pro": 3},
                   "people": 4, "anonymous": {"accounts": 0, "people": 0, "with_plan": 0}},
         "today": {"requests": 9, "tokens": 2775, "cost_usd": 0.036},
-        "usage": {"period_days": 7, "total_requests": 60, "successful": 52, "errors": 6,
+        # errors moved 6 -> 8 on 2026-12-08 (and day 6 and day 2 from 1 to 2
+        # in daily_usage): the shared error definition counts the 2
+        # rate_limited rows (i = 276 and 92) too (status NOT IN ('success',
+        # 'client_disconnect')). abandoned and error_rate are additive.
+        "usage": {"period_days": 7, "total_requests": 60, "successful": 52, "errors": 8,
                   "rate_limited": 2, "total_input_tokens": 14270,
                   "total_output_tokens": 3467, "total_tokens": 17737,
                   "total_cost_usd": 0.238, "avg_latency_ms": 520,
-                  "max_latency_ms": 991, "min_latency_ms": 100},
+                  "max_latency_ms": 991, "min_latency_ms": 100,
+                  "abandoned": 0, "retried": 0, "error_rate": 0.1333},
         "by_model": [
             {"provider": "anthropic", "model": "claude-haiku-4-5", "requests": 26,
              "input_tokens": 6000, "output_tokens": 1521, "cost_usd": 0.108,
@@ -297,12 +302,12 @@ def _expected(today: datetime) -> dict:
         # excluded account (30 days and 5 users share a factor), so the
         # exclusion subquery is what keeps it out.
         "daily_usage": [
-            {"day": day(6), "requests": 10, "cost": 0.041, "errors": 1, "users": 1},
-            {"day": day(5), "requests": 10, "cost": 0.038, "errors": 1, "users": 1},
-            {"day": day(3), "requests": 10, "cost": 0.039, "errors": 1, "users": 1},
-            {"day": day(2), "requests": 10, "cost": 0.043, "errors": 1, "users": 1},
-            {"day": day(1), "requests": 10, "cost": 0.04, "errors": 1, "users": 1},
-            {"day": day(0), "requests": 10, "cost": 0.037, "errors": 1, "users": 1},
+            {"day": day(6), "requests": 10, "cost": 0.041, "errors": 2, "abandoned": 0, "retried": 0, "users": 1},
+            {"day": day(5), "requests": 10, "cost": 0.038, "errors": 1, "abandoned": 0, "retried": 0, "users": 1},
+            {"day": day(3), "requests": 10, "cost": 0.039, "errors": 1, "abandoned": 0, "retried": 0, "users": 1},
+            {"day": day(2), "requests": 10, "cost": 0.043, "errors": 2, "abandoned": 0, "retried": 0, "users": 1},
+            {"day": day(1), "requests": 10, "cost": 0.04, "errors": 1, "abandoned": 0, "retried": 0, "users": 1},
+            {"day": day(0), "requests": 10, "cost": 0.037, "errors": 1, "abandoned": 0, "retried": 0, "users": 1},
         ],
         # Added 2026-11-07 for the Overview KPI cards, worked by hand from
         # the seed: a day's rows all belong to user (day % 5), so each day
