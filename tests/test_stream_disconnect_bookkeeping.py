@@ -356,3 +356,43 @@ def test_a_resend_while_the_answer_is_being_recorded_is_told_in_progress(
 
     assert len(calls) == 1, f"a resend inside the bookkeeping window ran the provider again ({len(calls)} calls)"
     assert b"turn_in_progress" in body2, body2[:300]
+
+
+def test_a_replayed_stream_carries_the_done_events_extras(client, free_user, mock_provider):
+    """A replayed turn must still show the action chip and the language the
+    live done event carried: the stored body gets the done event's extras
+    under the JSON path's key names, and never the raw request/response."""
+    client.app.state.remote_configs.setdefault("client-config", {})[
+        "native_actions"] = {"enabled": True, "kinds": ["reminders"]}
+    canned = mock_provider.canned_response
+    answer_text = "Here are your action items:\n1. Review HubSpot pipeline"
+    answer = canned.model_copy(update={"text": answer_text,
+                                       "raw_request_json": '{"secret": "prompt"}',
+                                       "raw_response_json": '{"secret": "reply"}'})
+    mock_provider.side_effect = [canned.model_copy(update={"text": json.dumps(
+        {"items": [{"title": "Review HubSpot pipeline", "due": None, "owner": None}]})})]
+    calls = []
+
+    async def fake_stream(_body):
+        calls.append(1)
+        yield {"type": "text", "text": answer_text, "done": False}
+        yield {"type": "text", "text": "", "done": True, "response": answer}
+
+    payload = {"provider": "anthropic", "model": _MODEL, "system_prompt": "s",
+               "user_content": "What are my action items?", "stream": True,
+               "turn_id": "turn-extras-1",
+               "metadata": {"prompt_mode": "PostMeetingChat", "call_type": "query"}}
+    with patch("app.services.provider_router.ProviderRouter.route_stream",
+               side_effect=lambda b: fake_stream(b)):
+        r1 = client.post("/v1/chat", headers=free_user["headers"], json=payload)
+        r2 = client.post("/v1/chat", headers=free_user["headers"], json=payload)
+
+    done = [json.loads(line[len("data: "):]) for line in r1.text.split("\n")
+            if line.startswith("data: ") and '"done"' in line][-1]
+    assert done.get("native_action"), done
+    replay = r2.json()
+    assert len(calls) == 1 and replay["replayed"] is True
+    assert replay["text"] == answer_text
+    assert replay.get("native_action") == done["native_action"], replay
+    assert "output_language" in done and replay.get("output_language") == done["output_language"]
+    assert "raw_request_json" not in replay and "raw_response_json" not in replay
