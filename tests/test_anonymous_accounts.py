@@ -541,13 +541,46 @@ def test_a_replay_with_no_transaction_id_never_replaces_the_apple_accounts_plan(
                   (apple_id,))
 
 
-def test_past_the_window_a_no_id_receipt_is_the_owners_own_change(client, tmp_db_path, monkeypatch):
-    """The limit, stated as a test: with no id, an old merge cannot be told
-    from the owner switching plans in a test build, so it applies."""
-    from app.routers import chat
+def test_the_same_replay_at_a_launch_days_later_is_still_kept(client, tmp_db_path, monkeypatch):
+    """The app posts every current entitlement at each launch, so the replay
+    is not a one-off after sign-in and no window after the merge covers it."""
     apple_id, hdr = _pro_account_merged_from_a_no_id_plus(client, tmp_db_path, "sub-replay-late")
-    old = (datetime.now(timezone.utc) - timedelta(seconds=chat.CONFLICT_REPLAY_WINDOW_S + 60)).isoformat()
+    old = (datetime.now(timezone.utc) - timedelta(days=9)).isoformat()
     _exec(tmp_db_path, "UPDATE anonymous_merges SET merged_at=? WHERE into_user_id=?", (old, apple_id))
+    _reject_signature(monkeypatch)
+    r = _restore(client, hdr, signed=True)
+    assert r.status_code == 200, r.text
+    assert r.json()["kept_existing_plan"] is True and r.json()["new_tier"] == "pro"
+    assert _row(tmp_db_path, apple_id)["tier"] == "pro"
+
+
+def _pro_apple(client, db_path, sub, tier="pro"):
+    apple = _apple_signin(client, sub).json()
+    _exec(db_path, "UPDATE users SET tier=? WHERE id=?", (tier, apple["user"]["id"]))
+    return apple["user"]["id"], {**SS, "Authorization": f"Bearer {apple['access_token']}"}
+
+
+def test_an_unverified_receipt_never_lowers_a_paid_plan_merge_or_not(client, tmp_db_path, monkeypatch):
+    apple_id, hdr = _pro_apple(client, tmp_db_path, "sub-noid-plain")
+    _reject_signature(monkeypatch)
+    r = _restore(client, hdr, signed=True)
+    assert r.status_code == 200, r.text
+    assert r.json()["kept_existing_plan"] is True
+    assert _row(tmp_db_path, apple_id)["tier"] == "pro"
+
+
+def test_an_unsigned_claim_for_a_lower_plan_is_kept_out_too(client, tmp_db_path):
+    apple_id, hdr = _pro_apple(client, tmp_db_path, "sub-unsigned-lower")
+    r = _restore(client, hdr, signed=False)
+    assert r.status_code == 200, r.text
+    assert r.json()["kept_existing_plan"] is True
+    assert _row(tmp_db_path, apple_id)["tier"] == "pro"
+
+
+def test_an_unverified_receipt_still_moves_a_free_account_up(client, tmp_db_path, monkeypatch):
+    """The rule is about lowering only. Receipt enforcement is off, so an
+    unverified purchase still grants, as before."""
+    apple_id, hdr = _pro_apple(client, tmp_db_path, "sub-noid-up", tier="free")
     _reject_signature(monkeypatch)
     r = _restore(client, hdr, signed=True)
     assert r.status_code == 200, r.text
@@ -555,12 +588,10 @@ def test_past_the_window_a_no_id_receipt_is_the_owners_own_change(client, tmp_db
     assert _row(tmp_db_path, apple_id)["tier"] == "plus"
 
 
-def test_a_no_id_receipt_with_no_conflict_merge_still_applies(client, tmp_db_path, monkeypatch):
-    apple = _apple_signin(client, "sub-noid-plain").json()
-    apple_id = apple["user"]["id"]
-    _exec(tmp_db_path, "UPDATE users SET tier='pro' WHERE id=?", (apple_id,))
-    _reject_signature(monkeypatch)
-    r = _restore(client, {**SS, "Authorization": f"Bearer {apple['access_token']}"}, signed=True)
+def test_a_signed_receipt_for_a_lower_plan_still_lowers_it(client, tmp_db_path, monkeypatch):
+    apple_id, hdr = _pro_apple(client, tmp_db_path, "sub-signed-lower")
+    _sign(monkeypatch)
+    r = _restore(client, hdr, signed=True)
     assert r.status_code == 200, r.text
     assert r.json().get("kept_existing_plan") is not True
     assert _row(tmp_db_path, apple_id)["tier"] == "plus"
