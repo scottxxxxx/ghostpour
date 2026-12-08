@@ -405,10 +405,32 @@ def classify_status(row: dict) -> str:
 
 
 def _store_net_factor(store: str) -> float | None:
-    """What a store keeps of a sale, as the share GP receives. Apple's is the
-    long-standing APPLE_NET_FACTOR; another store's is unknown until Scott
-    sets it, and an unknown factor is None, never a guess."""
-    return APPLE_NET_FACTOR if store == "apple" else None
+    """What GP receives of a sale in this store, from the registry
+    (`stores.<store>.net_factor` in apps.yml, Apple falling back to 0.85).
+    None when nobody has set a store's rate: that store's net is left out,
+    never guessed."""
+    from app.services.app_registry import store_net_factor
+    return store_net_factor(store)
+
+
+def _headline_net(by_store: dict) -> tuple[float, list[str]]:
+    """Net MRR as the sum of each store's gross times that store's own
+    factor (QA follow-up on #1312: one Apple factor over every row goes
+    wrong the moment another store writes subscription_status). A store
+    with paying gross and no known factor is left out of the sum and named
+    in the returned list."""
+    gross: dict[str, float] = {}
+    for (store, _app), row in by_store.items():
+        gross[store] = gross.get(store, 0.0) + row["mrr_recognized_usd"]
+    net, unknown = 0.0, []
+    for store, g in gross.items():
+        factor = _store_net_factor(store)
+        if factor is None:
+            if g > 0:
+                unknown.append(store)
+            continue
+        net += g * factor
+    return round(net, 2), sorted(unknown)
 
 
 def _blank_store_row(store: str, app_id: str | None) -> dict:
@@ -565,10 +587,15 @@ async def subscription_truth(db: aiosqlite.Connection, stores: tuple[str, ...] =
         async for r in cur:
             received[r["currency"] or "?"] = round(r["total"] or 0.0, 2)
     last = await (await db.execute("SELECT MAX(checked_at) AS t FROM subscription_status")).fetchone()
+    net_mrr, net_unknown = _headline_net(by_store)
     return {
         "paying_now": counts.get("paying", 0) + counts.get("paying_cancelled", 0),
         "mrr_recognized_usd": round(mrr, 2),
-        "mrr_recognized_net_usd": round(mrr * APPLE_NET_FACTOR, 2),
+        "mrr_recognized_net_usd": net_mrr,
+        # Additive: stores whose paying gross is in mrr_recognized_usd but
+        # not in the net, because their commission is not configured. Empty
+        # means the net covers all of the gross.
+        "mrr_net_excludes_stores": net_unknown,
         "trialing_auto_renew_on": counts.get("trialing", 0),
         "trialing_cancelled": counts.get("trial_cancelled", 0),
         "on_offer": counts.get("on_offer", 0) + counts.get("offer_cancelled", 0),

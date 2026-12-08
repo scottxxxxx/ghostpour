@@ -118,3 +118,38 @@ def test_app_plans_are_counted_by_store(client, tmp_db_path):
     assert rows[("google_play", "techrehearsal")]["total"] == 2
     assert rows[("amazon", None)] == {"store": "amazon", "app_id": None,
                                       "active_production": 0, "total": 0}
+
+
+def test_headline_net_sums_each_store_at_its_own_factor(client, tmp_db_path, monkeypatch):
+    """QA follow-up on #1312: net MRR is per-store gross times that store's
+    factor, not Apple's factor over everything."""
+    from app.services import app_registry
+    monkeypatch.setattr(app_registry, "store_net_factor",
+                        lambda s: {"apple": 0.85, "google_play": 0.70}.get(s))
+
+    async def setup(db):
+        await _status(db, "a1", tier="plus")                          # 9.99 apple
+        await _status(db, "g1", tier="pro", price=14.99, store="google_play", app_id="n400")
+    t = _truth(tmp_db_path, setup)
+    assert t["mrr_recognized_usd"] == 24.98
+    assert t["mrr_recognized_net_usd"] == round(9.99 * 0.85 + 14.99 * 0.70, 2)
+    assert t["mrr_net_excludes_stores"] == []
+
+
+def test_a_store_with_no_factor_is_left_out_of_net_and_named(client, tmp_db_path):
+    async def setup(db):
+        await _status(db, "a1", tier="plus")
+        await _status(db, "z1", tier="pro", price=14.99, store="amazon", app_id="n400")
+    t = _truth(tmp_db_path, setup)
+    assert t["mrr_recognized_usd"] == 24.98                           # gross counts it
+    assert t["mrr_recognized_net_usd"] == round(9.99 * subs.APPLE_NET_FACTOR, 2)
+    assert t["mrr_net_excludes_stores"] == ["amazon"]
+
+
+def test_apple_only_net_is_unchanged(client, tmp_db_path):
+    async def setup(db):
+        await _status(db, "1", tier="plus")
+        await _status(db, "2", tier="pro", price=14.99, app_id="techrehearsal")
+    t = _truth(tmp_db_path, setup)
+    assert t["mrr_recognized_net_usd"] == round(24.98 * subs.APPLE_NET_FACTOR, 2)
+    assert t["mrr_net_excludes_stores"] == []
