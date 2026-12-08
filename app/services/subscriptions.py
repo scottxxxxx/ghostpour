@@ -178,6 +178,16 @@ async def record_subscription_event(
 # What Apple actually said (2026-09-10)
 # ---------------------------------------------------------------------------
 
+def is_signed_trial(offer_type, offer_discount_type, price_paid) -> bool:
+    """THE trial rule for what Apple signed (one copy, for verify-receipt
+    and sync-subscription alike): an introductory offer (offerType 1) whose
+    discount is FREE_TRIAL, or whose charge is 0. A price-0 intro offer with
+    no discount type is still a trial (qa-backend on #1288): nothing charged
+    cannot be a paid period."""
+    return offer_type == 1 and (
+        (offer_discount_type or "").upper() == "FREE_TRIAL" or price_paid == 0)
+
+
 def money_fields_from_apple(transaction_info: dict | None,
                             renewal_info: dict | None = None) -> dict:
     """The five truth fields, read off Apple's decoded transaction and
