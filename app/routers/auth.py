@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import sqlite3
 import uuid
@@ -89,7 +90,9 @@ async def apple_auth(
     jwt_service = request.app.state.jwt_service
 
     try:
-        claims = apple_verifier.verify_identity_token(body.identity_token)
+        # Off the event loop: a key fetch must never stall GP (QA r5).
+        claims = await asyncio.to_thread(
+            apple_verifier.verify_identity_token, body.identity_token)
     except Exception as e:
         raise HTTPException(status_code=401, detail=f"Invalid Apple token: {e}")
 
