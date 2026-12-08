@@ -700,6 +700,24 @@ async def verify_receipt(
             trial=app_entitlements.is_trial(identity.money),
             environment=identity.environment, transaction_id=identity.transaction_id,
             source="verify_receipt")
+        # The charge, into the per-app ledger the revenue reads use (qa-ux,
+        # 2026-12-08). Same row Apple's notification writes, so whichever
+        # arrives first records it and the other is a duplicate.
+        try:
+            from app.services import app_purchases as _plan_ledger
+            _pp = identity.money.get("price_paid")
+            await _plan_ledger.record_plan_charge(
+                db, app_id=_plan_app, bundle_id=None,
+                transaction_id=identity.transaction_id,
+                original_transaction_id=identity.original_transaction_id,
+                product_id=identity.product_id,
+                price_milli=(int(round(_pp * 1000)) if _pp is not None else None),
+                currency=identity.money.get("currency"),
+                purchased_at=identity.purchased_at,
+                purchased_at_signed=identity.verified and bool(identity.purchased_at),
+                environment=identity.environment, app_account_token=None)
+        except Exception as e:
+            logger.warning("verify-receipt: plan charge record failed (app=%s): %s", _plan_app, e)
         _ent_plan = await app_entitlements.plan_for(db, user, _plan_app)
         logger.info("verify-receipt: %s plan user=%s product=%s plan=%s expires=%s env=%s",
                     _plan_app, user.id[:8], identity.product_id, _ent_plan,
