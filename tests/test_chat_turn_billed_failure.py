@@ -233,3 +233,22 @@ def test_recoverable_provider_failures_stay_retryable(
     monkeypatch.setattr(mock_provider, "side_effect", _refused(status, message), raising=False)
     resp = client.post("/v1/chat", json=_turn(str(uuid.uuid4())), headers=_h(free_user))
     assert resp.json()["detail"].get("retryable") is True, (status, resp.json())
+
+
+def test_a_gemini_bad_key_400_stays_retryable(
+    client, free_user, mock_provider, monkeypatch
+):
+    """QA on #1303: Gemini reports a bad API key as 400 INVALID_ARGUMENT.
+    That is our key outage, not a refused request, so it must not tell the
+    client to stop retrying. Refusal classification is Anthropic's only."""
+    from fastapi import HTTPException
+
+    async def _boom(*a, **kw):
+        raise HTTPException(status_code=502, detail={
+            "code": "provider_error",
+            "message": "google: API key not valid. Please pass a valid API key.",
+            "details": {"status_code": 400}})
+
+    monkeypatch.setattr(mock_provider, "side_effect", _boom, raising=False)
+    resp = client.post("/v1/chat", json=_turn(str(uuid.uuid4())), headers=_h(free_user))
+    assert resp.json()["detail"].get("retryable") is True, resp.json()
