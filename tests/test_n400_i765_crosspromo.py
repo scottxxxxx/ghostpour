@@ -215,4 +215,8 @@ def test_the_campaign_dashboard_offers_both_new_apps():
     select = re.search(r'<select id="cf-app">(.*?)</select>', html, flags=re.S).group(1)
     assert '<option value="n400">N-400 Helper</option>' in select
     assert '<option value="i765">Forms Helper: Immigration</option>' in select
-    assert "CAMPAIGN_APPS = ['shouldersurf', 'techrehearsal', 'n400', 'i765']" in html
+    # The campaign form's app list now comes from the app registry (/admin/apps)
+    # so a new app needs no dashboard edit; the static options above are the
+    # fallback before the registry loads. A hardcoded list must not come back.
+    assert "_fillCampaignAppSelect" in html
+    assert "CAMPAIGN_APPS = [" not in html

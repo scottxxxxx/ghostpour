@@ -208,6 +208,10 @@ class TransactionIdentity:
     # nothing was signed or the product has no expiry (2026-11-30, for an
     # app's own plan in app_entitlements).
     expires_at: str | None = None
+    # Apple's purchaseDate off the signed payload, ISO-8601, or None when
+    # nothing was signed (QA on #1319: a plan charge is dated by this, never
+    # by when the client happened to call).
+    purchased_at: str | None = None
 
     @property
     def is_xcode(self) -> bool:
@@ -311,11 +315,11 @@ def verify_storekit_test_transaction(jws: str, bundle_ids: set[str],
     return payload
 
 
-def _expires_iso(payload: dict) -> str | None:
-    """Apple's expiresDate (milliseconds) as ISO-8601 UTC, or None."""
+def _expires_iso(payload: dict, key: str = "expiresDate") -> str | None:
+    """Apple's expiresDate (or another millisecond date) as ISO-8601 UTC, or None."""
     from datetime import datetime, timezone
     try:
-        ms = int(payload.get("expiresDate"))
+        ms = int(payload.get(key))
     except (TypeError, ValueError):
         return None
     return datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc).isoformat()
@@ -363,6 +367,7 @@ def resolve_identity(body, settings, remote_configs: dict | None = None) -> Tran
                             verified=True,
                             money=money_fields_from_apple(local),
                             expires_at=_expires_iso(local),
+                            purchased_at=_expires_iso(local, "purchaseDate"),
                             # No reject_reason for an implausible id: a local
                             # StoreKit configuration numbers from 0, so "0" is
                             # an honest Xcode id and not something to alert on.
@@ -404,6 +409,7 @@ def resolve_identity(body, settings, remote_configs: dict | None = None) -> Tran
             verified=True,
             money=money_fields_from_apple(payload),
             expires_at=_expires_iso(payload),
+            purchased_at=_expires_iso(payload, "purchaseDate"),
             reject_reason=(
                 None if is_plausible_transaction_id(otid)
                 else f"apple_signed_but_implausible_otid: {otid!r}"
