@@ -58,11 +58,21 @@ def test_an_unconfigured_shouldersurf_product_is_shouldersurfs_money(seeded, tmp
         " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         ("e-pfx", "p-ss", "renewed", "com.shouldersurf.sub.plus.monthly", "t-pfx", "Production",
          "assn", ts, ts, 39.0, "PLN"))
+    # A later notice reusing the transaction under another product id (the
+    # seed's shape): one charge, and the product is the earliest row's.
+    later = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+    conn.execute(
+        "INSERT INTO subscription_events (id, user_id, event_type, product_id, transaction_id,"
+        " environment, source, effective_at, recorded_at, price_paid, currency)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("e-pfx2", "p-ss", "renewal_status_changed", TR_SUB, "t-pfx", "Production",
+         "assn", later, later, 39.0, "PLN"))
     conn.commit()
     conn.close()
     body = _get(seeded)
     ss = _app(body, "shouldersurf")
     assert ss["money_in"]["subscriptions"] == {"USD": 9.99, "PLN": 39.0}
+    assert "PLN" not in _app(body, "techrehearsal")["money_in"]["total"], "the charge counts once"
     assert ss["margin_usd"] is None, "PLN is not converted, so no margin"
     assert ss["margin_floor_usd"] == 14.23, "USD money minus AI cost is still a floor"
     row = next(r for r in body["matrix"]["rows"] if r["app"] == "shouldersurf")
@@ -70,6 +80,8 @@ def test_an_unconfigured_shouldersurf_product_is_shouldersurfs_money(seeded, tmp
     assert [u["product_id"] for u in body["unattributed"]] == ["com.nobody.configured"]
     cell = next(r for r in body["matrix"]["rows"] if r["app"] == "shouldersurf")["cells"]["apple"]
     assert cell["money_in"].get("PLN") == 39.0, "the matrix uses the same attribution"
+    tr_cell = next(r for r in body["matrix"]["rows"] if r["app"] == "techrehearsal")["cells"]["apple"]
+    assert "PLN" not in tr_cell["money_in"], "and counts the charge once"
 
 
 def _seed(db_path: str) -> None:
@@ -379,4 +391,28 @@ def test_margin_floor_only_without_usd_reads_na_and_the_matrix_says_at_least():
     assert "pf-floor neg" in mm and "-$5.00" in mm and "EUR and PLN not converted" in mm
     assert "at least -$5.00" in m["mx"] and ">n/a<" in m["mx"]
     assert 'class="table-wrap sticky-col pf-mx-scroll" role="region"' in m["mx"] and 'tabindex="0"' in m["mx"]
+
+
+def test_a_vendor_any_other_app_is_known_by_places_nothing():
+    reg = {"apps": {
+        "n4": {"bundle_id": "com.weirtech.n400helper"},
+        "i7": {"entitlement_products": {"com.weirtech.i765helper.sub": "paid"}},
+        "solo": {"bundle_id": "com.solo"}}}
+    m = attribute_products(reg, "n4", set(), set())
+    assert m.get("com.weirtech.i765helper.unlock") is None, \
+        "i765 has no bundle id but its products are com.weirtech, so the vendor is shared"
+    assert m.get("com.weirtech.n400helper.plan") == "n4", "the full bundle id still places"
+    assert m.get("com.solo.anything") is None, "a two-label bundle id is no catch-all"
+    m = attribute_products({"apps": {"n4": {"bundle_id": "com.weirtech.n400helper"}, "ss": {}}},
+                           "ss", {"com.weirtech.shouldersurf.plus"}, set())
+    assert m.get("com.weirtech.other.x") is None, "the default app's tier products vote too"
+
+
+def test_product_apps_in_and_index_agree_with_get():
+    m = attribute_products({"apps": {"ss": {"bundle_id": "com.shouldersurf.ShoulderSurf"}}}, "ss", set(), set())
+    pid = "com.shouldersurf.sub.plus.monthly"
+    assert pid in m and m[pid] == "ss" == m.get(pid)
+    assert "com.nobody.x" not in m and m.get("com.nobody.x") is None
+    with pytest.raises(KeyError):
+        m["com.nobody.x"]
 

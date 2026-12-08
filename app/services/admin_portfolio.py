@@ -68,24 +68,47 @@ def product_app_map(reg: dict, default_app: str, tier_products: set[str],
     return out
 
 
-def bundle_prefixes(reg: dict) -> list[tuple[str, str]]:
-    """[(prefix, app id)] from apps.yml bundle ids, longest prefix first.
+def _vendor(pid: str) -> str | None:
+    parts = pid.split(".")
+    return ".".join(parts[:2]) if len(parts) >= 3 else None
 
-    Each app's full bundle id is a prefix of its own products. Its vendor
-    prefix (the first two labels, "com.shouldersurf") counts only when no
-    other app shares it, so com.weirtech, which several apps use, never
-    places a product on its own.
+
+def bundle_prefixes(reg: dict, default_app: str | None = None,
+                    default_products: set[str] | frozenset[str] = frozenset()) -> list[tuple[str, str]]:
+    """[(prefix, app id)] from apps.yml, longest prefix first.
+
+    An app's full bundle id is a prefix of its own products, when it has at
+    least three labels (a two-label "com.weirtech" would be a catch-all).
+    A vendor prefix (the first two labels, "com.shouldersurf") counts only
+    when no other app is known to use it, and every namespace an app is
+    known by votes: its bundle id AND the ids of the products it claims
+    (entitlement products, and the tier and unlock products, which are the
+    default app's). So an app with no bundle id but com.weirtech products
+    still makes com.weirtech shared (qa-ux r5 on #1345).
     """
     full: dict[str, str] = {}
     vendors: dict[str, set[str]] = {}
+
+    def vote(app_id: str, ident: str) -> None:
+        v = _vendor(ident)
+        if v:
+            vendors.setdefault(v, set()).add(app_id)
+
     for app_id, entry in ((reg or {}).get("apps") or {}).items():
-        bid = str((entry or {}).get("bundle_id") or "").strip().lower()
-        if not bid:
-            continue
-        full[bid] = app_id
-        parts = bid.split(".")
-        if len(parts) >= 3:
-            vendors.setdefault(".".join(parts[:2]), set()).add(app_id)
+        entry = entry or {}
+        bid = str(entry.get("bundle_id") or "").strip().lower()
+        if bid:
+            vote(app_id, bid)
+            if len(bid.split(".")) >= 3:
+                full[bid] = app_id
+        table = entry.get("entitlement_products") or {}
+        if isinstance(table, dict):
+            for pid in table:
+                vote(app_id, str(pid).strip().lower())
+    if default_app:
+        for pid in default_products:
+            if pid:
+                vote(default_app, str(pid).strip().lower())
     pairs = dict(full)
     for vendor, apps in vendors.items():
         if len(apps) == 1 and vendor not in pairs:
@@ -98,28 +121,42 @@ class ProductApps(dict):
 
     The explicit map (registry entitlement products, tier and unlock
     products) wins. A product id it does not name goes to the app whose
-    bundle prefix it starts with; anything still unmatched is None.
+    bundle prefix it starts with; anything still unmatched is None. `in`,
+    `[]` and `.get` all answer the same way.
     """
 
     def __init__(self, explicit: dict[str, str], prefixes: list[tuple[str, str]]):
         super().__init__(explicit)
         self._prefixes = prefixes
 
-    def get(self, key, default=None):  # type: ignore[override]
-        if key in self:
-            return self[key]
+    def _find(self, key) -> str | None:
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
         pid = str(key or "").lower()
         for prefix, app_id in self._prefixes:
             if pid.startswith(prefix + "."):
                 return app_id
-        return default
+        return None
+
+    def get(self, key, default=None):  # type: ignore[override]
+        found = self._find(key)
+        return default if found is None else found
+
+    def __getitem__(self, key):
+        found = self._find(key)
+        if found is None:
+            raise KeyError(key)
+        return found
+
+    def __contains__(self, key) -> bool:
+        return self._find(key) is not None
 
 
 def attribute_products(reg: dict, default_app: str, tier_products: set[str],
                        unlock_products: set[str]) -> ProductApps:
     """The map every admin view uses: registry first, then bundle prefix."""
     return ProductApps(product_app_map(reg, default_app, tier_products, unlock_products),
-                       bundle_prefixes(reg))
+                       bundle_prefixes(reg, default_app, tier_products | unlock_products))
 
 
 def _add(bucket: dict, currency: str | None, amount: float) -> None:
@@ -205,9 +242,18 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
     # --- subscription charges: one per transaction, Production, paid > 0
     s_where, s_params = await store_clause(db, "subscription_events", stores)
     async with db.execute(
-        "SELECT product_id, currency, MAX(price_paid) AS p, MIN(effective_at) AS t "
-        "FROM subscription_events WHERE environment = ? AND price_paid > 0 AND effective_at >= ?"
-        + s_where + " GROUP BY COALESCE(transaction_id, id), currency, product_id",
+        # One charge per (transaction, currency), as subscriptions.py's
+        # received_to_date counts it: a later notice that reuses the
+        # transaction under another product id must not count it again. The
+        # product is the earliest priced row's (qa-ux r5 on #1345).
+        "SELECT product_id, currency, p, effective_at FROM ("
+        "  SELECT product_id, currency, effective_at,"
+        "    MAX(price_paid) OVER w AS p,"
+        "    ROW_NUMBER() OVER (w ORDER BY effective_at, recorded_at, id) AS rn"
+        "  FROM subscription_events WHERE environment = ? AND price_paid > 0 AND effective_at >= ?"
+        + s_where +
+        "  WINDOW w AS (PARTITION BY COALESCE(transaction_id, id), currency)"
+        ") WHERE rn = 1",
         (PRODUCTION, since, *s_params)) as cur:
         async for r in cur:
             money(product_apps.get(r[0] or ""), r[0], "subscriptions", r[1], r[2] or 0.0, r[3])
@@ -335,9 +381,15 @@ async def store_matrix(db: aiosqlite.Connection, *, days: int, apps_filter: tupl
 
     se = await _store_expr(db, "subscription_events")
     async with db.execute(
-            f"SELECT product_id, currency, MAX(price_paid), {se}, user_id FROM subscription_events "
-            "WHERE environment = ? AND price_paid > 0 AND effective_at >= ? "
-            "GROUP BY COALESCE(transaction_id, id), currency, product_id", (PRODUCTION, since)) as cur:
+            # One charge per (transaction, currency); product from the
+            # earliest priced row, as in portfolio() above.
+            "SELECT product_id, currency, p, st, user_id FROM ("
+            f"  SELECT product_id, currency, {se} AS st, user_id,"
+            "    MAX(price_paid) OVER w AS p,"
+            "    ROW_NUMBER() OVER (w ORDER BY effective_at, recorded_at, id) AS rn"
+            "  FROM subscription_events WHERE environment = ? AND price_paid > 0 AND effective_at >= ?"
+            "  WINDOW w AS (PARTITION BY COALESCE(transaction_id, id), currency)"
+            ") WHERE rn = 1", (PRODUCTION, since)) as cur:
         async for r in cur:
             app_id = product_apps.get(r[0] or "")
             if keep(app_id):
