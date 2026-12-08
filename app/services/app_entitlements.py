@@ -287,12 +287,26 @@ async def merge(db: aiosqlite.Connection, anon_id: str, apple_id: str) -> dict:
     return {"moved": moved, "conflict": conflict}
 
 
+def plan_required_code(app_id: str) -> str:
+    """The wire code for "this needs a plan". Tech Rehearsal's is the one its
+    client already branches on; any other app with its own plan gets the
+    same shape under its own id, never TR's name."""
+    return CODE_PLAN_REQUIRED if app_id == "techrehearsal" else f"{app_id}_plan_required"
+
+
 def plan_required_cta(remote_configs: dict | None, app_id: str) -> dict:
     """Served copy for "this needs a plan", with a default when the config
     is unreadable, because a paywall with no words is worse."""
     doc = (remote_configs or {}).get(f"{app_id}/budget") or {}
     cta = doc.get("planRequiredCta")
-    return cta if isinstance(cta, dict) and cta.get("text") else dict(_DEFAULT_PLAN_REQUIRED_CTA)
+    if isinstance(cta, dict) and cta.get("text"):
+        return cta
+    if app_id == "techrehearsal":
+        return dict(_DEFAULT_PLAN_REQUIRED_CTA)
+    # Another app's fallback must not name Tech Rehearsal (2026-12-08).
+    from app.services.app_registry import display_name
+    name = display_name(app_id) or app_id
+    return {"text": {"en": f"Choose a plan to use {name} AI, or sign in for the free plan."}}
 
 
 def plan_required_envelope(remote_configs: dict | None, app_id: str,
@@ -308,7 +322,7 @@ def plan_required_envelope(remote_configs: dict | None, app_id: str,
             "app": app_id,
             "entitlement": NONE,
             "budget_exhausted": True,
-            "code": CODE_PLAN_REQUIRED,
+            "code": plan_required_code(app_id),
             "cta": plan_required_cta(remote_configs, app_id),
         },
     }

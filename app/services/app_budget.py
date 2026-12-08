@@ -151,8 +151,8 @@ def audit_uncapped_reachable_apps(
 
     Returns one entry per violating app. Empty is the healthy state.
     """
-    from app.models.user import ANONYMOUS_APPS
     from app.services import anonymous_budget
+    from app.services.app_registry import anonymous_apps
 
     allowed = {b.strip() for b in (apple_bundle_id or "").split(",") if b.strip()}
 
@@ -171,7 +171,7 @@ def audit_uncapped_reachable_apps(
         # the first, so opening the second would have served a -1 cap to
         # strangers while this function reported the healthy state.
         via_bundle = bool(bundle_id) and bundle_id in allowed
-        via_anonymous = app_id in ANONYMOUS_APPS
+        via_anonymous = app_id in anonymous_apps()
         if not via_bundle and not via_anonymous:
             continue
         cfg = budget_config(apps_registry, app_id)
