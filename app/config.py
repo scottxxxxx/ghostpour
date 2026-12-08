@@ -252,6 +252,12 @@ class Settings(BaseSettings):
     # Prod overrides via CZ_CQ_RECALL_TIMEOUT_MS in .env.prod — keep the
     # two in agreement (raised there in the same change).
     cq_recall_timeout_ms: int = 1500
+    # The recall debug dump (context_quilt._debug_dump_recall): the last 5
+    # recall bodies, the user's question and the memory CQ returned, kept
+    # as files beside the DB on the persistent volume. On by default so this
+    # change alters nothing; CZ_CQ_RECALL_DEBUG_DUMP=false stops new dumps
+    # (existing files are left alone, never deleted on deploy).
+    cq_recall_debug_dump: bool = True
     # Below this many chars of MATERIAL (summary/analysis lanes only, never
     # chat), do not inject a recall block at all. The incident turn had 608
     # chars of transcript against a 2261-char context block, so the context
