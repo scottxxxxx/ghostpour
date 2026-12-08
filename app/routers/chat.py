@@ -80,6 +80,7 @@ def _research_findings_block(text: str) -> str:
     )
 
 from app.services import unlocks as unlocks_service
+from app.services.app_registry import is_default_app as _app_registry_is_default  # noqa: E402
 from app.services import meeting_title as _meeting_title  # noqa: E402
 _title_modes = _meeting_title.TITLE_PROMPT_MODES
 
@@ -88,6 +89,11 @@ _title_modes = _meeting_title.TITLE_PROMPT_MODES
 # pre-first-token gap (model thinking / queued / running web_search) without
 # us fabricating a completion fraction we can't actually know.
 _STREAM_HEARTBEAT_SECONDS = 10
+
+# Post-stream bookkeeping tasks still running. A client that disconnects
+# cancels the SSE generator; the rows a billed call owes are written on these
+# tasks instead, which the generator only awaits through a shield.
+_STREAM_BOOKKEEPING: set = set()
 
 
 def _with_recall_echo(content: dict, hook_results: dict) -> dict:
@@ -1525,7 +1531,7 @@ async def usage_me(
                 request.app.state.remote_configs, user.effective_tier,
                 _app(request)),
             **(await unlocks_service.features_for(db, user.id)
-               if _app(request) in (None, "unknown", "shouldersurf") else {}),
+               if _app_registry_is_default(_app(request)) else {}),
         },
     }
 
@@ -6042,6 +6048,143 @@ async def _handle_stream(
                 headers[k] = v
 
     start = time.monotonic()
+    _turn_id = (body.turn_id or "").strip() or None
+
+    def _detach(coro) -> asyncio.Task:
+        """Run `coro` on a task that outlives this request. Held in a module
+        set so the event loop keeps a strong reference until it finishes."""
+        task = asyncio.ensure_future(coro)
+        _STREAM_BOOKKEEPING.add(task)
+        task.add_done_callback(_STREAM_BOOKKEEPING.discard)
+        return task
+
+    async def _log_row(response, elapsed_ms, *, status):
+        try:
+            async for _db in _get_db():
+                await usage_tracker.log_usage(
+                    _db, user.id, body, response, elapsed_ms, status=status, app_id=app_id)
+        except Exception:  # noqa: BLE001 (a log row must not raise into a dead request)
+            logger.exception("stream_usage_row_failed status=%s", status)
+
+    async def _record_completed(final_response, request_cost, searches_performed,
+                                elapsed_ms, ttft_ms):
+        """Meter, log, count searches and run after_llm for a stream whose
+        provider call completed. Owns its connection."""
+        async for stream_db in _get_db():
+            await usage_tracker.record_cost(stream_db, user.id, request_cost, tier,
+                                            user=user, app_id=app_id)
+            await usage_tracker.log_usage(
+                stream_db, user.id, body, final_response, elapsed_ms,
+                app_id=app_id, ttft_ms=ttft_ms,
+            )
+
+            if searches_performed > 0:
+                try:
+                    await stream_db.execute(
+                        "UPDATE users SET searches_used = searches_used + ? WHERE id = ?",
+                        (searches_performed, user.id),
+                    )
+                    # Mirror the non-streaming path: bump search_state.used
+                    # so the SSE done event carries the post-increment count.
+                    if (
+                        search_state is not None
+                        and search_state.get("used") is not None
+                    ):
+                        search_state["used"] = (
+                            search_state["used"] + searches_performed
+                        )
+                    import uuid as _uuid
+                    await stream_db.execute(
+                        """INSERT INTO search_usage
+                           (id, user_id, request_timestamp, meeting_id, provider,
+                            model, searches_count, search_cost_usd, app_id)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            str(_uuid.uuid4()),
+                            user.id,
+                            datetime.now(timezone.utc).isoformat(),
+                            body.get_meta("meeting_id"),
+                            body.provider,
+                            body.model,
+                            searches_performed,
+                            searches_performed * 0.01,
+                            app_id if app_id != "unknown" else None,
+                        ),
+                    )
+                    await stream_db.commit()
+                except Exception as e:
+                    logger.warning(
+                        "stream search_usage tracking failed for user %s: %s — "
+                        "search ran, counter not incremented (fail-open)",
+                        user.id, e,
+                    )
+
+            for feature_name, hook in feature_hooks.items():
+                state = entitlement_state(
+                request.app.state.remote_configs, user.effective_tier,
+                feature_name, _app(request))
+                if feature_name in hook_results:
+                    await hook.after_llm(user, body, final_response, hook_results[feature_name], state, app_id=app_id)
+
+    async def _complete_turn(final_response, request_cost, searches_performed,
+                             elapsed_ms, ttft_ms):
+        """Bookkeeping for a billed stream, then the turn's terminal row.
+
+        The turn is finished even if the bookkeeping raises: the provider
+        call happened either way, and a stuck id would answer
+        `turn_in_progress` for 240s. The stored body is the JSON path's
+        shape (the ChatResponse fields, raw request and response removed,
+        exactly as the JSON path pops them), which is what a replay returns.
+        """
+        try:
+            await _record_completed(final_response, request_cost,
+                                    searches_performed, elapsed_ms, ttft_ms)
+        finally:
+            if _turn_id:
+                from app.services import chat_turns as _ct
+                try:
+                    _body = (final_response.model_dump(mode="json")
+                             if final_response is not None else {})
+                    _body.pop("raw_request_json", None)
+                    _body.pop("raw_response_json", None)
+                    from app.services.ai_tier import tier_to_ai_tier
+                    _body["ai_tier"] = _body.get("ai_tier") or tier_to_ai_tier(
+                        user.effective_tier)
+                    async for _turn_db in _get_db():
+                        await _ct.finish(_turn_db, user_id=user.id, app_id=app_id,
+                                         turn_id=_turn_id, status="done", body=_body)
+                except Exception:  # noqa: BLE001 (never leave the id in flight)
+                    logger.exception("stream_turn_finish_failed turn_id=%s", _turn_id)
+                    _ct.abandon(user.id, _turn_id)
+
+    def _price(final_response):
+        """(request_cost, searches_performed) for a completed stream, and
+        final_response.cost filled in, as the JSON path does."""
+        # Post-stream: cost calculation, recording, logging, hooks.
+        request_cost = 0.0
+        if final_response and pricing.is_loaded:
+            cost = pricing.calculate_cost(
+                provider=body.provider,
+                model=body.model,
+                usage=final_response.usage,
+                input_tokens=final_response.input_tokens,
+                output_tokens=final_response.output_tokens,
+            )
+            final_response.cost = cost
+            request_cost = cost.get("total_cost", 0.0)
+
+        # Mirror the non-streaming path: count search invocations from
+        # usage, increment the per-user counter, write an audit row.
+        # Fail-open on DB errors (search ran; user gets it free this turn).
+        try:
+            searches_performed = int(
+                (final_response.usage if final_response else {} or {}).get(
+                    "web_search_requests"
+                ) or 0
+            )
+        except (TypeError, ValueError):
+            searches_performed = 0
+        return request_cost, searches_performed
 
     async def event_stream():
         final_response = None
@@ -6139,12 +6282,19 @@ async def _handle_stream(
                 exc.status_code, code, str(msg)[:200],
             )
 
-            error_data = json.dumps({
+            _err_event = {
                 "type": "error",
                 "code": code,
                 "http_status": exc.status_code,
                 "text": msg,
-            })
+            }
+            from app.services.anthropic_or_fallback import provider_refused
+            if provider_refused(exc):
+                # Additive. The provider refused the request itself, so a
+                # resend gets the same refusal; tell the client not to
+                # offer a retry. Absent on every other error, as before.
+                _err_event["retryable"] = False
+            error_data = json.dumps(_err_event)
             yield f"data: {error_data}\n\n"
             return
 
@@ -6163,101 +6313,71 @@ async def _handle_stream(
             yield f"data: {error_data}\n\n"
             return
 
+        except (asyncio.CancelledError, GeneratorExit):
+            # The client went away mid-stream. Starlette cancels this
+            # generator (or closes it), and nothing below ran: no usage row,
+            # so the call was invisible on every dashboard though the
+            # provider had billed its input. Record that it happened, on a
+            # task of its own, because any await here would be cancelled
+            # too. No cost: the adapter never reached its done event, so
+            # there is no usage to price, and a guessed number would sit
+            # beside real ones with nothing to tell them apart.
+            _elapsed = int((time.monotonic() - start) * 1000)
+            logger.info("stream_client_disconnect user=%s elapsed_ms=%d billed=%s",
+                        user.id, _elapsed, final_response is not None)
+            if final_response is not None:
+                # The done event was already in hand (the cancel landed
+                # between it and the bookkeeping below): the call was billed
+                # and priced, so record it and finish the turn exactly as
+                # the normal road does.
+                _rc, _sp = _price(final_response)
+                _detach(_complete_turn(final_response, _rc, _sp, _elapsed, ttft_ms))
+            else:
+                _detach(_log_row(None, _elapsed, status="client_disconnect"))
+            raise
+
         finally:
             # Cancel any in-flight upstream read so an abandoned stream
             # (wall-clock timeout, provider error, or client disconnect)
             # doesn't leak the task or hold the upstream connection open.
             if pending is not None and not pending.done():
                 pending.cancel()
+            # The upstream call is over on every road out of here, so the
+            # turn id is no longer in flight. The route wrapper deliberately
+            # leaves a StreamingResponse's id alone ("its turn is still
+            # running"), and before this nothing released it afterwards:
+            # every streamed turn sent with a turn_id read `in_progress`
+            # until the 240s leak valve, so a retry after a stream error was
+            # answered `turn_in_progress` for four minutes.
+            #
+            # Released here ONLY when the stream never reached the
+            # provider's done event (`final_response` still None: error,
+            # timeout, disconnect mid-stream):
+            # nothing we can price was billed, so a resend runs fresh, the
+            # same conservative rule _run_turn_tracked applies. A completed
+            # stream is FINISHED below instead, with its answer stored, so a
+            # resend replays it rather than paying for a second call (QA on
+            # #1282: abandoning here re-billed every same-id resend).
+            if _turn_id and final_response is None:
+                from app.services import chat_turns as _ct
+                _ct.abandon(user.id, _turn_id)
 
         elapsed_ms = int((time.monotonic() - start) * 1000)
-
-        # Post-stream: cost calculation, recording, logging, hooks.
-        # Use a fresh DB connection — the request-scoped one is closed by now.
-        request_cost = 0.0
-        if final_response and pricing.is_loaded:
-            cost = pricing.calculate_cost(
-                provider=body.provider,
-                model=body.model,
-                usage=final_response.usage,
-                input_tokens=final_response.input_tokens,
-                output_tokens=final_response.output_tokens,
-            )
-            final_response.cost = cost
-            request_cost = cost.get("total_cost", 0.0)
-
-        # Mirror the non-streaming path: count search invocations from
-        # usage, increment the per-user counter, write an audit row.
-        # Fail-open on DB errors (search ran; user gets it free this turn).
-        try:
-            searches_performed = int(
-                (final_response.usage if final_response else {} or {}).get(
-                    "web_search_requests"
-                ) or 0
-            )
-        except (TypeError, ValueError):
-            searches_performed = 0
+        request_cost, searches_performed = _price(final_response)
 
         # Fill in was_used so iOS can branch on whether search actually
         # ran for this stream (independent of CTA presence).
         if search_state is not None:
             search_state["was_used"] = searches_performed > 0
 
-        async for stream_db in _get_db():
-            await usage_tracker.record_cost(stream_db, user.id, request_cost, tier,
-                                            user=user, app_id=app_id)
-            await usage_tracker.log_usage(
-                stream_db, user.id, body, final_response, elapsed_ms,
-                app_id=app_id, ttft_ms=ttft_ms,
-            )
-
-            if searches_performed > 0:
-                try:
-                    await stream_db.execute(
-                        "UPDATE users SET searches_used = searches_used + ? WHERE id = ?",
-                        (searches_performed, user.id),
-                    )
-                    # Mirror the non-streaming path: bump search_state.used
-                    # so the SSE done event carries the post-increment count.
-                    if (
-                        search_state is not None
-                        and search_state.get("used") is not None
-                    ):
-                        search_state["used"] = (
-                            search_state["used"] + searches_performed
-                        )
-                    import uuid as _uuid
-                    await stream_db.execute(
-                        """INSERT INTO search_usage
-                           (id, user_id, request_timestamp, meeting_id, provider,
-                            model, searches_count, search_cost_usd, app_id)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (
-                            str(_uuid.uuid4()),
-                            user.id,
-                            datetime.now(timezone.utc).isoformat(),
-                            body.get_meta("meeting_id"),
-                            body.provider,
-                            body.model,
-                            searches_performed,
-                            searches_performed * 0.01,
-                            app_id if app_id != "unknown" else None,
-                        ),
-                    )
-                    await stream_db.commit()
-                except Exception as e:
-                    logger.warning(
-                        "stream search_usage tracking failed for user %s: %s — "
-                        "search ran, counter not incremented (fail-open)",
-                        user.id, e,
-                    )
-
-            for feature_name, hook in feature_hooks.items():
-                state = entitlement_state(
-                request.app.state.remote_configs, user.effective_tier,
-                feature_name, _app(request))
-                if feature_name in hook_results:
-                    await hook.after_llm(user, body, final_response, hook_results[feature_name], state, app_id=app_id)
+        # The provider has answered and billed. Everything that records that
+        # runs on a task of its own: a client that disconnects now (it has
+        # the whole text, and nothing makes it wait for `done`) cancels this
+        # generator, and before this the cancel landed inside these awaits,
+        # so a delivered answer could leave no usage row and no charge.
+        # The shield lets this generator be cancelled while the task runs on.
+        await asyncio.shield(_detach(_complete_turn(
+            final_response, request_cost, searches_performed, elapsed_ms, ttft_ms)))
 
         if upsell_line:
             # Below-tier upsell rides the stream as a synthetic LAST text

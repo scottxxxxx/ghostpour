@@ -282,24 +282,28 @@ def test_all_apps_values_and_ordering(client, tmp_db_path):
 
 def test_window_param_moves_the_window(client, tmp_db_path):
     _seed(tmp_db_path)
+    # A 30-day window is 30 dates: today and the 29 before it (QA D3,
+    # 2026-12-08; it used to start at date('now', '-30 days') and hold 31).
+    # The row stamped 20 days back joins it; the row stamped exactly 30 days
+    # back sits on the 31st date and stays out, until a 31-day window
+    # starts at that date's midnight and takes it in.
     row = _row(_get(client, days=30), "u_both")
-    # Both older rows join the window, INCLUDING the one stamped exactly 30
-    # days before now: the window starts at date('now', '-30 days'), which
-    # is midnight UTC of that day, not now minus 30 days. A rewrite that
-    # moved to datetime('now', ...) would lose that row and fail here.
     expected = {
-        "window_requests": 4,
-        "window_input_tokens": 1310,
-        "window_output_tokens": 625,
-        "window_cost_usd": 0.131,
+        "window_requests": 3,
+        "window_input_tokens": 1300,
+        "window_output_tokens": 620,
+        "window_cost_usd": 0.13,
         "window_files_generated": 5,
         "window_documents": 6,
         "window_photos": 3,
-        "window_translations": 2,
+        "window_translations": 1,
         "lifetime_requests": 4,
         "last_request": T_BOTH_ERROR,
     }
     assert _subset(row, expected) == expected
+    row31 = _row(_get(client, days=31), "u_both")
+    assert row31["window_requests"] == 4
+    assert row31["window_translations"] == 2
 
 
 def test_app_filter_scopes_usage_and_hides_inactive_users(client, tmp_db_path):

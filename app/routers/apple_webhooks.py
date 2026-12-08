@@ -530,8 +530,9 @@ async def _process_apple_notification(
     # trial (EXPIRED) or TR refund fell through to _downgrade_to_free and took
     # the same person's SS Plus or Pro to free: the upgrade branch below
     # checks the product, the downgrade and refund branches never did.
-    from app.routers.config import load_apps as _load_apps
-    _ss_bundle = ((_load_apps().get("apps") or {}).get("shouldersurf") or {}).get("bundle_id")
+    from app.services import app_registry as _registry
+    _tier_app = _registry.get_app(_registry.tier_app_id())
+    _ss_bundle = _tier_app.bundle_id if _tier_app else None
     if (_claimed != _ss_bundle
             and product_id not in _build_product_to_tier(request.app.state.tier_config)):
         logger.info("Apple notification: %s for %s product %s never moves an SS tier",

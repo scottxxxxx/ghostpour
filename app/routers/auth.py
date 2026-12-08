@@ -218,7 +218,7 @@ _ANONYMOUS_RPM_PER_IP = 5
 NO_NEW_USER_PUSH_APPS = frozenset({"n400", "i765", "techrehearsal"})
 
 
-def anonymous_sub(install_id: str, app_id: str = "shouldersurf") -> str:
+def anonymous_sub(install_id: str, app_id: str | None = None) -> str:
     """The `apple_sub` of the anonymous account for this install. Lowercased
     first: Swift's uuidString is uppercase and must not mint a second account.
 
@@ -228,8 +228,11 @@ def anonymous_sub(install_id: str, app_id: str = "shouldersurf") -> str:
     ShoulderSurf merge (which closes the anonymous row) can never close an
     N-400 one. ShoulderSurf keeps the un-namespaced form its existing
     accounts were minted under."""
+    from app.services.app_registry import legacy_unnamespaced_app_id
+    legacy = legacy_unnamespaced_app_id()
+    app_id = app_id or legacy
     norm = install_id.strip().lower()
-    key = norm if app_id == "shouldersurf" else f"{app_id}:{norm}"
+    key = norm if app_id == legacy else f"{app_id}:{norm}"
     return ANONYMOUS_SUB_PREFIX + hashlib.sha256(key.encode()).hexdigest()
 
 
