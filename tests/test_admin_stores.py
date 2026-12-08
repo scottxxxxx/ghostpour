@@ -27,12 +27,15 @@ NOW = datetime.now(timezone.utc).isoformat()
 
 # --- registry -----------------------------------------------------------------
 
-def test_apple_is_every_apps_store_and_extra_stores_come_from_the_registry():
-    assert stores_for_app({}) == ["apple"]
-    assert stores_for_app({"stores": {"google_play": {"products": {}}}}) == ["apple", "google_play"]
-    assert stores_for_app({"stores": ["Amazon", "apple"]}) == ["apple", "amazon"]
-    reg = {"apps": {"a": {}, "b": {"stores": {"google_play": {}}},
-                    "c": {"stores": {"amazon": {}, "google_play": {}}}}}
+def test_apple_needs_a_bundle_id_and_extra_stores_come_from_the_registry():
+    # The registry's rule (#1294): Apple only with a bundle_id, sorted.
+    assert stores_for_app({}) == []
+    assert stores_for_app({"bundle_id": "com.x"}) == ["apple"]
+    assert stores_for_app({"stores": {"google_play": {"products": {}}}}) == ["google_play"]
+    assert stores_for_app({"bundle_id": "com.x", "stores": {"google_play": {}, "amazon": {}}}) == [
+        "amazon", "apple", "google_play"]
+    reg = {"apps": {"a": {"bundle_id": "a"}, "b": {"bundle_id": "b", "stores": {"google_play": {}}},
+                    "c": {"bundle_id": "c", "stores": {"amazon": {}, "google_play": {}}}}}
     out = registry_stores(reg)
     assert [s["id"] for s in out] == ["apple", "amazon", "google_play"]
     assert out[0]["apps"] == ["a", "b", "c"]
