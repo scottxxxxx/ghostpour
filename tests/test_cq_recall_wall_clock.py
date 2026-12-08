@@ -101,3 +101,37 @@ def test_concurrent_recalls_share_one_token_mint(monkeypatch):
     assert all(r.get("context") == "ctx" for r in results), results
     assert calls["mint"] == 1, calls
     assert calls["recall"] == 6
+
+
+def test_a_token_near_expiry_is_refreshed_in_the_background(monkeypatch):
+    """QA follow-up to #1283: the hourly mint ran inside some turn's budget.
+    A token in its last minutes is used as is while a background mint
+    replaces it, so the turn does not wait."""
+    calls = _install(monkeypatch, mint_delay=0.6)
+    cq._tokens["cq-app"] = ("old-tok", time.time() + 120)   # inside the 300 s window
+
+    async def run():
+        t = time.monotonic()
+        res = await cq.recall("u1", "hi", timeout_ms=200)
+        elapsed = time.monotonic() - t
+        await asyncio.sleep(0.9)                               # the refresh completes
+        return res, elapsed
+
+    res, elapsed = asyncio.run(run())
+    assert res.get("context") == "ctx", res
+    assert elapsed < 0.5, f"the turn waited {elapsed:.2f}s on a refresh"
+    assert calls["mint"] == 1, calls
+    assert cq._tokens["cq-app"][0] == "tok", "the background refresh must replace the token"
+
+
+def test_a_fresh_token_starts_no_refresh(monkeypatch):
+    calls = _install(monkeypatch)
+    cq._tokens["cq-app"] = ("tok", time.time() + 3000)
+
+    async def run():
+        res = await cq.recall("u1", "hi", timeout_ms=500)
+        await asyncio.sleep(0.05)
+        return res
+
+    assert asyncio.run(run()).get("context") == "ctx"
+    assert calls["mint"] == 0, calls
