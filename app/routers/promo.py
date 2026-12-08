@@ -409,9 +409,10 @@ def _placement_priority(campaign: dict, placement: str | None, feature: str | No
     return best
 
 
-# Resolve fires on each cold launch, so a real household or office behind
-# one IP stays far under this; harvesting needs far more.
-_RESOLVE_RPM_PER_IP = 30
+# Offer-code dispenses per IP per minute (QA H3, defense in depth behind the
+# signed-in-only rule). Scoped to the code-bearing CTA only: the plain promo
+# card is never capped, so users behind one carrier NAT keep their cards.
+_DISPENSE_RPM_PER_IP = 30
 
 
 @router.get("/promo/resolve")
@@ -436,18 +437,6 @@ async def resolve_promo(
     A client that sends neither gets the pre-2026-08-04 behaviour.
     """
     app_id = getattr(request.state, "app_id", "unknown")
-    # Per-IP cap (QA H3, defense in depth behind the signed-in-only dispense).
-    # Over the cap answers "no promo" rather than an error: a strict client
-    # treats {} as nothing to show, and a caller cycling device ids gets
-    # nothing to collect.
-    from app.routers.telemetry import _client_ip, _ip_hash
-    ip_h = _ip_hash(_client_ip(request))
-    if ip_h:
-        allowed, _retry = request.app.state.rate_limiter.check(
-            f"promo_resolve:{ip_h}", _RESOLVE_RPM_PER_IP)
-        if not allowed:
-            logger.warning("promo resolve: per-IP cap hit (%s/min)", _RESOLVE_RPM_PER_IP)
-            return {}
     now = datetime.now(timezone.utc).isoformat()
     cur = await db.execute(
         "SELECT * FROM promo_campaigns WHERE app_id = ? AND status = 'active' "
@@ -530,7 +519,7 @@ async def resolve_promo(
         if not variant:
             continue
         variant = _localize_variant(variant, locale_tag)
-        variant = await _inject_storekit_offer_codes(db, variant, user, device_id)
+        variant = await _inject_storekit_offer_codes(db, variant, user, device_id, request)
         out = {"campaign_id": c["id"], "variant": variant}
         # Echo the moment we answered for (SS ask, 2026-08-04). Without it a
         # correctly-targeted answer and a server that ignored the question
@@ -562,7 +551,22 @@ def _is_dispensable_offer_cta(cta) -> bool:
     )
 
 
-async def _inject_storekit_offer_codes(db, variant, user, device_id):
+def _dispense_allowed(request) -> bool:
+    """False when this IP has used up its offer-code dispenses this minute."""
+    if request is None:
+        return True
+    from app.routers.telemetry import _client_ip, _ip_hash
+    ip_h = _ip_hash(_client_ip(request))
+    if not ip_h:
+        return True
+    allowed, _retry = request.app.state.rate_limiter.check(
+        f"offer_dispense:{ip_h}", _DISPENSE_RPM_PER_IP)
+    if not allowed:
+        logger.warning("offer dispense: per-IP cap hit (%s/min)", _DISPENSE_RPM_PER_IP)
+    return allowed
+
+
+async def _inject_storekit_offer_codes(db, variant, user, device_id, request=None):
     """Fill each dispensable storekit_offer CTA's `action.value` with a code
     reserved for this actor; DROP the CTA when its pool is exhausted (rather than
     ship an empty value). Returns the (possibly rewritten) variant, mutating only
@@ -576,6 +580,10 @@ async def _inject_storekit_offer_codes(db, variant, user, device_id):
     # Signed-in only (QA H3): an anonymous purchase account is minted by any
     # install, so it is no more an identity than a device id is.
     user_id = user.id if user and not user.is_anonymous else None
+    # Only a caller who could get a code counts against the cap; over it,
+    # the offer CTA is dropped exactly as on exhaustion and the card stays.
+    if user_id and not _dispense_allowed(request):
+        user_id = None
     kept = []
     for cta in v["native"]["ctas"]:
         if _is_dispensable_offer_cta(cta):

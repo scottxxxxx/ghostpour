@@ -208,16 +208,29 @@ def test_an_anonymous_account_gets_no_code(client, tmp_db_path):
     assert _offer_cta(r) is None and _reserved(tmp_db_path) == 0
 
 
-def test_resolve_is_capped_per_ip(client, tmp_db_path, monkeypatch):
+def test_dispensing_is_capped_per_ip_but_the_card_never_is(client, tmp_db_path, monkeypatch):
+    """QA on #1331: the cap covers handing out codes, never the promo card."""
     from app.routers import promo
-    monkeypatch.setattr(promo, "_RESOLVE_RPM_PER_IP", 3)
+    monkeypatch.setattr(promo, "_DISPENSE_RPM_PER_IP", 3)
+    _seed_pool(tmp_db_path, [f"C{i}" for i in range(10)])
     _offer_campaign(client, "off_cap")
-    ip = {**SS, "X-Forwarded-For": "203.0.113.9"}
-    got = [client.get(f"/v1/promo/resolve?device_id=d{i}", headers=ip).json() for i in range(5)]
-    assert [bool(g) for g in got] == [True, True, True, False, False]
-    other = client.get("/v1/promo/resolve?device_id=d9",
-                       headers={**SS, "X-Forwarded-For": "203.0.113.10"}).json()
-    assert other.get("campaign_id") == "off_cap"
+    from tests.conftest import _insert_user, _jwt_token
+    got = []
+    for i in range(5):
+        _insert_user(tmp_db_path, user_id=f"cap{i}")
+        r = client.get(f"/v1/promo/resolve?device_id=d{i}", headers={
+            **SS, "X-Forwarded-For": "203.0.113.9", "Authorization": f"Bearer {_jwt_token(f'cap{i}')}"}).json()
+        assert r["campaign_id"] == "off_cap"                     # the card always comes
+        got.append(_offer_cta(r) is not None)
+    assert got == [True, True, True, False, False]
+    # Signed-out resolves from that IP are never capped and never dispense.
+    for i in range(10):
+        r = client.get(f"/v1/promo/resolve?device_id=x{i}",
+                       headers={**SS, "X-Forwarded-For": "203.0.113.9"}).json()
+        assert r["campaign_id"] == "off_cap"
+    other = client.get("/v1/promo/resolve?device_id=d9", headers={
+        **SS, "X-Forwarded-For": "203.0.113.10", "Authorization": f"Bearer {_jwt_token('cap0')}"}).json()
+    assert _offer_cta(other) is not None
 
 
 def test_an_expired_code_is_never_handed_out(client, tmp_db_path):
