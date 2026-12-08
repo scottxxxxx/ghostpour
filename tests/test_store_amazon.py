@@ -97,8 +97,19 @@ def _env(**values):
 
 @pytest.fixture
 def amazon(monkeypatch):
+    """Hermetic: whatever an earlier test (or the shell) left in the process
+    environment, the Settings cache or the Secret Manager cache, every test
+    here starts with Amazon unconfigured. CI on batch D hit a leaked value
+    (2026-12-08) and the dark test saw a configured store."""
+    from app import secrets as app_secrets
+    from app.config import get_settings
     from app.routers import config as config_router
     from app.services import stores
+    for var in ("CZ_AMAZON_RVS_SHARED_SECRET", "CZ_AMAZON_RTN_TOPIC_ARNS", "CZ_AMAZON_RVS_SANDBOX"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(app_secrets, "_from_secret_manager", lambda name: "")
+    app_secrets.get_secret.cache_clear()
+    get_settings.cache_clear()
     fake = FakeAmazon()
     monkeypatch.setattr(az, "_TRANSPORT", httpx.MockTransport(fake.handler))
     monkeypatch.setattr(config_router, "_apps_cache", REGISTRY)
