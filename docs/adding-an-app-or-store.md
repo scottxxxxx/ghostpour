@@ -158,8 +158,53 @@ Verify with `POST /v1/stores/amazon/verify`, body `{"token": <receiptId>, "store
   - `app_plans_by_store[]` carries `active_production` and `total` per store and app.
 - Users `channel` gains `play`, `play_testing`, `amazon` and `amazon_testing`.
 
+## 5. Sign-in for Android and Fire TV
+
+Android and Fire TV have no Sign in with Apple. Two more providers mint the same GP access and refresh tokens as `/auth/apple`. Each one is dark per app: until the app lists its client ids in apps.yml, the route answers `403 sign_in_not_offered` and calls nobody. Client ids are public values, not secrets, so they live in the registry and nothing goes into Secret Manager.
+
+```yaml
+apps:
+  n400:
+    sign_in:
+      google:
+        client_ids: [1234-abc.apps.googleusercontent.com]
+      amazon:
+        client_ids: [amzn1.application-oa2-client.0123456789abcdef]
+```
+
+After editing, deploy and sync the overlay as in 1d. A Google account is stored as `google:<sub>`, an Amazon one as `amazon:<user_id>`, with `users.auth_provider` saying which. Neither can collide with an Apple or anonymous account. The same person on iOS and Android is two accounts for now; linking is a proposal in `docs/proposals/account-linking.md` and is Scott's call.
+
+### 5a. Google Sign-In
+
+1. Google Cloud console, APIs and Services, Credentials: create an OAuth client of type **Web application**. Its client id is the one GP checks.
+2. Create an **Android** OAuth client too, with the app's package name and its signing certificate SHA-1 (the Play App Signing key for store builds, plus the debug key for local builds). Android needs it to issue tokens, but GP never sees it.
+3. In the app, request a Google ID token through Credential Manager with the **web** client id as the server client id. The token's `aud` is then the web client id.
+4. Put the web client id under `sign_in.google.client_ids`, deploy, sync.
+5. The client posts `POST /auth/google` with `{"id_token": ..., "anonymous_token": <optional>, "full_name": <optional>}`.
+
+GP checks the signature against Google's keys, `aud`, `iss` and `exp`, and keys the account on `sub`. The email is kept only when Google says it's verified.
+
+Docs:
+- https://developer.android.com/identity/sign-in/credential-manager-siwg
+- https://developers.google.com/identity/gsi/web/guides/verify-google-id-token
+
+### 5b. Login with Amazon (Fire TV)
+
+1. Amazon developer console, Login with Amazon: create a security profile, then under Android/Kindle settings add the app's package name and signature to get the API key the app embeds.
+2. Copy the security profile's **client id** (it starts `amzn1.application-oa2-client.`). That's what GP checks against tokeninfo's `aud`.
+3. In the app, sign in with the LWA SDK, asking for the `profile` scope if a name and email are wanted, and get the access token.
+4. Put the client id under `sign_in.amazon.client_ids`, deploy, sync.
+5. The client posts `POST /auth/amazon` with `{"access_token": ..., "anonymous_token": <optional>, "full_name": <optional>}`.
+
+GP calls Amazon's tokeninfo (the `aud` must match) and then the profile endpoint for `user_id`, which is the account key. The token never reaches a GP log or response.
+
+Docs:
+- https://developer.amazon.com/docs/login-with-amazon/obtain-customer-profile.html
+- https://developer.amazon.com/docs/login-with-amazon/register-android.html
+
 ## What still needs a decision
 
 - Granting Shoulder Surf tiers or unlocks from Google Play or Amazon.
 - Google Play and Amazon commission rates (`net_factor`).
+- Account linking across providers (`docs/proposals/account-linking.md`).
 - Whether a non-Apple sale should write `subscription_status`. Today it doesn't, so it never counts in the headline MRR.
