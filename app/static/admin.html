@@ -4,6 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GhostPour Admin</title>
+<script>
+  // Light mode (2026-12-08). The saved choice is stamped on <html> before the
+  // first paint so a light-mode reader never sees a dark flash. No saved
+  // choice (or no storage at all) follows the OS via prefers-color-scheme.
+  try {
+    const t = localStorage.getItem('gp-admin-theme');
+    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  } catch (e) {}
+</script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230d1117'/><path d='M16 5c4.6 5.4 7.5 9.3 7.5 12.6a7.5 7.5 0 0 1-15 0C8.5 14.3 11.4 10.4 16 5z' fill='%237c5cff'/><circle cx='13.2' cy='18.4' r='1.9' fill='%23ffffff' opacity='.85'/></svg>">
 <!-- ApexCharts for the Telemetry dashboard. CDN load avoids a build
      step. Pinned exact, so a CDN release never changes the page under us. -->
@@ -48,10 +57,52 @@
     /* Narrowest a column of the shared card grid may get. Each grid class
        sets its own; this is the value anything unclassed falls back to. */
     --dash-min: 340px;
+    /* Neutrals the panels used as literals until light mode (2026-12-08). */
+    --row-hover: #18212e;
+    --fill-neutral: #475569;
+    --fill-neutral-2: #334155;
+    --fill-lead: #3987e5;
+    --ana-card-a: #182238;
+    --ana-card-b: #121a28;
+    --ana-border: #263149;
+    --map-empty: #21262d;
+    --map-stroke: #30363d;
+    --map-bg: rgba(11,16,24,.45);
+    --on-accent: #000;
+    --chart-mode: dark;
     /* Dark native scrollbars and form controls. Without it the scrolling
        lists inside cards drew a white scrollbar on a dark card. */
     color-scheme: dark;
   }
+  /* Light mode: its own steps, not an inversion. Series values are the
+     dataviz reference light steps, run through its validator on #ffffff.
+     Applied when the OS asks for light and the reader has not chosen dark,
+     or when the reader chose light. */
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg: #f4f6f9; --surface: #ffffff; --surface-hover: #eef1f5; --border: #d5dce6;
+      --text: #0f172a; --text-dim: #526072;
+      --accent: #1f6fd1; --green: #0d7a3a; --red: #d1344f; --orange: #a86200; --purple: #6a4ce2;
+      --pf-in: #257de0; --pf-cost: #f47230;
+      --row-hover: #eef3fa; --fill-neutral: #94a3b8; --fill-neutral-2: #cbd5e1; --fill-lead: #257de0;
+      --ana-card-a: #ffffff; --ana-card-b: #f7f9fc; --ana-border: #d5dce6;
+      --map-empty: #e3e8ef; --map-stroke: #c3ccd8; --map-bg: #eef3f8;
+      --on-accent: #fff; --chart-mode: light;
+      color-scheme: light;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg: #f4f6f9; --surface: #ffffff; --surface-hover: #eef1f5; --border: #d5dce6;
+    --text: #0f172a; --text-dim: #526072;
+    --accent: #1f6fd1; --green: #0d7a3a; --red: #d1344f; --orange: #a86200; --purple: #6a4ce2;
+    --pf-in: #257de0; --pf-cost: #f47230;
+    --row-hover: #eef3fa; --fill-neutral: #94a3b8; --fill-neutral-2: #cbd5e1; --fill-lead: #257de0;
+    --ana-card-a: #ffffff; --ana-card-b: #f7f9fc; --ana-border: #d5dce6;
+    --map-empty: #e3e8ef; --map-stroke: #c3ccd8; --map-bg: #eef3f8;
+    --on-accent: #fff; --chart-mode: light;
+    color-scheme: light;
+  }
+  .theme-btn { min-width: 64px; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro', system-ui, sans-serif;
@@ -175,7 +226,7 @@
   /* As tall as its width allows, up to 420 px: a world map is about twice
      as wide as it is tall, so a fixed height in a narrow card was mostly
      empty box. */
-  .heat-map { position: relative; width: 100%; aspect-ratio: 2 / 1; min-height: 240px; max-height: 420px; border-radius: 10px; background: rgba(11,16,24,.45); outline: 1px solid transparent; transition: outline-color .15s; }
+  .heat-map { position: relative; width: 100%; aspect-ratio: 2 / 1; min-height: 240px; max-height: 420px; border-radius: 10px; background: var(--map-bg); outline: 1px solid transparent; transition: outline-color .15s; }
   .heat-map.active { outline-color: var(--accent); }
   .heat-canvas { position: absolute; inset: 0; cursor: grab; }
   .heat-canvas:active { cursor: grabbing; }
@@ -214,9 +265,9 @@
   .share-row:hover, .share-row:focus-visible { background: var(--surface-hover); outline: none; }
   .share-label { color: var(--text); line-height: 1.3; overflow-wrap: break-word; }
   .share-track { height: 10px; }
-  .share-fill { display: block; height: 100%; background: #475569; border-radius: 0 4px 4px 0; }
-  .share-row.lead .share-fill { background: #3987e5; }
-  .share-row.other .share-fill { background: #334155; }
+  .share-fill { display: block; height: 100%; background: var(--fill-neutral); border-radius: 0 4px 4px 0; }
+  .share-row.lead .share-fill { background: var(--fill-lead); }
+  .share-row.other .share-fill { background: var(--fill-neutral-2); }
   .share-value { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
   .share-pct { text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
   .share-empty { color: var(--text-dim); font-size: 13px; text-align: center; padding: 24px 0; }
@@ -225,7 +276,7 @@
   details.share-group > summary .share-label::before { content: '\25B8'; display: inline-block; width: 1em; color: var(--text-dim); }
   details.share-group[open] > summary .share-label::before { content: '\25BE'; }
   .share-row.child .share-label { padding-left: 1.6em; color: var(--text-dim); }
-  .share-row.child .share-fill { background: #334155; }
+  .share-row.child .share-fill { background: var(--fill-neutral-2); }
   .stack-bar { display: flex; gap: 2px; height: 14px; margin: 4px 0 12px; }
   .stack-seg { height: 100%; min-width: 2px; }
   .stack-seg:first-child { border-radius: 4px 0 0 4px; }
@@ -281,7 +332,7 @@
   .pf-axis { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-dim); margin-top: 2px; }
   .ana-head h3 { margin: 0; font-size: 24px; text-transform: none; letter-spacing: 0; color: var(--text); }
   .ana-head span { color: var(--text-dim); font-size: 14px; }
-  .ana .card { background: linear-gradient(165deg, #182238 0%, #121a28 70%); border: 1px solid #263149; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+  .ana .card { background: linear-gradient(165deg, var(--ana-card-a) 0%, var(--ana-card-b) 70%); border: 1px solid var(--ana-border); border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
   .ana-kpi { position: relative; overflow: hidden; padding: 20px 20px 96px; min-height: 182px; }
   .ana-kpi-top { display: flex; gap: 14px; align-items: flex-start; }
   .ana-icon { flex: 0 0 48px; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; }
@@ -290,8 +341,8 @@
   .ana-kpi .card-value { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .ana-delta { margin-left: auto; text-align: right; font-size: 12px; color: var(--text-dim); white-space: nowrap; }
   .ana-chip { display: inline-block; font-size: 13px; font-weight: 700; padding: 3px 8px; border-radius: 8px; margin-bottom: 6px; }
-  .ana-chip.good { color: #34d399; background: rgba(52,211,153,.14); }
-  .ana-chip.bad { color: #fb7185; background: rgba(251,113,133,.14); }
+  .ana-chip.good { color: var(--green); background: rgba(52,211,153,.14); }
+  .ana-chip.bad { color: var(--red); background: rgba(251,113,133,.14); }
   .ana-chip.flat { color: var(--text-dim); background: rgba(148,163,184,.14); }
   .ana-spark { position: absolute; left: 0; right: 0; bottom: 0; height: 88px; }
   .ana-spark .spark-peak { height: 14px; padding: 0 12px; text-align: right; font-size: 11px; line-height: 14px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
@@ -301,7 +352,7 @@
   .ana-spark .spark-axis { display: flex; justify-content: space-between; height: 18px; padding: 0 12px; font-size: 11px; line-height: 18px; color: var(--text-dim); }
   .spark-col { position: absolute; top: 0; bottom: 0; }
   .spark-col::after { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px solid var(--text-dim); opacity: 0; }
-  .spark-dot { position: absolute; left: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; box-shadow: 0 0 0 2px #121a28; opacity: 0; z-index: 2; }
+  .spark-dot { position: absolute; left: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; box-shadow: 0 0 0 2px var(--ana-card-b); opacity: 0; z-index: 2; }
   .spark-tip { position: absolute; bottom: calc(100% + 16px); left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 12px; padding: 4px 8px; border-radius: 6px; background: #0b1220; border: 1px solid #263149; color: var(--text); opacity: 0; pointer-events: none; z-index: 3; font-variant-numeric: tabular-nums; }
   .spark-l .spark-tip { left: 0; transform: none; }
   .spark-r .spark-tip { left: auto; right: 0; transform: none; }
@@ -345,7 +396,7 @@
     position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: 1px 0 0 var(--border);
   }
   .table-wrap.sticky-col thead th:first-child { z-index: 3; }
-  .table-wrap.sticky-col tr:hover td:first-child { background: #18212e; }
+  .table-wrap.sticky-col tr:hover td:first-child { background: var(--row-hover); }
   .table-wrap.nowrap th, .table-wrap.nowrap td { white-space: nowrap; }
   /* The user table: 22 columns never fit, so cells stay on one line, the
      table scrolls sideways, and both the name and the actions stay put. */
@@ -353,7 +404,7 @@
   #user-table th:last-child, #user-table td:last-child {
     position: sticky; right: 0; z-index: 1; background: var(--surface); box-shadow: -1px 0 0 var(--border);
   }
-  #user-table tr:hover td:last-child { background: #18212e; }
+  #user-table tr:hover td:last-child { background: var(--row-hover); }
   .cell-sub { font-size: 11px; color: var(--text-dim); }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th { text-align: left; padding: 10px 14px; color: var(--text-dim); font-weight: 500; border-bottom: 1px solid var(--border); font-size: 12px; }
@@ -464,8 +515,8 @@
   .perf-share { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
   .perf-share-row { display: grid; grid-template-columns: minmax(100px, 240px) 1fr 52px 80px; gap: 10px; align-items: center; font-size: 12px; }
   .perf-share-row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .perf-share-bar { height: 8px; background: rgba(255,255,255,0.06); border-radius: 2px; overflow: hidden; }
-  .perf-share-bar > i { display: block; height: 100%; background: #3987e5; border-radius: 0 2px 2px 0; }
+  .perf-share-bar { height: 8px; background: var(--surface-hover); border-radius: 2px; overflow: hidden; }
+  .perf-share-bar > i { display: block; height: 100%; background: var(--fill-lead); border-radius: 0 2px 2px 0; }
   .perf-multiples { --dash-min: 230px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-bottom: 12px; }
   .perf-mini { border: 1px solid var(--border); border-radius: 8px; padding: 8px 8px 0; min-width: 0; }
   .perf-mini .t { font-size: 12px; display: flex; justify-content: space-between; gap: 6px; }
@@ -626,6 +677,7 @@
         <option value="90">Last 90 days</option>
       </select>
       <button class="refresh-btn" onclick="refresh()">Refresh</button>
+      <button class="refresh-btn theme-btn" id="theme-btn" onclick="cycleTheme()" title="Theme: follows the system until you pick one">Auto</button>
     </div>
   </div>
 
@@ -635,7 +687,7 @@
        only takes screen space when there's something to see. -->
   <div id="cert-pin-banner" style="display:none;margin:12px 0;padding:12px 14px;border-radius:8px;font-size:13px;line-height:1.4;">
     <span id="cert-pin-banner-text"></span>
-    <span id="cert-pin-banner-meta" style="margin-left:8px;color:rgba(255,255,255,0.65);font-size:11px;"></span>
+    <span id="cert-pin-banner-meta" style="margin-left:8px;color:var(--text-dim);font-size:11px;"></span>
   </div>
 
   <!-- Tabs. role/tabindex/aria-selected make the strip reachable by
@@ -1040,7 +1092,7 @@
         <div style="display:flex;gap:8px;align-items:center">
           <span id="config-editor-status" style="font-size:12px;color:var(--text-dim)"></span>
           <button class="refresh-btn" onclick="openSyncFromBundle()" style="background:var(--bg);color:var(--text);border:1px solid var(--border)">Sync from bundle…</button>
-          <button class="refresh-btn" onclick="saveConfig()" style="background:var(--green);color:#000;font-weight:600">Save</button>
+          <button class="refresh-btn" onclick="saveConfig()" style="background:var(--green);color:var(--on-accent);font-weight:600">Save</button>
         </div>
       </div>
       <textarea id="config-editor" style="width:100%;min-height:500px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:12px;font-family:'SF Mono',Menlo,monospace;font-size:13px;resize:vertical;tab-size:2" spellcheck="false"></textarea>
@@ -1061,7 +1113,7 @@
         <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;align-items:center">
           <span id="sync-modal-status" style="font-size:11px;color:var(--text-dim);margin-right:auto"></span>
           <button class="refresh-btn" onclick="closeSyncFromBundle()" style="background:var(--bg)">Cancel</button>
-          <button class="refresh-btn" onclick="applySyncFromBundle()" style="background:var(--accent);color:#000;font-weight:600">Apply selected</button>
+          <button class="refresh-btn" onclick="applySyncFromBundle()" style="background:var(--accent);color:var(--on-accent);font-weight:600">Apply selected</button>
         </div>
       </div>
     </div>
@@ -1072,7 +1124,7 @@
     <div id="tab-campaigns-state" class="panel-state"><span id="tab-campaigns-state-text"></span><button id="tab-campaigns-state-retry" class="refresh-btn" onclick="panelRetry('tab-campaigns')" style="display:none">Retry</button></div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
       <h3 style="margin:0">Promo Campaigns</h3>
-      <button class="refresh-btn" onclick="newCampaign()" style="background:var(--green);color:#000;font-weight:600">+ New campaign</button>
+      <button class="refresh-btn" onclick="newCampaign()" style="background:var(--green);color:var(--on-accent);font-weight:600">+ New campaign</button>
     </div>
     <p style="color:var(--text-dim);font-size:13px;margin-bottom:16px">Server-decided promo campaigns. GP owns targeting, frequency and scheduling; <code style="color:var(--accent)">variants</code> carry the app-facing render payload. The decision engine picks what (and whether) to show per device at <code style="color:var(--accent)">app_start</code>.</p>
     <div id="campaign-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(300px,30%)),1fr));gap:12px;margin-bottom:16px"></div>
@@ -1085,7 +1137,7 @@
           <span id="campaign-editor-status" style="font-size:12px;color:var(--text-dim)"></span>
           <button class="refresh-btn" onclick="deleteCampaign()" id="campaign-delete-btn" style="background:var(--bg);color:var(--red);border:1px solid var(--border)">Delete</button>
           <button class="refresh-btn" onclick="closeCampaign()" style="background:var(--bg);color:var(--text);border:1px solid var(--border)">Cancel</button>
-          <button class="refresh-btn" onclick="saveCampaign()" style="background:var(--green);color:#000;font-weight:600">Save</button>
+          <button class="refresh-btn" onclick="saveCampaign()" style="background:var(--green);color:var(--on-accent);font-weight:600">Save</button>
         </div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px;margin-bottom:16px">
@@ -1218,7 +1270,7 @@
     <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap">
       <input id="tx-meeting-id" placeholder="meeting_id (e.g. 3B2BFDE9-EEBB-4C2C-9D6E-5BE63CCBF257)" style="flex:1;min-width:340px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:9px 12px;font-family:monospace;font-size:12px">
       <button class="refresh-btn" onclick="loadTranscripts()" style="background:var(--bg);color:var(--text);border:1px solid var(--border)">Load</button>
-      <button class="refresh-btn" id="tx-clean-btn" onclick="cleanTranscript()" style="background:var(--green);color:#000;font-weight:600">Clean now</button>
+      <button class="refresh-btn" id="tx-clean-btn" onclick="cleanTranscript()" style="background:var(--green);color:var(--on-accent);font-weight:600">Clean now</button>
     </div>
     <div id="tx-status" style="font-size:12px;color:var(--text-dim);margin-bottom:12px"></div>
     <div style="display:flex;gap:14px;flex-wrap:wrap">
@@ -1240,7 +1292,7 @@
     <p style="color:var(--text-dim);font-size:13px;margin-bottom:16px">Control which model serves each query type per app and subscription tier. Changes take effect immediately.</p>
     <div id="routing-grid"></div>
     <div style="margin-top:12px;display:flex;gap:8px">
-      <button id="routing-save-btn" class="refresh-btn" onclick="saveRouting()" style="background:var(--green);color:#000;font-weight:600">Save Changes</button>
+      <button id="routing-save-btn" class="refresh-btn" onclick="saveRouting()" style="background:var(--green);color:var(--on-accent);font-weight:600">Save Changes</button>
       <span id="routing-tab-status" style="font-size:12px;color:var(--text-dim);line-height:32px" aria-live="polite"></span>
     </div>
   </div>
@@ -1987,13 +2039,67 @@ window.addEventListener('hashchange', () => {
 // Chart instances cached so re-renders update in place instead of leaking.
 const _telCharts = {};
 
-// Dark theme that matches the rest of the admin surface.
+// Chart theme, read from the CSS tokens at render time so a chart drawn in
+// light mode gets light ink. Charts are redrawn when the theme changes.
+function _cssVar(name) {
+  try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); } catch (e) { return ''; }
+}
+function _isLight() { return _cssVar('--chart-mode') === 'light'; }
+// Auto -> Light -> Dark -> Auto. The choice is a per-browser convenience; if
+// storage is blocked the page still switches, it just forgets on reload.
+function _themeChoice() { return document.documentElement.dataset.theme || 'auto'; }
+function _paintThemeBtn() {
+  const b = document.getElementById('theme-btn');
+  if (!b) return;
+  const c = _themeChoice();
+  b.textContent = c === 'auto' ? 'Auto' : c === 'light' ? 'Light' : 'Dark';
+  b.title = c === 'auto' ? 'Theme follows the system. Click for light.' : `Theme: ${c}. Click to change.`;
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _paintThemeBtn); else _paintThemeBtn();
+function cycleTheme() {
+  const next = {auto: 'light', light: 'dark', dark: 'auto'}[_themeChoice()] || 'auto';
+  if (next === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = next;
+  try { next === 'auto' ? localStorage.removeItem('gp-admin-theme') : localStorage.setItem('gp-admin-theme', next); } catch (e) {}
+  _paintThemeBtn();
+  // Charts and maps bake their colours in when drawn: redraw the view.
+  if (typeof refresh === 'function') { try { refresh(); } catch (e) {} }
+}
 const _telTheme = {
   mode: 'dark',
   palette: 'palette3',  // ApexCharts built-in vibrant palette
 };
 const _telForeground = '#94a3b8';
 const _telGrid = '#293342';
+// Every series colour the charts use (picked for the dark surface) mapped to
+// a light-surface step of the same hue: the dataviz reference light steps,
+// validated on #ffffff (2026-12-08). Values not listed pass through.
+const _LIGHT_STEPS = {
+  '#58a6ff': '#257de0', '#4c9aff': '#257de0', '#3987e5': '#257de0', '#6c8cff': '#3b5bdb',
+  '#79c0ff': '#1b5fae', '#a5d6ff': '#84b9f3', '#86b6ef': '#84b9f3', '#388bfd': '#1f6fd1',
+  '#3fb950': '#008a17', '#34d399': '#008a17',
+  '#d29922': '#d28e05', '#fbbf24': '#d28e05', '#fab219': '#d28e05',
+  '#bc8cff': '#6a4ce2', '#b48cff': '#6a4ce2', '#a78bfa': '#6a4ce2', '#9085e9': '#6a4ce2',
+  '#ff7b72': '#ec4647', '#f85149': '#ec4647', '#fb7185': '#ec4647',
+  '#f0883e': '#f47230', '#38bdf8': '#0a8fa8', '#f472b6': '#d6457f',
+  '#199e70': '#0a7d5e', '#8b949e': '#6e7781', '#94a3b8': '#6e7781', '#475569': '#94a3b8',
+  '#293342': '#d5dce6', '#21262d': '#d5dce6', '#161b22': '#ffffff',
+  // the activity heatmap's green ladder, light to dark on a light card
+  '#0e4429': '#9be9a8', '#006d32': '#40c463', '#26a641': '#30a14e', '#39d353': '#216e39',
+};
+function _themeColor(c) {
+  return typeof c === 'string' && _isLight() ? (_LIGHT_STEPS[c.toLowerCase()] || c) : c;
+}
+// Swap every colour string in a chart's options for its light step.
+function _lightenOptions(o) {
+  if (Array.isArray(o)) return o.map(_lightenOptions);
+  if (o && typeof o === 'object' && Object.getPrototypeOf(o) === Object.prototype) {
+    const out = {};
+    for (const k of Object.keys(o)) out[k] = _lightenOptions(o[k]);
+    return out;
+  }
+  return typeof o === 'string' && /^#[0-9a-f]{6}$/i.test(o) ? _themeColor(o) : o;
+}
 
 function _renderChart(divId, options) {
   if (_telCharts[divId]) {
@@ -2008,16 +2114,18 @@ function _renderChart(divId, options) {
   // own `chart` (all of them, for type and height) replaced the whole
   // object: sixteen charts lost the transparent background and the hidden
   // toolbar and drew a grey panel with zoom and download buttons.
-  const merged = Object.assign({theme: _telTheme}, options, {
+  const light = _isLight();
+  let merged = Object.assign({theme: light ? Object.assign({}, _telTheme, {mode: 'light'}) : _telTheme}, options, {
     chart: Object.assign({
-      foreColor: _telForeground,
+      foreColor: light ? _cssVar('--text-dim') : _telForeground,
       toolbar: {show: false},
       animations: {enabled: true, speed: 400, animateGradually: {enabled: false}},
       background: 'transparent',
     }, options.chart || {}),
     grid: Object.assign({borderColor: _telGrid, strokeDashArray: 0}, options.grid || {}),
-    tooltip: Object.assign({theme: 'dark'}, options.tooltip || {}),
+    tooltip: Object.assign({theme: light ? 'light' : 'dark'}, options.tooltip || {}),
   });
+  if (light) merged = _lightenOptions(merged);
   _escChartText(merged);
   _telCharts[divId] = new ApexCharts(el, merged);
   _telCharts[divId].render();
@@ -2244,7 +2352,7 @@ function _anaColumns(divId, rows, opts) {
     `<div class="ana-cols" role="img" aria-label="${esc(list.map(r => `${r.label} ${r.value}`).join(', '))}">` +
     list.map((r, n) => `<div class="ana-col" title="${esc(`${r.label}: ${r.value}, ${pct(r.value)}%`)}">` +
       `<div class="ana-col-val">${r.value.toLocaleString()}</div><div class="ana-col-pct">(${pct(r.value)}%)</div>` +
-      `<div class="ana-col-bar" style="height:${(78 * r.value / top).toFixed(1)}%;background:${esc(r.other ? '#475569' : _ANA_PALETTE[n % _ANA_PALETTE.length])}"></div></div>`).join('') +
+      `<div class="ana-col-bar" style="height:${(78 * r.value / top).toFixed(1)}%;background:${esc(_themeColor(r.other ? '#475569' : _ANA_PALETTE[n % _ANA_PALETTE.length]))}"></div></div>`).join('') +
     `</div><div class="ana-col-labels">${list.map(r => `<span>${esc(r.label)}</span>`).join('')}</div>`;
 }
 
@@ -2708,10 +2816,10 @@ function _renderSubscriberTruth(t) {
         : esc(r.email || (r.user_id || '').slice(0, 8))}${(r.linked_devices || 1) > 1 ? ` <span class="badge" title="One person, ${esc(r.linked_devices)} ${r.is_anonymous ? 'devices' : 'accounts'} (linked by a restore or sign-in)">${esc(r.linked_devices)} ${r.is_anonymous ? 'devices' : 'accounts'}</span>` : ''}</td>
       <td>${esc(r.tier || '')}${r.store && r.store !== 'apple' ? ` <span class="badge" title="Bought through ${esc(storeLabel(r.store))}">${esc(storeLabel(r.store))}</span>` : ''}</td>
       <td>${r.current_tier && r.current_tier !== r.tier
-        ? `<span style="color:#d29922" title="Not on the plan's tier: no paid access">${esc(r.current_tier)}</span>`
+        ? `<span style="color:var(--orange)" title="Not on the plan's tier: no paid access">${esc(r.current_tier)}</span>`
         : esc(r.current_tier || '')}</td>
       <td>${stateLabel[r.state] || esc(r.state)}</td>
-      <td>${r.auto_renew === 1 ? (r.state === 'billing_retry' ? 'on <span style="color:var(--text-dim)">(retrying)</span>' : 'on') : r.auto_renew === 0 ? '<span style="color:#ff7b72">off</span>' : '?'}</td>
+      <td>${r.auto_renew === 1 ? (r.state === 'billing_retry' ? 'on <span style="color:var(--text-dim)">(retrying)</span>' : 'on') : r.auto_renew === 0 ? '<span style="color:var(--red)">off</span>' : '?'}</td>
       <td>${offerLabel(r)}</td>
       <td>${r.price_paid == null ? '?' : (r.price_paid > 0 ? `${esc(r.currency || '')} ${esc(r.price_paid)}` : 'free')}</td>
       <td>${esc((r.expires_at || '').slice(0, 10))}</td>
@@ -3533,7 +3641,7 @@ function _renderTelemetry(d, current) {
     plotOptions: {heatmap: {
       shadeIntensity: 0.6,
       colorScale: {ranges: [
-        {from: 0, to: 0, color: '#161b22', name: 'none'},
+        {from: 0, to: 0, color: _isLight() ? _cssVar('--surface-hover') : '#161b22', name: 'none'},
         {from: 1, to: 2, color: '#0e4429', name: '1-2'},
         {from: 3, to: 5, color: '#006d32', name: '3-5'},
         {from: 6, to: 9, color: '#26a641', name: '6-9'},
@@ -4031,10 +4139,10 @@ function renderUserAnalytics(rows) {
         return `<div class="heat-row" data-region="${esc(code)}" role="button" tabindex="0" title="Show ${esc(name)} on the map" onclick="focusHeatMapRegion('users-world-map',${jsArg(code)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
           <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
             <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</span>
-            <span style="white-space:nowrap">${n} · ${act}${grew ? ` <span style=\"color:#3fb950;font-size:11px\" title=\"${grew} new this week\">&#8593;${grew}</span>` : ''}</span>
+            <span style="white-space:nowrap">${n} · ${act}${grew ? ` <span style=\"color:var(--green);font-size:11px\" title=\"${grew} new this week\">&#8593;${grew}</span>` : ''}</span>
           </div>
           <div style="height:3px;background:var(--bg-card);border-radius:2px;margin-top:3px;overflow:hidden">
-            <div style="width:${Math.max(6, Math.round(n / maxC * 100))}%;height:100%;background:#58a6ff"></div>
+            <div style="width:${Math.max(6, Math.round(n / maxC * 100))}%;height:100%;background:var(--accent)"></div>
           </div>
         </div>`;
       }).join('') || '<div style="color:var(--text-dim)">No location data yet.</div>';
@@ -4097,7 +4205,7 @@ function renderUserAnalytics(rows) {
     <div style="display:flex;align-items:center;gap:8px;margin:7px 0">
       <div style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(place)}</div>
       <div style="width:90px;height:6px;background:var(--bg-card);border-radius:3px;overflow:hidden">
-        <div style="width:${Math.round(n / maxN * 100)}%;height:100%;background:#58a6ff"></div></div>
+        <div style="width:${Math.round(n / maxN * 100)}%;height:100%;background:var(--accent)"></div></div>
       <div style="width:22px;text-align:right;color:var(--text-dim)">${n}</div>
     </div>`).join('') || '<div style="color:var(--text-dim)">No location data yet.</div>';
 }
@@ -4487,8 +4595,8 @@ function _drawHeatMap(elId, keepViewport) {
       zoomStep: 1.6,
       zoomAnimate: true,
       regionStyle: {
-        initial: { fill: '#21262d', stroke: '#30363d', strokeWidth: 0.4 },
-        hover: { fill: '#388bfd' },
+        initial: { fill: _cssVar('--map-empty') || '#21262d', stroke: _cssVar('--map-stroke') || '#30363d', strokeWidth: 0.4 },
+        hover: { fill: _themeColor('#388bfd') },
       },
       series: {regions: [{attribute: 'fill', scale: heatScale(values), values: values}]},
       onRegionTooltipShow(event, tooltip, code) {
@@ -4708,8 +4816,9 @@ function usStateCode(region) {
 // would put every country except the biggest at the floor colour, and the
 // map would look almost as uninformative as the bug it replaces.
 function heatScale(values, lo, hi) {
-  lo = lo || [31, 58, 95];      // #1f3a5f
-  hi = hi || [88, 166, 255];    // #58a6ff
+  // Light mode runs pale to dark blue, so busy still reads as strong.
+  lo = lo || (_isLight() ? [204, 224, 248] : [31, 58, 95]);   // #cce0f8 / #1f3a5f
+  hi = hi || (_isLight() ? [26, 93, 176] : [88, 166, 255]);   // #1a5db0 / #58a6ff
   const nums = Object.values(values).filter(n => n > 0);
   const max = nums.length ? Math.max.apply(null, nums) : 1;
   const span = Math.log(1 + max);
@@ -4784,7 +4893,7 @@ async function refreshCertPinBanner() {
   const banner = document.getElementById('cert-pin-banner');
   const text = document.getElementById('cert-pin-banner-text');
   const meta = document.getElementById('cert-pin-banner-meta');
-  const quiet = {bg: 'rgba(255, 255, 255, 0.04)', border: 'rgba(255,255,255,0.18)', fg: 'rgba(255,255,255,0.55)'};
+  const quiet = {bg: 'var(--surface-hover)', border: 'var(--border)', fg: 'var(--text-dim)'};
   let s;
   try {
     s = await adminFetch('/webhooks/admin/cert-pins/status');
@@ -4807,9 +4916,9 @@ async function refreshCertPinBanner() {
   // a quiet line instead of vanishing, because the thing worth seeing
   // in the healthy case is WHICH hosts the health was computed from.
   const palette = s.level === 'red'
-    ? {bg: 'rgba(220, 53, 69, 0.18)', border: '#dc3545', fg: '#ffb3bc'}
+    ? {bg: 'rgba(220, 53, 69, 0.18)', border: '#dc3545', fg: _isLight() ? '#b3261e' : '#ffb3bc'}
     : s.level === 'yellow'
-    ? {bg: 'rgba(255, 193, 7, 0.18)', border: '#ffc107', fg: '#ffe48a'}
+    ? {bg: 'rgba(255, 193, 7, 0.18)', border: '#ffc107', fg: _isLight() ? '#8a5300' : '#ffe48a'}
     : quiet;
   banner.style.background = palette.bg;
   banner.style.borderLeft = `4px solid ${palette.border}`;
@@ -5341,10 +5450,10 @@ async function refresh(filterChanged = false) {
         custom: ({dataPointIndex}) => {
           const d = daily[dataPointIndex];
           return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
-            '<div style="color:#8b949e;margin-bottom:2px">' + esc(d.day) + '</div>' +
-            '<div><span style="color:#58a6ff">●</span> Cost: <b>' + fmtCost(d.cost) + '</b></div>' +
-            '<div><span style="color:#bc8cff">●</span> Requests: <b>' + fmt(d.requests) + '</b></div>' +
-            '<div style="color:' + (d.errors > 0 ? '#f85149' : '#8b949e') + '">' +
+            '<div style="color:var(--text-dim);margin-bottom:2px">' + esc(d.day) + '</div>' +
+            '<div><span style="color:var(--accent)">●</span> Cost: <b>' + fmtCost(d.cost) + '</b></div>' +
+            '<div><span style="color:var(--purple)">●</span> Requests: <b>' + fmt(d.requests) + '</b></div>' +
+            '<div style="color:' + (d.errors > 0 ? 'var(--red)' : 'var(--text-dim)') + '">' +
               '<span>●</span> Errors: <b>' + d.errors + '</b></div>' +
           '</div>';
         },
@@ -6052,14 +6161,14 @@ function _perfXAxis(labels, compact) {
 // time axis. Values lead, labels follow.
 function _perfBucketTip(b) {
   if (!b) return '';
-  const row = (k, v) => `<div><b>${v}</b> <span style="color:#8b949e">${k}</span></div>`;
+  const row = (k, v) => `<div><b>${v}</b> <span style="color:var(--text-dim)">${k}</span></div>`;
   const ttft = b.ttft_n
     ? row(`first token p50 / p95, ${_latPct(b.ttft_coverage)} coverage (${fmt(b.ttft_n)} of ${fmt(b.n)})`, `${fmtMs(b.ttft_p50)} / ${fmtMs(b.ttft_p95)}`) +
       row('generation p50 per call / streaming calls p50', `${fmtMs(b.generation_p50_ms)} / ${fmtMs(b.streaming_p50)}`) +
       row('generation tok/s (streaming calls)', _latTps(b.generation_tokens_per_second))
-    : '<div style="color:#8b949e">no streaming calls, so no first-token data</div>';
+    : '<div style="color:var(--text-dim)">no streaming calls, so no first-token data</div>';
   return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
-    `<div style="color:#8b949e;margin-bottom:2px">${esc(b.bucket)} UTC</div>` +
+    `<div style="color:var(--text-dim);margin-bottom:2px">${esc(b.bucket)} UTC</div>` +
     row('p50 / p95 / p99', `${fmtMs(b.p50)} / ${fmtMs(b.p95)} / ${fmtMs(b.p99)}`) +
     row(`ok, ${fmt(b.errors)} errors (${_latPct(b.error_rate)})`, fmt(b.n)) +
     ttft +
@@ -6213,10 +6322,10 @@ function renderPerfModelShare(d) {
 
 function _perfMiniTip(name, key, t, i) {
   return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
-    `<div style="color:#8b949e">${esc(name)}, ${esc(key)} UTC</div>` +
-    `<div><b>${fmtMs(t.p50 ? t.p50[i] : null)}</b> <span style="color:#8b949e">p50</span></div>` +
-    `<div><b>${fmtMs(t.p95 ? t.p95[i] : null)}</b> <span style="color:#8b949e">p95</span></div>` +
-    `<div><b>${fmt(t.n ? t.n[i] : null)}</b> <span style="color:#8b949e">calls</span></div>` +
+    `<div style="color:var(--text-dim)">${esc(name)}, ${esc(key)} UTC</div>` +
+    `<div><b>${fmtMs(t.p50 ? t.p50[i] : null)}</b> <span style="color:var(--text-dim)">p50</span></div>` +
+    `<div><b>${fmtMs(t.p95 ? t.p95[i] : null)}</b> <span style="color:var(--text-dim)">p95</span></div>` +
+    `<div><b>${fmt(t.n ? t.n[i] : null)}</b> <span style="color:var(--text-dim)">calls</span></div>` +
     '</div>';
 }
 
@@ -6457,7 +6566,7 @@ function renderTierCard(name, t) {
                  placeholder="${t.max_input_tokens === -1 ? 'unlimited' : ''}"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="-1" step="1000">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveProjectChatCap(${jsArg(name)})">Save</button>
         </div>
         <div id="pcc-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px"></div>
@@ -6469,7 +6578,7 @@ function renderTierCard(name, t) {
           <input type="number" id="src-hard-${name}" value="${esc(t.searches_per_month != null ? t.searches_per_month : 0)}"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveSearchCap(${jsArg(name)}, 'searches_per_month')">Save</button>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
@@ -6478,7 +6587,7 @@ function renderTierCard(name, t) {
                  placeholder="none"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveSearchCap(${jsArg(name)}, 'searches_soft_threshold')">Save</button>
         </div>
         <div id="src-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">0 = search disabled (Free)</div>
@@ -6491,7 +6600,7 @@ function renderTierCard(name, t) {
                  placeholder="uncapped"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" step="5">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveGenerationCap(${jsArg(name)})">Save</button>
         </div>
         <div id="gen-cap-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = uncapped; at cap the user is told in chat and answered inline</div>
@@ -6504,7 +6613,7 @@ function renderTierCard(name, t) {
                  placeholder="unlimited"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveRecallWindow(${jsArg(name)})">Save</button>
         </div>
         <div id="recall-window-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = unlimited. Independent of the memory mode cell (Entitlements matrix). Sent to CQ as metadata.max_age_days on every recall. Memory only since 2026-10-15: project chat has its own window below. Nudges read these dials, not tier names. Mirror to the repo after saving.</div>
@@ -6517,7 +6626,7 @@ function renderTierCard(name, t) {
                  placeholder="unlimited"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveProjectChatWindow(${jsArg(name)})">Save</button>
         </div>
         <div id="pc-window-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = unlimited. Drops project chat meeting blocks older than this; fills {recall_window_days} in this tier's own strings (shared strings read the upgrade target's). Mirror to the repo after saving.</div>
@@ -6530,7 +6639,7 @@ function renderTierCard(name, t) {
                  placeholder="no cap"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="1" step="1">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveShareCap(${jsArg(name)})">Save</button>
         </div>
         <div id="share-cap-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">empty = no cap (real bundles run 0.3 to 37 MB; audio is ~14 MB per hour). Over the cap the client gets a 413 naming both numbers. Creations/day: ${esc(t.share_creations_per_day)}.</div>
@@ -6543,7 +6652,7 @@ function renderTierCard(name, t) {
                  placeholder="e.g. 1568"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="256" step="64">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveImageConfig(${jsArg(name)},'max_long_edge')">Save</button>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
@@ -6552,7 +6661,7 @@ function renderTierCard(name, t) {
                  placeholder="0.0-1.0"
                  style="flex:1;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-size:12px;font-family:monospace"
                  min="0" max="1" step="0.05">
-          <button class="refresh-btn" style="background:var(--accent);color:#000;font-weight:600;padding:6px 12px"
+          <button class="refresh-btn" style="background:var(--accent);color:var(--on-accent);font-weight:600;padding:6px 12px"
                   onclick="saveImageConfig(${jsArg(name)},'jpeg_quality')">Save</button>
         </div>
         <div id="img-status-${name}" style="font-size:11px;color:var(--text-dim);margin-top:4px;min-height:12px">GP dictates; SS honors on the chat and generation send path. Model reads to 1568px.</div>

@@ -61,6 +61,7 @@ let _openDetailEmail = null;
 let currentUserTier = '', currentUserId = '', simulationState = null;
 const _telCharts = {};
 const _telForeground = '#fff';
+function _cssVar() { return ''; } function _isLight() { return false; } function _themeColor(c) { return c; }
 const calls = [];
 const fetched = [];
 const els = {};

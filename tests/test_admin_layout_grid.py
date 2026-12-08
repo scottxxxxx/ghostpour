@@ -90,6 +90,7 @@ def test_a_callers_chart_options_extend_the_dark_defaults():
     js = r"""
 const _telCharts = {};
 const _telTheme = {mode: 'dark'}; const _telForeground = '#94a3b8'; const _telGrid = '#293342';
+function _cssVar() { return ''; } function _isLight() { return false; } function _themeColor(c) { return c; }
 let seen = null;
 class ApexCharts { constructor(el, o) { seen = o; } render() {} destroy() {} }
 const document = {getElementById: () => ({})};
@@ -145,6 +146,7 @@ jsVectorMap.maps = {};
 const window = {jsVectorMap, US_STATE_CODE_BY_NAME: {Texas: 'US-TX'}};
 const _heatMaps = {};
 function heatScale() { return {}; }
+function _cssVar() { return ''; } function _isLight() { return false; } function _themeColor(c) { return c; }
 """
 
 _MAP_FNS = ("esc", "jsArg", "_sameCounts", "renderHeatMap", "setHeatMapView", "_heatHint", "_setHeatActive",
