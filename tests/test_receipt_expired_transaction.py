@@ -123,9 +123,13 @@ def test_an_unexpired_transaction_is_granted_without_asking_apple(
 
 @pytest.mark.parametrize("value,expired", [
     (None, False), ("", False), ("not a date", False),
-    ((NOW - timedelta(seconds=5)).isoformat(), True),
-    ((NOW + timedelta(minutes=5)).isoformat(), False),
+    (timedelta(seconds=-5), True),
+    (timedelta(days=1), False),
     ("2026-11-29T12:54:52Z", True),
 ])
 def test_is_expired_reads_apples_dates_and_never_guesses_expired(value, expired):
+    # Offsets are taken from the clock when the test RUNS, not when the file
+    # was collected: CI reached a collection-time "+5 minutes" 18 minutes later.
+    if isinstance(value, timedelta):
+        value = (datetime.now(timezone.utc) + value).isoformat()
     assert rv.is_expired(value) is expired
