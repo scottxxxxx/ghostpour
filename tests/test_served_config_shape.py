@@ -187,6 +187,11 @@ NO_LOCALE_NEEDED = {
         "limits and the daily spend cap. No prose, never reaches a client. "
         "The answer's language follows the question, in the prompt."
     ),
+    "same-task-judge": (
+        "Dials for POST /v1/judge/same-task: a switch the phone reads, pair "
+        "and length limits, a confidence floor and the languages Jev is asked "
+        "in. No prose; the route answers with booleans and machine codes."
+    ),
     "verify-receipt": (
         "Server-side enforcement switch for Apple receipt verification. One "
         "boolean, no prose, never reaches a user. The 400 it gates carries a "
