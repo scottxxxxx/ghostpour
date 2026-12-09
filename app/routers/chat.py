@@ -805,7 +805,8 @@ async def verify_receipt(
     # not that it is still in force, so a past expiry asks Apple about
     # the subscription as it stands NOW: entitled (a renewal the client
     # did not send, or billing grace) goes on, anything else is refused.
-    # A refusal never moves the account's plan, in either direction.
+    # A refusal never moves the account's plan, in either direction; it is
+    # answered 200 with the plan the account already has (see below).
     if identity.verified and not identity.is_xcode and receipt_verification.is_expired(
             identity.expires_at):
         _now_state = None
@@ -823,12 +824,26 @@ async def verify_receipt(
                 "expired=%s apple_entitled=%s", user.id[:8], identity.product_id,
                 identity.expires_at,
                 None if _now_state is None else bool(_now_state.get("entitled")))
-            raise HTTPException(status_code=400, detail={
-                "code": "transaction_expired",
-                "message": "This subscription has ended.",
+            # Answered as the plan the account already has, the same 200 a
+            # replay after a plan_conflict merge gets, and NOT a 400: shipped
+            # SS builds queue every non-200 for replay and show a verify
+            # failure, and the launch sweep re-sends this transaction at
+            # every start (SS Dev, read in SubscriptionManager.swift,
+            # 2026-12-09), so a 400 would be a failure notice per launch.
+            _cur_tier = tier_config.tiers.get(user.tier)
+            return {
+                "status": "ok",
+                "old_tier": user.tier,
+                "new_tier": user.tier,
+                "is_trial": bool(user.is_trial),
+                "monthly_limit_usd": _cur_tier.monthly_cost_limit_usd if _cur_tier else -1,
+                "allocation_resets_at": user.allocation_resets_at,
+                "kept_existing_plan": True,
+                "moved_from_other_account": False,
+                "reason": "transaction_expired",
                 "expires_at": identity.expires_at,
-                "tier": user.tier,
-            })
+                "placeholder_report_count": await _placeholder_report_count(db, user.id),
+            }
         logger.info("verify-receipt: expired transaction, but Apple says the "
                     "subscription is entitled now user=%s", user.id[:8])
 

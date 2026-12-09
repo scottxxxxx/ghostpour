@@ -74,8 +74,12 @@ def test_the_replayed_expired_offer_code_is_refused_and_books_nothing(
     calls = []
     _apple_now(monkeypatch, {"entitled": False, "status": 2, "product_id": PRO}, calls)
     r = _post(client, free_user)
-    assert r.status_code == 400, r.text
-    assert r.json()["detail"]["code"] == "transaction_expired"
+    # 200, the plan the account already has: shipped builds show a failure
+    # notice for any non-200 and re-send this transaction at every launch.
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["reason"] == "transaction_expired" and body["kept_existing_plan"] is True
+    assert body["new_tier"] == "free"
     assert calls == [OTID], "Apple must be asked about the subscription as it stands now"
     assert _row(tmp_db_path, free_user["user_id"]) == ("free", 0)
 
@@ -86,7 +90,8 @@ def test_a_refusal_never_lowers_a_plan_the_account_already_has(
     _signed(monkeypatch, expires=NOW - timedelta(days=10))
     _apple_now(monkeypatch, {"entitled": False})
     r = _post(client, pro_user)
-    assert r.status_code == 400
+    assert r.status_code == 200 and r.json()["new_tier"] == "pro"
+    assert r.json()["reason"] == "transaction_expired"
     assert _row(tmp_db_path, pro_user["user_id"]) == ("pro", 0)
 
 
@@ -94,9 +99,9 @@ def test_when_apple_cannot_be_asked_an_expired_receipt_is_not_granted(
         client, free_user, tmp_db_path, monkeypatch):
     _signed(monkeypatch, expires=NOW - timedelta(days=10))
     _apple_now(monkeypatch, RuntimeError("apple down"))
-    assert _post(client, free_user).status_code == 400
+    assert _post(client, free_user).json().get("reason") == "transaction_expired"
     _apple_now(monkeypatch, None)
-    assert _post(client, free_user).status_code == 400
+    assert _post(client, free_user).json().get("reason") == "transaction_expired"
     assert _row(tmp_db_path, free_user["user_id"]) == ("free", 0)
 
 
