@@ -402,48 +402,18 @@ async def gather_meeting_data(
 
         if call_type == "summary" and prompt_mode in ("AutoSummary", "DeltaSummary", "SummaryConsolidation"):
             # Use the latest summary/consolidation
-            if raw_resp:
-                try:
-                    resp_data = json.loads(raw_resp)
-                    # Anthropic format: content[0].text
-                    content = resp_data.get("content", [])
-                    if content and isinstance(content, list):
-                        text = content[0].get("text", "")
-                    else:
-                        text = resp_data.get("text", "")
-                    if text:
-                        result["summary"] = text
-                except (json.JSONDecodeError, IndexError, KeyError):
-                    pass
+            text = _response_text(raw_resp)
+            if text:
+                result["summary"] = text
 
         elif call_type == "analysis" and prompt_mode == "PostSessionAnalysis":
-            if raw_resp:
-                try:
-                    resp_data = json.loads(raw_resp)
-                    content = resp_data.get("content", [])
-                    if content and isinstance(content, list):
-                        text = content[0].get("text", "")
-                    else:
-                        text = resp_data.get("text", "")
-                    if text:
-                        result["analysis"] = text
-                except (json.JSONDecodeError, IndexError, KeyError):
-                    pass
+            text = _response_text(raw_resp)
+            if text:
+                result["analysis"] = text
 
         elif call_type == "query":
             # Interactive query: extract for research notes
-            response_text = ""
-
-            if raw_resp:
-                try:
-                    resp_data = json.loads(raw_resp)
-                    content = resp_data.get("content", [])
-                    if content and isinstance(content, list):
-                        response_text = content[0].get("text", "")
-                    else:
-                        response_text = resp_data.get("text", "")
-                except (json.JSONDecodeError, IndexError, KeyError):
-                    pass
+            response_text = _response_text(raw_resp)
 
             if response_text:
                 ts = row["request_timestamp"]
@@ -459,11 +429,54 @@ async def gather_meeting_data(
                 result["queries"].append({
                     "timestamp": time_str,
                     "mode": prompt_mode or "Ask",
-                    "question": prompt_mode or "Query",
+                    "question": _query_question(raw_req) or prompt_mode or "Query",
                     "response": first_para,
                 })
 
     return result
+
+
+def _response_text(raw_resp) -> str:
+    """The reply text of a stored provider response.
+
+    Joins every `text` block, so a reply that opens with a `thinking` block
+    (Sonnet 5 summaries since thinking was turned on) still yields its text.
+    Reading only content[0] returned "" for those, and the report then said
+    "(No summary available)" for a meeting with four summaries (0042B2E6,
+    2026-12-09).
+    """
+    if not raw_resp:
+        return ""
+    try:
+        data = json.loads(raw_resp) if isinstance(raw_resp, str) else raw_resp
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    content = data.get("content")
+    if isinstance(content, list):
+        return "".join(b.get("text", "") for b in content
+                       if isinstance(b, dict) and b.get("type", "text") == "text")
+    return data.get("text", "") or ""
+
+
+def _query_question(raw_req) -> str:
+    """The question asked in a live query: the last paragraph of the last
+    user message, which is where the app puts it after the transcript.
+    Returns "" when that paragraph doesn't look like a question someone
+    typed or spoke (too long), so the caller falls back to the mode name."""
+    if not raw_req:
+        return ""
+    try:
+        data = json.loads(raw_req) if isinstance(raw_req, str) else raw_req
+        msgs = [m for m in data.get("messages", []) if m.get("role") == "user"]
+        c = msgs[-1]["content"]
+    except (json.JSONDecodeError, TypeError, AttributeError, IndexError, KeyError):
+        return ""
+    text = c if isinstance(c, str) else "".join(
+        b.get("text", "") for b in c if isinstance(b, dict) and b.get("type", "text") == "text")
+    last = " ".join(text.strip().rsplit("\n\n", 1)[-1].split())
+    return last if 0 < len(last) <= 300 else ""
 
 
 _DEFAULT_TAG_TAXONOMY = [
