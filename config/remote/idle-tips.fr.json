@@ -1,5 +1,5 @@
 {
- "version": 12,
+ "version": 13,
  "initialDelay": 8,
  "displayDuration": 15,
  "pauseDuration": 6,
@@ -19,7 +19,7 @@
   "Activez « Afficher en fiches » dans vos Instructions rapides pour les lire en parlant",
   "Un nom mal compris ? Corriger un mot le corrige dans toute la réunion",
   "Ajoutez des noms dans Noms et mots et je les écrirai à votre façon",
-  "Pendant l'enregistrement, Contrôle Option 1 à 9 lance vos Instructions rapides",
+  "Pendant l'enregistrement, appuyez sur Contrôle + Option et une touche numérique de 1 à 9 pour lancer cette Instruction rapide",
   "Touchez l'orbe pour lancer l'enregistrement",
   "Vos Instructions rapides peuvent prendre une photo quand elles se lancent",
   "Essayez de prendre une photo pour le contexte visuel",

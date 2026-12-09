@@ -1,5 +1,5 @@
 {
- "version": 12,
+ "version": 13,
  "initialDelay": 8,
  "displayDuration": 15,
  "pauseDuration": 6,
@@ -19,7 +19,7 @@
   "Activa «Mostrar como tarjetas» en tus Instrucciones rápidas para leerlas mientras hablas",
   "¿Un nombre mal escuchado? Corregir una palabra lo corrige en toda la reunión",
   "Agrega nombres en Nombres y palabras y los escribiré como tú quieres",
-  "Mientras grabas, Control Opción 1 a 9 ejecuta tus Instrucciones rápidas",
+  "Mientras grabas, pulsa Control + Opción y una tecla numérica del 1 al 9 para ejecutar esa Instrucción rápida",
   "Toca el orbe para empezar a grabar",
   "Tus Instrucciones rápidas pueden tomar una foto al ejecutarse",
   "Prueba a tomar una foto para dar contexto visual",
