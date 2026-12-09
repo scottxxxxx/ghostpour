@@ -137,7 +137,7 @@ async def degraded_notify_reason(db, *, scope: str) -> str | None:
         return None
 
     cur = await db.execute(
-        "SELECT 1 FROM alert_incidents WHERE fingerprint = ? AND email_sent_at > ? LIMIT 1",
+        "SELECT 1 FROM alert_incidents WHERE fingerprint = ? AND notified_at > ? LIMIT 1",
         (f"cq_recall_degraded:scope={scope}",
          (now - timedelta(hours=NOTIFY_COOLDOWN_HOURS)).isoformat()))
     if await cur.fetchone():

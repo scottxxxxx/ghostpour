@@ -506,7 +506,7 @@ async def report_incident(
 
     # 2) Look up open incident by fingerprint.
     cursor = await db.execute(
-        "SELECT id, trigger_count, first_seen_at, email_sent_at FROM alert_incidents "
+        "SELECT id, trigger_count, first_seen_at, notified_at FROM alert_incidents "
         "WHERE fingerprint = ? AND resolved_at IS NULL",
         (fingerprint,),
     )
@@ -576,6 +576,12 @@ async def _notify_incident(
 ) -> tuple[list[str], str | None]:
     """The operator push and the emails for one incident. Returns who was
     emailed and, when nobody was, why. Never raises."""
+    # Stamped first and unconditionally: "notified" means we tried once, so
+    # a repeat of the open incident never pushes or emails again, even when
+    # there were no recipients or the send failed.
+    await db.execute("UPDATE alert_incidents SET notified_at = ? WHERE id = ?",
+                     (now, incident_id))
+    await db.commit()
     recipients = await _active_recipients_for(db, category)
 
     # The operator's phone, independent of the email recipients: an outage

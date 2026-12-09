@@ -83,6 +83,25 @@ def test_a_repeat_of_an_open_incident_does_not_push_again(world, client, tmp_db_
     assert len(world) == 1
 
 
+def test_an_incident_opened_quietly_pushes_once_when_it_becomes_worth_telling(world, client, tmp_db_path):
+    """notify=False records without a push; the first notify=True on the
+    same open incident pushes, and later repeats do not (no email
+    recipients here, so nothing but the notified stamp can stop them)."""
+    async def go():
+        db = await _db(tmp_db_path)
+        try:
+            kw = dict(category="provider_budget_exhausted", subject="quiet_then_loud",
+                      details={}, from_addr="x@y")
+            await alerting.report_incident(db, notify=False, **kw)
+            assert world == []
+            for _ in range(3):
+                await alerting.report_incident(db, notify=True, **kw)
+        finally:
+            await db.close()
+    _run(go())
+    assert len(world) == 1
+
+
 def test_the_bundled_categories_include_the_test_account_latch():
     # 09-30 handoff: the automation latch (#1060) switches a test account off
     # until Scott clears it, so it has to reach his phone, not only email.
