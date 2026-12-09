@@ -796,6 +796,42 @@ async def verify_receipt(
                 },
             )
 
+    # An EXPIRED transaction is not a purchase (2026-12-09). A client
+    # re-sent the Apple-signed transaction of a free offer code that
+    # Apple had expired ten days earlier; the signature verified, nothing
+    # read expiresDate, and the account went back to Pro with $14.99
+    # booked, while Apple held no new transaction. Seven grants like it
+    # since September. A signature proves Apple issued the transaction,
+    # not that it is still in force, so a past expiry asks Apple about
+    # the subscription as it stands NOW: entitled (a renewal the client
+    # did not send, or billing grace) goes on, anything else is refused.
+    # A refusal never moves the account's plan, in either direction.
+    if identity.verified and not identity.is_xcode and receipt_verification.is_expired(
+            identity.expires_at):
+        _now_state = None
+        if identity.original_transaction_id:
+            try:
+                from app.services import app_store_server_api as _assa
+                _now_state = await _assa.get_subscription_state(
+                    identity.original_transaction_id)
+            except Exception as e:  # fails closed: an expired receipt is not granted
+                logger.warning("verify-receipt: Apple lookup for an expired "
+                               "transaction failed: %s", e)
+        if not (_now_state and _now_state.get("entitled")):
+            logger.warning(
+                "verify-receipt: refused an expired transaction user=%s product=%s "
+                "expired=%s apple_entitled=%s", user.id[:8], identity.product_id,
+                identity.expires_at,
+                None if _now_state is None else bool(_now_state.get("entitled")))
+            raise HTTPException(status_code=400, detail={
+                "code": "transaction_expired",
+                "message": "This subscription has ended.",
+                "expires_at": identity.expires_at,
+                "tier": user.tier,
+            })
+        logger.info("verify-receipt: expired transaction, but Apple says the "
+                    "subscription is entitled now user=%s", user.id[:8])
+
     # StoreKit environment, so this purchase can be told apart from a
     # TestFlight one downstream (revenue reporting, purchase alerts).
     _environment = await _resolve_storekit_environment(

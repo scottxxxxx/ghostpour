@@ -431,6 +431,26 @@ def resolve_identity(body, settings, remote_configs: dict | None = None) -> Tran
     )
 
 
+def is_expired(expires_at: str | None, now=None) -> bool:
+    """True when Apple's expiresDate (ISO-8601) is in the past.
+
+    False for None: a product with no expiry (an unlock) or nothing
+    signed. False for an unreadable value too, logged, because guessing
+    True here refuses a paying customer.
+    """
+    if not expires_at:
+        return False
+    from datetime import datetime, timezone
+    try:
+        when = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+    except ValueError:
+        logger.warning("receipt_expiry_unreadable value=%r", expires_at)
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when <= (now or datetime.now(timezone.utc))
+
+
 async def confirm_unsigned_with_apple(identity: TransactionIdentity, body,
                                       settings) -> TransactionIdentity | None:
     """Ask Apple about an UNSIGNED claim. A verified identity, or None.
