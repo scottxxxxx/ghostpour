@@ -17,6 +17,11 @@ from app.services import app_registry
 
 # The literals, as they were (origin/main 30fb0e08).
 OLD_ANONYMOUS_APPS = frozenset({"shouldersurf", "n400", "i765", "techrehearsal"})
+# Apps registered after the move, each on its own ruling. They open the
+# anonymous door from apps.yml only: the fallback registry, served when
+# apps.yml cannot be read, must keep answering the old literal exactly.
+# contextmeter: Scott, 2026-12-09, $5 a month flat (config/apps.yml).
+ADDED_ANONYMOUS_APPS = frozenset({"contextmeter"})
 OLD_COUNTRY_ONLY_APPS = frozenset({"shouldersurf"})
 OLD_UNNAMESPACED_APP = "shouldersurf"
 OLD_APP_NAMES = {"shouldersurf": "Shoulder Surf", "techrehearsal": "Tech Rehearsal"}
@@ -37,7 +42,8 @@ def registry(request, monkeypatch):
 
 
 def test_flags_match_the_old_literals(registry):
-    assert app_registry.anonymous_apps() == OLD_ANONYMOUS_APPS
+    expected = OLD_ANONYMOUS_APPS | (ADDED_ANONYMOUS_APPS if registry == "apps.yml" else frozenset())
+    assert app_registry.anonymous_apps() == expected
     assert app_registry.country_only_geo_apps() == OLD_COUNTRY_ONLY_APPS
     assert app_registry.legacy_unnamespaced_app_id() == OLD_UNNAMESPACED_APP
     assert app_registry.tier_app_id() == "shouldersurf"
@@ -50,7 +56,7 @@ def test_the_import_time_constants_match_the_old_literals():
     from app.services.cta_purchases import APP as CTA_APP
     from app.services.return_visits import APP as RV_APP
     from app.services.usage_tracker import COUNTRY_ONLY_APPS
-    assert ANONYMOUS_APPS == OLD_ANONYMOUS_APPS
+    assert ANONYMOUS_APPS == OLD_ANONYMOUS_APPS | ADDED_ANONYMOUS_APPS
     assert COUNTRY_ONLY_APPS == OLD_COUNTRY_ONLY_APPS
     assert _UNNAMESPACED_APP == OLD_UNNAMESPACED_APP
     assert CTA_APP == RV_APP == "shouldersurf"
@@ -107,7 +113,7 @@ def test_registry_view_of_apps_yml():
     from app.routers import config as config_router
     config_router.load_apps(force=True)
     apps = app_registry.all_apps()
-    assert set(apps) == {"shouldersurf", "techrehearsal", "n400", "i765"}
+    assert set(apps) == {"shouldersurf", "techrehearsal", "n400", "i765", "contextmeter"}
     assert apps["n400"].platforms == ("ios", "android")
     assert apps["shouldersurf"].store_package("apple") == "com.shouldersurf.ShoulderSurf"
     assert apps["shouldersurf"].store_package("google_play") is None
@@ -197,11 +203,14 @@ OLD_NO_NEW_USER_PUSH_APPS = frozenset({"n400", "i765", "techrehearsal"})
 
 
 def test_the_five_moved_lists_match_the_old_literals(registry):
-    assert app_registry.strict_app_claim_apps() == OLD_STRICT_APP_CLAIM_APPS
+    # contextmeter (2026-12-09) joined three lists from apps.yml; the fallback
+    # registry keeps the old literals exactly.
+    cm = frozenset({"contextmeter"}) if registry == "apps.yml" else frozenset()
+    assert app_registry.strict_app_claim_apps() == OLD_STRICT_APP_CLAIM_APPS | cm
     assert app_registry.place_geo_apps() == OLD_PLACE_APPS
-    assert app_registry.anonymous_spend_carry_apps() == OLD_CARRY_APPS
+    assert app_registry.anonymous_spend_carry_apps() == OLD_CARRY_APPS | cm
     assert app_registry.usage_log_expiring_apps() == OLD_USAGE_LOG_EXPIRING_APPS
-    assert app_registry.quiet_anonymous_mint_apps() == OLD_NO_NEW_USER_PUSH_APPS
+    assert app_registry.quiet_anonymous_mint_apps() == OLD_NO_NEW_USER_PUSH_APPS | cm
 
 
 def test_the_moved_lists_follow_apps_yml(monkeypatch):

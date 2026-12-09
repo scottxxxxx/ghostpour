@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "server_only": true,
+  "_comment": [
+    "ContextMeter's spend ceiling (Scott, 2026-12-09: $5 a month flat).",
+    "monthly_cost_limit_usd is per account per UTC month. The anonymous block",
+    "is the gate on the door: per_install_lifetime_usd is required for the",
+    "door to serve at all (anonymous_budget.caps), set at a year of the",
+    "monthly cap; daily_all_installs_usd bounds every anonymous install",
+    "together, so minting fresh installs cannot spend more than $0.50 a day.",
+    "At roughly 2 cents a call that is about 25 calls a day across all installs.",
+    "",
+    "Per config/remote/OWNERSHIP.md, ADDING this file propagates on boot but",
+    "CHANGING a number does not: push through PUT /webhooks/admin/config/contextmeter/budget."
+  ],
+  "monthly_cost_limit_usd": 5,
+  "anonymous": {
+    "per_install_lifetime_usd": 60,
+    "daily_all_installs_usd": 0.5,
+    "install_allowance_used": {
+      "kind": "install_allowance_used",
+      "text": {"en": "ContextMeter has used its GhostPour allowance."},
+      "action": null
+    },
+    "daily_capacity_reached": {
+      "kind": "daily_capacity_reached",
+      "text": {"en": "GhostPour has done enough loop prompts for today. Try again tomorrow."},
+      "action": null
+    }
+  },
+  "exhausted": {
+    "kind": "budget_exhausted",
+    "text": {"en": "This month's GhostPour allowance is used. It renews at the start of next month."},
+    "renews_prefix": {"en": "Renews"},
+    "action": null
+  }
+}
