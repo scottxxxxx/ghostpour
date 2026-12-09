@@ -1,5 +1,5 @@
 {
- "version": 12,
+ "version": 13,
  "initialDelay": 8,
  "displayDuration": 15,
  "pauseDuration": 6,
@@ -19,7 +19,7 @@
   "Turn on cue cards for a Quick Prompt to glance while you talk",
   "Misheard a name? Fix a Word fixes it across the meeting",
   "Add names in Names and Words and I'll spell them your way",
-  "While recording, Control Option 1 to 9 runs your Quick Prompts",
+  "While recording, press Control-Option and a number key from 1 to 9 to run that Quick Prompt",
   "Tap the orb to start recording",
   "A Quick Prompt can take a picture when it runs",
   "Try capturing a photo for visual context",

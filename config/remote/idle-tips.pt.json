@@ -1,5 +1,5 @@
 {
- "version": 12,
+ "version": 13,
  "initialDelay": 8,
  "displayDuration": 15,
  "pauseDuration": 6,
@@ -19,7 +19,7 @@
   "Ative \"Mostrar em cartões\" nos seus Prompts rápidos para consultar enquanto fala",
   "Nome errado? Corrigir uma palavra corrige na reunião inteira",
   "Adicione nomes em Nomes e palavras e eu escrevo do seu jeito",
-  "Durante a gravação, Control Option 1 a 9 executa seus Prompts rápidos",
+  "Durante a gravação, pressione Control + Option e uma tecla numérica de 1 a 9 para executar esse Prompt rápido",
   "Toque no orbe para começar a gravar",
   "Seus Prompts rápidos podem tirar uma foto ao serem executados",
   "Experimente tirar uma foto para dar contexto visual",
