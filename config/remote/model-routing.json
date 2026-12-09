@@ -1,10 +1,14 @@
 {
-  "version": 47,
+  "version": 48,
   "server_only": true,
   "models": [
     {
       "id": "anthropic/claude-fable-5",
       "label": "Fable 5"
+    },
+    {
+      "id": "anthropic/claude-opus-5-5",
+      "label": "Opus 5.5"
     },
     {
       "id": "anthropic/claude-opus-5",
@@ -359,6 +363,17 @@
           "label": "Interviewer turn, any form after the I-765 (form_code picks the block)",
           "models": {
             "default": "anthropic/claude-sonnet-5"
+          }
+        }
+      }
+    },
+    "contextmeter": {
+      "label": "ContextMeter",
+      "call_types": {
+        "cm_loop_prompt": {
+          "label": "Loop prompt writer",
+          "models": {
+            "default": "anthropic/claude-opus-5-5"
           }
         }
       }
