@@ -595,6 +595,11 @@ class PatchCreateRequest(BaseModel):
     # and the task would land on no meeting with a 200. extra="allow" already
     # carried it; it is named so the contract is written down.
     meeting_id: str | None = None
+    # CQ #519 (2026-12-09): an explicit link from a commitment or blocker to
+    # ONE person, for SS's owner picker, because CQ's name path returns null
+    # when two people share a name. A plain string: CQ lowercases it. A bad
+    # id is CQ's 422 OWNER_ENTITY_NOT_FOUND, passed through untouched.
+    owner_entity_id: str | None = None
 
 
 @router.post("/quilt/{user_id}/patches")
@@ -622,6 +627,10 @@ class PatchUpdateRequest(BaseModel):
     # type edit has been a silent no-op: 200 back, nothing changed. Two calls
     # at the edge in the retained window, which is why nobody noticed.
     patch_type: str | None = None
+    # CQ #519: the same explicit owner link as on create. "" CLEARS it, and
+    # "" is the clear signal on purpose: the route's None filter below would
+    # eat a null, so null means "not sent" and "" means "remove the owner".
+    owner_entity_id: str | None = None
 
 
 @router.patch("/quilt/{user_id}/patches/{patch_id}")
@@ -1179,6 +1188,12 @@ class ReassignSpeakerRequest(BaseModel):
     # NOT a target. A MODIFIER on to_name, sent WITH it on the retry
     # when the user picked "someone new" from the picker.
     create_new: bool | None = None
+    # CQ #520 (2026-12-09): an idempotency key for SS's offline outbox, so a
+    # resend of the same reassign is recognised rather than applied twice.
+    # extra="allow" already carried it; named so the contract is written
+    # down. The per-label client_id rides speaker-map, whose body is
+    # untyped and forwarded verbatim.
+    client_id: str | None = None
 
 
 @router.post("/quilt/{user_id}/reassign-speaker")
