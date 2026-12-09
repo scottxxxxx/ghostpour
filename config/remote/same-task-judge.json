@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "_comment": [
+    "SS same-task judge (Scott 2026-12-09: build it, every plan). The phone flags a report",
+    "action item that is the same piece of work as an existing task; it judges with Apple's",
+    "on-device model first and calls POST /v1/judge/same-task only when it cannot. Readable by",
+    "the client on purpose: `enabled` is the switch the phone checks before calling, and the",
+    "route refuses with same_task_judge_off while it is false. Only the two task strings and",
+    "the language reach Jev. A language not in `languages` is answered null without a call,",
+    "because Jev is untested outside English. A verdict under `confidence_floor` is null.",
+    "Null always means do not flag."
+  ],
+  "enabled": false,
+  "max_pairs": 10,
+  "max_chars": 400,
+  "confidence_floor": 0.7,
+  "languages": ["en"]
+}
