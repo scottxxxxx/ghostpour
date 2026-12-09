@@ -99,6 +99,9 @@ _CALL_TYPE_TO_CONFIG = {
     # The generic lane (2026-10-29): the same contract with no form in it;
     # the form's block is appended by form_code below.
     "form_interviewer_turn": "i765/interviewer-lane",
+    # ContextMeter (2026-12-09, Scott): writes a /loop prompt from the
+    # fields of its Loops tab. One short call per button click.
+    "cm_loop_prompt": "contextmeter/loop-writer",
 }
 
 

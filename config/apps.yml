@@ -296,3 +296,32 @@ apps:
       own_account_meter: true
     # No `cq` block: I-765 does not use ContextQuilt (its entitlements
     # document disables both recall lanes, as n400's does).
+  contextmeter:
+    dir: contextmeter
+    label: ContextMeter
+    platforms: [macos]
+    bundle_id: com.weirtech.contextmeter
+    # Registered 2026-12-09 on Scott's yes in GP's chat ("Build, $5/month
+    # flat", model Opus 5.5) after ContextMeter asked for one call: the
+    # "Improve with GhostPour" button on its Loops tab, which sends the
+    # fields of a /loop run and gets back a loop prompt (call_type
+    # cm_loop_prompt, config/remote/contextmeter/loop-writer.json). A menu
+    # bar app has no Sign in with Apple, so it comes through the anonymous
+    # door with a stored install_id UUID. The bundle id is NOT in
+    # CZ_APPLE_BUNDLE_ID and does not need to be.
+    anonymous_accounts: true
+    strict_app_claim: true        # a token minted for another app is refused
+    anonymous_spend_carry: true   # a delete and re-mint does not reset the caps
+    quiet_anonymous_mints: true   # no new-account push per anonymous mint
+    # ⚠ The flat cap is PER ACCOUNT, not a pot for the app (app_month_spend_usd
+    # sums by user and app). Scott asked for $5 a month for the app; with one
+    # install that is the same thing. What bounds strangers who mint fresh
+    # installs is the anonymous block in the served document: a daily ceiling
+    # across every anonymous install, which no install can get around.
+    budget:
+      enabled: true
+      shape: flat
+      config_slug: contextmeter/budget
+      monthly_cost_limit_usd: 5
+      own_account_meter: true
+    # No `cq` block: ContextMeter does not use ContextQuilt.
