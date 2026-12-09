@@ -88,3 +88,58 @@ async def purge_observations(db, retention_days: int = RETENTION_DAYS) -> int:
     if cur.rowcount:
         logger.info("recall_observations_purge rows=%d", cur.rowcount)
     return cur.rowcount or 0
+
+
+# --- when a degraded recall is worth an email ----------------------------------
+#
+# 2026-12-08: the alert emailed on EVERY degraded recall. Over the 30 days
+# before, that was 6 timeouts in 697 recalls (0.9%), every one a single
+# full-scope recall for one account that healed on the next call minutes
+# later, and never two in a row. Six emails, nothing anyone could act on.
+# What the alert exists for is the 08-24 shape: a scope that fails over and
+# over (eleven days of Free-lane 500s). So the email follows the pattern,
+# not the single event. The incident row is still written every time, so
+# the dashboard and the rate keep every one.
+#
+# Counted from recall_observations and not from the incident's own
+# trigger_count on purpose: an open incident auto-resolves after 30 quiet
+# minutes, and the people lane often runs slower than that, so a real
+# outage there would reset to 1 forever and never email.
+
+NOTIFY_STREAK = 3            # this many recalls in a row degraded in the scope
+NOTIFY_PER_DAY = 5           # or this many degraded in the scope within 24 hours
+NOTIFY_COOLDOWN_HOURS = 6    # and never more than one email per scope in this long
+
+
+async def degraded_notify_reason(db, *, scope: str) -> str | None:
+    """Why the degraded recall just recorded for `scope` deserves an email,
+    or None when it does not. Call it AFTER record_observation."""
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+
+    cur = await db.execute(
+        "SELECT outcome FROM recall_observations WHERE scope = ? "
+        "ORDER BY created_at DESC LIMIT ?", (scope, NOTIFY_STREAK))
+    last = [r[0] for r in await cur.fetchall()]
+    in_a_row = len(last) == NOTIFY_STREAK and all(o != "ok" for o in last)
+
+    cur = await db.execute(
+        "SELECT COUNT(*) FROM recall_observations WHERE scope = ? "
+        "AND outcome != 'ok' AND created_at > ?",
+        (scope, (now - timedelta(hours=24)).isoformat()))
+    per_day = (await cur.fetchone())[0]
+
+    if in_a_row:
+        reason = f"{NOTIFY_STREAK} recalls in a row degraded"
+    elif per_day >= NOTIFY_PER_DAY:
+        reason = f"{per_day} recalls degraded in 24 hours"
+    else:
+        return None
+
+    cur = await db.execute(
+        "SELECT 1 FROM alert_incidents WHERE fingerprint = ? AND notified_at > ? LIMIT 1",
+        (f"cq_recall_degraded:scope={scope}",
+         (now - timedelta(hours=NOTIFY_COOLDOWN_HOURS)).isoformat()))
+    if await cur.fetchone():
+        return None
+    return reason

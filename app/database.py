@@ -357,6 +357,10 @@ MIGRATIONS = [
     "CREATE INDEX IF NOT EXISTS idx_recall_obs_scope ON recall_observations(scope, outcome)",
     "ALTER TABLE meeting_reports ADD COLUMN report_language TEXT",
     "ALTER TABLE meeting_reports ADD COLUMN transcript_language TEXT",
+    # When the operator was told about an incident (email and/or push). NULL
+    # on an incident recorded with notify withheld (2026-12-08, a single
+    # degraded recall), so a later sustained report can notify exactly once.
+    "ALTER TABLE alert_incidents ADD COLUMN notified_at TEXT",
     # Persist the cleaned transcript canonically beside the raw one, so the
     # served transcript can be the cleaned version and the dashboard can show
     # original-vs-cleaned. `transcript` stays raw; `cleaned_transcript` is the
