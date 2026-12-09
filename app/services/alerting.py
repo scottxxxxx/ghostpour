@@ -95,8 +95,12 @@ KNOWN_CATEGORIES: dict[str, dict] = {
             "A recall to Context Quilt failed (5xx, timeout, or bad "
             "response) and the turn answered WITHOUT its memory block. "
             "One incident per recall scope; resolves on the next healthy "
-            "recall in that scope. Found 2026-08-24: every Free "
-            "people-scoped recall had 500'd silently for eleven days."
+            "recall in that scope. Every degraded recall is recorded here, "
+            "but the email goes out only when it is sustained: 3 recalls "
+            "in a row degraded in a scope, or 5 within 24 hours, and at "
+            "most one email per scope every 6 hours. Found 2026-08-24: "
+            "every Free people-scoped recall had 500'd silently for "
+            "eleven days."
         ),
     },
     "provider_auth_failed": {
@@ -463,9 +467,16 @@ async def report_incident(
     subject: str,
     details: dict | None = None,
     from_addr: str = "alerts@noreply.invalid",
+    notify: bool = True,
 ) -> IncidentReport:
     """Report a critical failure. Idempotent per (category, subject)
     fingerprint while the incident is open.
+
+    `notify=False` records the incident (the dashboard shows it) without
+    the email or the operator push. A later report for the same open
+    incident with `notify=True` sends them then, once. Built for
+    cq_recall_degraded (2026-12-08): one slow recall that healed two
+    minutes later was emailing the operator every time.
 
     Returns an `IncidentReport` describing what happened — useful for
     tests, dashboard wiring, and unit-level verification. Production
@@ -495,7 +506,7 @@ async def report_incident(
 
     # 2) Look up open incident by fingerprint.
     cursor = await db.execute(
-        "SELECT id, trigger_count, first_seen_at FROM alert_incidents "
+        "SELECT id, trigger_count, first_seen_at, email_sent_at FROM alert_incidents "
         "WHERE fingerprint = ? AND resolved_at IS NULL",
         (fingerprint,),
     )
@@ -511,6 +522,13 @@ async def report_incident(
             (now, json.dumps(details), row[0]),
         )
         await db.commit()
+        # Opened quietly (notify=False) and now sustained: say so, once.
+        if notify and row[3] is None:
+            emailed, _why = await _notify_incident(
+                db, incident_id=row[0], category=category, subject=subject,
+                details=details, first_seen_at=row[2], now=now, from_addr=from_addr)
+            return IncidentReport(incident_id=row[0], is_new=False,
+                                  emailed_to=emailed, suppressed_reason=_why)
         return IncidentReport(
             incident_id=row[0],
             is_new=False,
@@ -520,7 +538,6 @@ async def report_incident(
 
     # 3) New incident — insert row.
     incident_id = str(uuid.uuid4())
-    recipients = await _active_recipients_for(db, category)
 
     await db.execute(
         "INSERT INTO alert_incidents "
@@ -534,6 +551,33 @@ async def report_incident(
     )
     await db.commit()
 
+    if not notify:
+        return IncidentReport(
+            incident_id=incident_id,
+            is_new=True,
+            emailed_to=[],
+            suppressed_reason="notify_withheld",
+        )
+
+    emailed, why = await _notify_incident(
+        db, incident_id=incident_id, category=category, subject=subject,
+        details=details, first_seen_at=now, now=now, from_addr=from_addr)
+    return IncidentReport(
+        incident_id=incident_id,
+        is_new=True,
+        emailed_to=emailed,
+        suppressed_reason=why,
+    )
+
+
+async def _notify_incident(
+    db: aiosqlite.Connection, *, incident_id: str, category: str, subject: str,
+    details: dict, first_seen_at: str, now: str, from_addr: str,
+) -> tuple[list[str], str | None]:
+    """The operator push and the emails for one incident. Returns who was
+    emailed and, when nobody was, why. Never raises."""
+    recipients = await _active_recipients_for(db, category)
+
     # The operator's phone, independent of the email recipients: an outage
     # the only person who can fix it never hears about is the 2026-09-29 one.
     try:
@@ -546,15 +590,10 @@ async def report_incident(
         logger.exception("alerting: operator push failed (email path continues)")
 
     if not recipients:
-        return IncidentReport(
-            incident_id=incident_id,
-            is_new=True,
-            emailed_to=[],
-            suppressed_reason="no_recipients",
-        )
+        return [], "no_recipients"
 
     subject_line, html = _render_email_html(
-        category, subject, details, incident_id, now,
+        category, subject, details, incident_id, first_seen_at,
     )
 
     emailed: list[str] = []
@@ -601,11 +640,7 @@ async def report_incident(
             category, subject, incident_id, len(emailed),
         )
 
-    return IncidentReport(
-        incident_id=incident_id,
-        is_new=True,
-        emailed_to=emailed,
-    )
+    return emailed, None
 
 
 async def list_incidents(
