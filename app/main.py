@@ -624,3 +624,6 @@ app.include_router(_help.router, prefix="/v1", tags=["help"])
 from app.routers import stores as _stores  # noqa: E402
 app.include_router(_stores.router, prefix="/v1", tags=["stores"])
 app.include_router(_stores.admin_router, prefix="/webhooks", tags=["stores-admin"])
+# Same-task judge for SS (2026-12-09): Jev fallback, dark until the served flag.
+from app.routers import same_task_judge as _same_task  # noqa: E402
+app.include_router(_same_task.router, prefix="/v1", tags=["same-task-judge"])
