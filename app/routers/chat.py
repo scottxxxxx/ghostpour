@@ -1293,6 +1293,15 @@ async def sync_subscription(
         if user.tier == "free":
             return {"status": "ok", "action": "none", "tier": "free"}
 
+        # A comped account has no store product by design. The users_comp_floor
+        # trigger would undo the write anyway; answering here keeps the device
+        # from being told "downgraded" on every launch while the row stays put.
+        _comp = await (await db.execute(
+            "SELECT comp_tier FROM users WHERE id = ?", (user.id,))).fetchone()
+        if _comp and _comp[0]:
+            return {"status": "ok", "action": "none", "tier": user.tier,
+                    "comp_tier": _comp[0]}
+
         free_tier = tier_config.tiers.get("free")
         free_limit = free_tier.monthly_cost_limit_usd if free_tier else 0.05
 
