@@ -163,6 +163,9 @@ class StoreNotification:
     account_ref: str | None = None
     kind: str | None = None
     event_time: str | None = None
+    # When the store says a refunded or voided purchase was voided (Google
+    # voidedTimeMillis), ISO UTC. None when the store did not say.
+    voided_at: str | None = None
     is_test: bool = False
     raw: dict = field(default_factory=dict)
 
