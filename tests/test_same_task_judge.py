@@ -61,13 +61,21 @@ def _used(db, uid):
     return used, rows
 
 
-def test_shipped_dark_and_readable_by_the_phone(client, free_user):
-    assert SHIPPED["enabled"] is False and SHIPPED["languages"] == ["en"]
+def test_shipped_on_in_english_and_readable_by_the_phone(client, free_user):
+    # Turned on 2026-12-10 on Scott's word in GP chat; English only.
+    assert SHIPPED["enabled"] is True and SHIPPED["languages"] == ["en"]
     assert "server_only" not in SHIPPED
     r = client.get("/v1/config/same-task-judge", headers=free_user["headers"])
-    assert r.status_code == 200 and r.json()["enabled"] is False
-    r = client.post(URL, json={"pairs": [_pair("k", "a")]}, headers=free_user["headers"])
-    assert r.status_code == 403 and r.json()["detail"]["code"] == "same_task_judge_off"
+    assert r.status_code == 200 and r.json()["enabled"] is True
+
+
+def test_switched_off_the_route_refuses(client, free_user):
+    client.app.state.remote_configs["same-task-judge"] = {**SHIPPED, "enabled": False}
+    try:
+        r = client.post(URL, json={"pairs": [_pair("k", "a")]}, headers=free_user["headers"])
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "same_task_judge_off"
+    finally:
+        client.app.state.remote_configs["same-task-judge"] = SHIPPED
 
 
 def test_verdicts_map_to_same_and_null_means_do_not_flag(on, free_user, jev):
