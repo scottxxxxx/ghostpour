@@ -79,10 +79,13 @@ def test_recall_still_reaches_the_model_after_the_documents():
 
 
 def test_reference_text_alone_also_moves_the_recall():
-    a, _ = _adapter()._build_body(_request("one", docs=False, reference_text="REF"))
-    b, _ = _adapter()._build_body(_request("two", docs=False, reference_text="REF"))
+    # Recall text that cannot occur inside the guard: the adapter locates the
+    # block with find(), and a bare "one" matched the "alone" in the guard's
+    # wording (2026-12-09), which says nothing about real recall blocks.
+    a, _ = _adapter()._build_body(_request("Recall block one.", docs=False, reference_text="REF"))
+    b, _ = _adapter()._build_body(_request("Recall block two.", docs=False, reference_text="REF"))
     assert _cached_prefix(a) == _cached_prefix(b)
-    assert a["messages"][0]["content"][1]["text"].endswith("one")
+    assert a["messages"][0]["content"][1]["text"].endswith("Recall block one.")
 
 
 def test_no_references_keeps_the_three_block_system_layout():

@@ -30,6 +30,9 @@ def _verify_admin(request: Request, x_admin_key: str) -> None:
 class SetTierRequest(BaseModel):
     user_id: str
     tier: str
+    # True makes `tier` this account's comp floor (it never drops below it,
+    # paying or not); False removes the comp; omitted leaves it as is.
+    comp: bool | None = None
 
 
 class SimulateTierRequest(BaseModel):
@@ -90,6 +93,12 @@ async def set_tier(
     # locally-computed 1-month rolling window.
     resets_at = compute_next_reset(now).isoformat()
 
+    # The comp changes first, so removing a comp and lowering the tier in one
+    # call works; the users_comp_floor trigger would otherwise put it back.
+    if body.comp is not None:
+        await db.execute("UPDATE users SET comp_tier = ? WHERE id = ?",
+                         (body.tier if body.comp else None, body.user_id))
+
     await db.execute(
         """UPDATE users SET
             tier = ?,
@@ -106,12 +115,19 @@ async def set_tier(
     )
     await db.commit()
 
+    # Echo the stored row, not the request: a comp floor can keep the tier
+    # above what was asked for.
+    stored = await (await db.execute(
+        "SELECT tier, comp_tier, monthly_cost_limit_usd FROM users WHERE id = ?",
+        (body.user_id,))).fetchone()
+
     return {
         "status": "ok",
         "user_id": body.user_id,
         "old_tier": old_tier_name,
-        "new_tier": body.tier,
-        "monthly_limit_usd": new_limit,
+        "new_tier": stored["tier"],
+        "comp_tier": stored["comp_tier"],
+        "monthly_limit_usd": stored["monthly_cost_limit_usd"],
         "allocation_resets_at": resets_at,
     }
 

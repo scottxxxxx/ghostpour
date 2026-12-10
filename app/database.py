@@ -1669,6 +1669,37 @@ MIGRATIONS = [
     # namespaced ("google:<sub>", "amazon:<user_id>"), so the UNIQUE index
     # still holds and no provider's subject can collide with Apple's.
     "ALTER TABLE users ADD COLUMN auth_provider TEXT",
+    # Comped plans (Scott, 2026-12-09, asked that one of our own accounts
+    # stay Pro whether or not it pays). comp_tier is
+    # a FLOOR: the account never sits below it, whatever Apple, the device
+    # or an admin call says. NULL on every row = no comp.
+    #
+    # Held by a trigger, not by guards in each writer, because seven paths
+    # lower users.tier today (ASSN EXPIRED/REVOKE/REFUND, sync-subscription
+    # with no product or a lower one, verify-receipt to a lower product or a
+    # trial, admin set-tier) and an eighth added later would not know about
+    # a per-writer guard. Any UPDATE that leaves the tier below the floor is
+    # put back to the floor with the plan values the row had before the
+    # write, so a downgrade's "meter set to the cap" never strands a comped
+    # account at zero allowance. Recursive triggers are off (SQLite's
+    # default), so the restoring UPDATE does not fire this again.
+    "ALTER TABLE users ADD COLUMN comp_tier TEXT",
+    """CREATE TRIGGER IF NOT EXISTS users_comp_floor
+       AFTER UPDATE OF tier ON users
+       WHEN NEW.comp_tier IS NOT NULL
+        AND (CASE NEW.tier WHEN 'plus' THEN 1 WHEN 'pro' THEN 2 WHEN 'admin' THEN 3 ELSE 0 END)
+          < (CASE NEW.comp_tier WHEN 'plus' THEN 1 WHEN 'pro' THEN 2 WHEN 'admin' THEN 3 ELSE 0 END)
+       BEGIN
+         UPDATE users SET
+           tier = NEW.comp_tier,
+           monthly_cost_limit_usd = CASE WHEN OLD.tier = NEW.comp_tier
+             THEN OLD.monthly_cost_limit_usd ELSE NEW.monthly_cost_limit_usd END,
+           monthly_used_usd = CASE WHEN OLD.tier = NEW.comp_tier
+             THEN OLD.monthly_used_usd ELSE 0 END,
+           overage_balance_usd = OLD.overage_balance_usd,
+           is_trial = 0, trial_start = NULL, trial_end = NULL
+         WHERE id = NEW.id;
+       END""",
 ]
 
 
