@@ -112,7 +112,8 @@ def test_aasa_404s_until_ss_supplies_app_ids_then_serves_json(client):
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/json")
     d = r.json()
     assert d["applinks"]["details"][0]["appIDs"] == ["F22KGHDYAE.com.shouldersurf.ShoulderSurf"]
-    assert d["applinks"]["details"][0]["components"] == [{"/": "/s/*"}]
+    assert d["applinks"]["details"][0]["components"] == [
+        {"/": "/s/*"}, {"/": "/m/*"}, {"/": "/t/*"}]
 
 
 def test_token_never_appears_in_a_log_line(client, pro_user, caplog):
@@ -1012,3 +1013,25 @@ def test_the_rule_is_applied_on_the_served_page_for_a_stored_row(client, pro_use
     assert "Aug 22, 2026 at 11:04 PM · 2 min'" in head
     assert f"og:url' content='{url}'" in head
     assert "<script" not in head.lower(), "iMessage's fetcher runs no scripts; the tags must be static"
+
+
+def test_note_links_serve_one_fixed_page_that_reveals_nothing(client, pro_user, tmp_db_path):
+    """/m/<meeting_id> and /t/<meeting_id>/<task_id> (SS's note links,
+    2026-12-09) answer every id with the same bytes, so the page cannot
+    confirm a meeting exists, and never echo the id back."""
+    # Distinctive ids, so "never echoed" is a real check (a bare "x" occurs
+    # in "noindex").
+    paths = ["/m/0042B2E6-385D-4BF6-BB94-6C0F614ABFD1", "/m/qzqz-not-a-real-id",
+             "/t/0042B2E6-385D-4BF6-BB94-6C0F614ABFD1/task-qzqz7", "/t/qzqzA/qzqzB"]
+    bodies = set()
+    for p in paths:
+        r = client.get(p)
+        assert r.status_code == 200, p
+        assert r.headers["x-robots-tag"] == "noindex"
+        assert "apps.apple.com/app/id6760098225" in r.text
+        for part in p.strip("/").split("/")[1:]:
+            assert part not in r.text
+        bodies.add(r.text)
+        h = client.head(p)
+        assert h.status_code == 200 and h.content == b""
+    assert len(bodies) == 1

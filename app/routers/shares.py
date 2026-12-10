@@ -284,8 +284,52 @@ async def aasa(request: Request):
     ids = shares.aasa_app_ids(request.app.state.remote_configs)
     if not ids:
         raise HTTPException(status_code=404)
-    body = {"applinks": {"apps": [], "details": [{"appIDs": ids, "components": [{"/": "/s/*"}]}]}}
+    body = {"applinks": {"apps": [], "details": [{"appIDs": ids, "components": [
+        {"/": "/s/*"}, {"/": "/m/*"}, {"/": "/t/*"}]}]}}
     return Response(content=json.dumps(body), media_type="application/json")
+
+
+# Universal links from SS's exported notes (Bear and the like), 2026-12-09.
+# shouldersurf://meeting/<id> fails on a Mac and for anyone without the
+# app, so SS writes https://share.shouldersurf.com/m/<meeting_id> (open a
+# meeting) and /t/<meeting_id>/<task_id> (close a task) instead. With the
+# app installed iOS opens it from the AASA above and this page is never
+# fetched. Without it, this is what they see: ONE fixed page, byte for byte
+# the same for every id. The ids are never read, logged or looked up, so
+# the page cannot confirm that a meeting or task exists or say anything
+# about it.
+SS_APP_STORE_URL = "https://apps.apple.com/app/id6760098225"
+_NOTE_LINK_HTML = (
+    "<!doctype html><html lang='en'><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<meta name='robots' content='noindex'>"
+    "<meta name='apple-itunes-app' content='app-id=6760098225'>"
+    "<title>Shoulder Surf</title>"
+    "<body style='font:17px -apple-system,system-ui,sans-serif;max-width:32em;"
+    "margin:15vh auto;padding:0 1.5em;line-height:1.5'>"
+    "<p>This link opens in Shoulder Surf, the iPhone app that listens along "
+    "in your meetings and helps you in the moment.</p>"
+    f"<p><a href='{SS_APP_STORE_URL}'>Get Shoulder Surf on the App Store</a></p>"
+    "</body></html>"
+)
+
+
+async def _note_link_page(request: Request) -> Response:
+    hdrs = {"X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=3600"}
+    if request.method == "HEAD":
+        return Response(status_code=200, media_type="text/html; charset=utf-8",
+                        headers={**hdrs, "Content-Length": str(len(_NOTE_LINK_HTML.encode()))})
+    return HTMLResponse(_NOTE_LINK_HTML, headers=hdrs)
+
+
+@public.api_route("/m/{meeting_id}", methods=["GET", "HEAD"])
+async def note_meeting_link(request: Request, meeting_id: str):
+    return await _note_link_page(request)
+
+
+@public.api_route("/t/{meeting_id}/{task_id}", methods=["GET", "HEAD"])
+async def note_task_link(request: Request, meeting_id: str, task_id: str):
+    return await _note_link_page(request)
 
 
 @public.api_route("/s/{token}/archive", methods=["GET", "HEAD"])
