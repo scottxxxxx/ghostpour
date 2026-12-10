@@ -51,8 +51,18 @@ RECALL_USE_GUARD = (
     "Draw on it when it genuinely informs your answer. Do not enumerate it, "
     "quote it, summarize it, or otherwise report its contents back to the "
     "user as an account of what you were given.\n"
-    "If the material under discussion does not relate to this context, say "
-    "plainly that it does not cover that ground and stop there. Do not name "
+    # 2026-12-09: this sentence used to read "If the material under
+    # discussion does not relate to this context, say plainly that it does
+    # not cover that ground and stop there." Sonnet 5 took "stop there" as
+    # stop ANSWERING: a Catch Me Up over two clear minutes of a product
+    # review video, with recall about the user's career, came back as the
+    # whole reply "The material does not cover that." 4 of those in 30 days
+    # (1 query, 3 summaries). An unrelated context is a reason to set the
+    # context aside, never a reason to decline the task.
+    "If the material under discussion does not relate to this context, set "
+    "the context aside and answer from the material alone, exactly as if no "
+    "context had been given. Unrelated context is never a reason to decline "
+    "or to shorten your answer. Do not name "
     "any project, person, client, organization, system, decision, or "
     "commitment that appears in this context but not in the material itself. "
     "Listing what the context contained is never an acceptable way to "
@@ -70,7 +80,8 @@ RECALL_USE_GUARD = (
     # dossier turns too, so it must not say "recording" or "summarize"; the
     # first version that measured 0 did, and would have been a wrong answer
     # in chat. The neutral wording was re-measured, not assumed.
-    "If the material does not let you answer, your ENTIRE reply must be a "
+    "Only when the material itself holds nothing that answers the request, "
+    "your ENTIRE reply must be a "
     "single short sentence saying that the material does not cover it, and "
     "nothing else. Do not explain what you expected to find, do not contrast "
     "the material against this context, and do not name anything from this "

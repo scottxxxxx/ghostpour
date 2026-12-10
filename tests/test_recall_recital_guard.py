@@ -212,3 +212,17 @@ def test_no_guard_when_no_context_was_injected(
     assert resp.status_code == 200
     assert _guard() not in \
         mock_provider.await_args_list[-1].args[0].system_prompt
+
+
+def test_unrelated_context_never_ends_the_answer():
+    """2026-12-09: "say plainly that it does not cover that ground and stop
+    there" read to Sonnet 5 as stop answering, so a Catch Me Up over a clear
+    transcript came back as only "The material does not cover that." The
+    guard must tell the model to set unrelated context aside and still
+    answer, and the one-sentence decline must hang on the MATERIAL, not on
+    whether the context fits."""
+    guard = _guard()
+    assert "stop there" not in guard
+    assert "set the context aside and answer from the material alone" in guard
+    assert "Unrelated context is never a reason to decline" in guard
+    assert "Only when the material itself holds nothing that answers" in guard
