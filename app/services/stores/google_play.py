@@ -453,7 +453,8 @@ def developer_notification(dev: dict) -> StoreNotification:
                                  raw_type="VOIDED_PURCHASE",
                                  subtype={1: "FULL_REFUND", 2: "PARTIAL_REFUND"}.get(n.get("refundType")),
                                  app_ref=package, purchase_id=n.get("purchaseToken"),
-                                 kind=kind, event_time=when, raw=dev)
+                                 kind=kind, event_time=when,
+                                 voided_at=_iso(n.get("voidedTimeMillis")), raw=dev)
     if "testNotification" in dev:
         return StoreNotification(store=GOOGLE_PLAY, event=EVENT_TEST, raw_type="TEST",
                                  app_ref=package, event_time=when, is_test=True, raw=dev)

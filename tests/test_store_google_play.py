@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app.services.stores import google_play as gp
 
-PKG = "com.weirtech.n400helper.android"
+PKG = "com.weirtech.n400helper"
 TR_PKG = "com.weirtech.techrehearsal.android"
 SA_EMAIL = "play-verifier@example-project.iam.gserviceaccount.com"
 PUSH_EMAIL = "rtdn-push@example-project.iam.gserviceaccount.com"

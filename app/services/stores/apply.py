@@ -46,12 +46,45 @@ async def record_ledger(db: aiosqlite.Connection, *, app_id: str,
               app_account_token, purchased_at, price_milli, currency, storefront,
               environment, recorded_at, store)
            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?)""",
-        (purchase.transaction_id or purchase.purchase_id, purchase.purchase_id, app_id,
+        (ledger_transaction_id(purchase), purchase.purchase_id, app_id,
          purchase.app_ref or "", purchase.product_id,
          (purchase.account_ref or "").lower() or None, purchase.purchased_at,
          purchase.currency, purchase.environment, _now(), purchase.store))
     await db.commit()
     return "recorded" if cur.rowcount else "duplicate"
+
+
+def ledger_transaction_id(purchase: VerifiedPurchase) -> str | None:
+    """The app_purchases primary key record_ledger writes for a purchase."""
+    return purchase.transaction_id or purchase.purchase_id
+
+
+async def ledger_row(db: aiosqlite.Connection, *, app_id: str,
+                     purchase: VerifiedPurchase) -> dict | None:
+    """The ledger row this purchase wrote (or found), as stored."""
+    cur = await db.execute(
+        "SELECT app_account_token, price_milli, currency FROM app_purchases "
+        "WHERE transaction_id = ? AND app_id = ? AND store = ?",
+        (ledger_transaction_id(purchase), app_id, purchase.store))
+    row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def record_ledger_price(db: aiosqlite.Connection, *, app_id: str,
+                              purchase: VerifiedPurchase, charge: dict | None) -> str:
+    """Fill the price on a ledger row from what the store says was paid
+    (Google's order total, in the same milli units Apple signs).
+    priced | none. Only a row with no price yet is touched, so a retry or a
+    restore never rewrites a price already on file."""
+    if not charge or charge.get("price_milli") is None or not charge.get("currency"):
+        return "none"
+    cur = await db.execute(
+        "UPDATE app_purchases SET price_milli = ?, currency = ? "
+        "WHERE transaction_id = ? AND app_id = ? AND store = ? AND price_milli IS NULL",
+        (int(charge["price_milli"]), str(charge["currency"]),
+         ledger_transaction_id(purchase), app_id, purchase.store))
+    await db.commit()
+    return "priced" if cur.rowcount else "none"
 
 
 async def record_charge(db: aiosqlite.Connection, *, app_id: str,
@@ -97,11 +130,14 @@ async def grant_verified(db: aiosqlite.Connection, *, user_id: str,
     in a shape the client can compare (rule 4: check the echo)."""
     from app.services import app_entitlements
     from app.services.stores import catalog
+    if not purchase.entitled:
+        # Before the ledger branch on purpose: a pending or canceled Google
+        # purchase is not a sale, so a ledger app records nothing for it
+        # (agreed with N-400 Android, 2026-12-09).
+        return {"granted": False, "reason": "not_entitled", "status": purchase.status}
     if app_id and catalog.is_ledger_app(app_id):
         action = await record_ledger(db, app_id=app_id, purchase=purchase)
         return {"granted": False, "recorded": action, "reason": "client_gated_app"}
-    if not purchase.entitled:
-        return {"granted": False, "reason": "not_entitled", "status": purchase.status}
     if mapping.kind != "app_plan":
         return {"granted": False, "reason": ("unknown_product" if mapping.kind == "unknown"
                                              else f"{mapping.kind}_not_enabled_for_store")}
@@ -141,11 +177,14 @@ async def apply_notification(db: aiosqlite.Connection, *, note: StoreNotificatio
             "UPDATE app_entitlements SET status = ?, updated_at = ? "
             "WHERE app_id = ? AND original_transaction_id = ? AND store = ?",
             (status, _now(), app_id, token, note.store))
+        # The store's own time for the void: voidedTimeMillis if Google sends
+        # it, else the notification's eventTimeMillis (the RTDN voided payload
+        # may carry only the latter), else now.
         cur2 = await db.execute(
             "UPDATE app_purchases SET revoked_at = ?, revoke_reason = ? "
             "WHERE revoked_at IS NULL AND store = ? AND app_id = ? "
             "AND (original_transaction_id = ? OR transaction_id = ?)",
-            (_now(), status, note.store, app_id, token, token))
+            (note.voided_at or note.event_time or _now(), status, note.store, app_id, token, token))
         await db.commit()
         return {"action": f"entitlement_{status}", "rows": cur.rowcount + cur2.rowcount}
 

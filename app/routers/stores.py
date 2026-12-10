@@ -5,14 +5,21 @@
     POST /v1/stores/{store}/notifications  the store's server-to-server push
                                            (Google RTDN via Pub/Sub, Amazon
                                            RTN via SNS)
+    POST /v1/stores/{store}/ledger-lookup  a ledger app asks whether a live
+                                           purchase exists for its own
+                                           account token (restore); Apple
+                                           and Google Play
     GET  /webhooks/admin/stores            per-store configured / disabled
 
 Apple is NOT served here: /v1/verify-receipt and /v1/apple-notifications are
-unchanged, and `store=apple` on these routes answers 400 pointing at them.
+unchanged, and `store=apple` on verify and notifications answers 400 pointing
+at them. ledger-lookup is the exception: it only reads app_purchases, where
+Apple's ledger rows already live (store 'apple'), so it serves both.
 
 DARK BY DEFAULT. A store with no credential answers 503 with
 {"error": "store_disabled"} and reads or writes nothing, so shipping this
-changes no behavior until a credential is provisioned.
+changes no behavior until a credential is provisioned. ledger-lookup calls no
+store and needs no credential: with none, Google Play simply has no rows.
 """
 from __future__ import annotations
 
@@ -112,10 +119,13 @@ async def verify_store_purchase(
         acknowledged = await provider.acknowledge(purchase)
     if result.get("granted"):
         result["charge"] = await _record_charge(db, provider, mapping.app_id, purchase, mapping)
+    ledger = bool(app_id and catalog.is_ledger_app(app_id))
+    if ledger and result.get("recorded"):
+        result["charge"] = await _record_ledger_price(db, provider, app_id, purchase)
     logger.info("store_verify store=%s app=%s product=%s kind=%s granted=%s reason=%s",
                 provider.store, app_id, purchase.product_id, mapping.kind,
                 result.get("granted"), result.get("reason"))
-    return {
+    out = {
         "store": provider.store,
         "verified": True,
         "app": app_id,
@@ -127,6 +137,14 @@ async def verify_store_purchase(
         "acknowledged": acknowledged,
         **result,
     }
+    if ledger:
+        # Rule 4, check the echo: the account token exactly as the ledger
+        # row holds it (lowercased), so the client can compare it with the
+        # one it set. None when no row was written (not entitled).
+        row = (await store_apply.ledger_row(db, app_id=app_id, purchase=purchase)
+               if result.get("recorded") else None)
+        out["app_account_token"] = (row or {}).get("app_account_token")
+    return out
 
 
 async def _record_charge(db, provider, app_id, purchase, mapping) -> str:
@@ -141,6 +159,25 @@ async def _record_charge(db, provider, app_id, purchase, mapping) -> str:
             db, app_id=app_id, purchase=purchase, mapping=mapping, charge=charge)
     except Exception:  # noqa: BLE001 (bookkeeping never fails a purchase)
         logger.exception("store_charge_record_failed store=%s app=%s", provider.store, app_id)
+        return "none"
+
+
+async def _record_ledger_price(db, provider, app_id, purchase) -> str:
+    """The price on a ledger app's row, from the store's order. Best effort,
+    like _record_charge: a refused or failed read leaves price_milli NULL
+    and never fails the verify. A row that already has a price is not
+    asked about again."""
+    if not hasattr(provider, "order_charge"):
+        return "none"
+    try:
+        row = await store_apply.ledger_row(db, app_id=app_id, purchase=purchase)
+        if row is None or row.get("price_milli") is not None:
+            return "none"
+        charge = await provider.order_charge(purchase)
+        return await store_apply.record_ledger_price(
+            db, app_id=app_id, purchase=purchase, charge=charge)
+    except Exception:  # noqa: BLE001 (bookkeeping never fails a purchase)
+        logger.exception("store_ledger_price_failed store=%s app=%s", provider.store, app_id)
         return "none"
 
 
@@ -205,9 +242,91 @@ async def store_notification(
     if result.get("action") == "entitlement_active" and purchase is not None:
         # A renewal carries a new order id, so each charge lands once.
         await _record_charge(db, provider, app_id, purchase, mapping)
+    if str(result.get("action") or "").startswith("ledger_") and purchase is not None:
+        await _record_ledger_price(db, provider, app_id, purchase)
     logger.info("store_notification store=%s app=%s type=%s event=%s -> %s",
                 provider.store, app_id, note.raw_type, note.event, result)
     return {"status": "received", "event": note.event, **result}
+
+
+# --- ledger lookup (restore) -----------------------------------------------
+#
+# A ledger app's client unlocks itself, so after a reinstall it asks whether
+# a purchase exists for the account token it sets on every purchase (N-400:
+# a hash of the applicant's A-Number). The answer is a yes or no and the
+# product, nothing else: no dates, no price, no ids, so the route cannot be
+# used to learn anything about a row beyond its existence. Rate limited per
+# signed-in user and per client IP, because the token space is the thing a
+# caller would otherwise be free to walk. The token is never logged, and
+# the live log ring redacts any body key containing "token".
+
+LEDGER_LOOKUP_STORES = ("apple", "google_play")
+LEDGER_LOOKUP_PER_USER_PER_HOUR = 10
+LEDGER_LOOKUP_PER_IP_PER_HOUR = 30
+_HOUR = 3600.0
+_MAX_ACCOUNT_TOKEN_LEN = 256
+
+
+def _lookup_rate_limited(request: Request, user_id: str) -> JSONResponse | None:
+    """Per user and per IP, both looked at before a slot is taken in either
+    (the Help Ask pattern), so a refused call counts against neither."""
+    from app.routers.telemetry import _ip_hash
+    from app.services.client_ip import client_ip
+    limiter = request.app.state.rate_limiter
+    limits = [(f"ledger_lookup:user:h:{user_id}", LEDGER_LOOKUP_PER_USER_PER_HOUR, "user_hour")]
+    ip_h = _ip_hash(client_ip(request))
+    if ip_h:
+        limits.append((f"ledger_lookup:ip:h:{ip_h}", LEDGER_LOOKUP_PER_IP_PER_HOUR, "ip_hour"))
+    refused = [(retry, name) for key, limit, name in limits
+               for ok, retry in [limiter.peek(key, limit, _HOUR)] if not ok]
+    if refused:
+        retry_after, name = max(refused)
+        return JSONResponse(status_code=429, headers={"Retry-After": str(retry_after)}, content={
+            "error": "rate_limited", "retry_after": retry_after, "limit": name})
+    for key, limit, _ in limits:
+        limiter.check(key, limit, _HOUR)
+    return None
+
+
+@router.post("/stores/{store}/ledger-lookup")
+async def ledger_lookup(
+    store: str,
+    request: Request,
+    user: UserRecord = Depends(get_current_user),
+    db: aiosqlite.Connection = Depends(get_db),
+):
+    """{"exists": bool, "product_id": str | null} for a live (not revoked)
+    purchase of the calling app, in this store, with this account token.
+    The body is read by hand rather than through a model so a malformed
+    body is a plain 400 that never echoes the token back."""
+    from app.services.app_claim import known
+    key = stores.normalize_store(store)
+    if key not in LEDGER_LOOKUP_STORES:
+        return JSONResponse(status_code=404, content={"error": "unknown_store", "store": store})
+    app_id = known(getattr(request.state, "app_id", None))
+    if not app_id or not catalog.is_ledger_app(app_id):
+        return JSONResponse(status_code=404, content={"error": "not_a_ledger_app"})
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001 (any unreadable body is the same 400)
+        body = None
+    token = body.get("app_account_token") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token.strip() or len(token) > _MAX_ACCOUNT_TOKEN_LEN:
+        return JSONResponse(status_code=400, content={"error": "invalid_request"})
+    limited = _lookup_rate_limited(request, user.id)
+    if limited is not None:
+        logger.warning("ledger_lookup_rate_limited app=%s store=%s user=%s",
+                       app_id, key, user.id)
+        return limited
+    # store is NOT NULL DEFAULT 'apple' on app_purchases, so a row written
+    # before the column existed reads 'apple' and plain equality matches it.
+    row = await (await db.execute(
+        "SELECT product_id FROM app_purchases "
+        "WHERE app_id = ? AND store = ? AND app_account_token = ? AND revoked_at IS NULL "
+        "ORDER BY COALESCE(purchased_at, recorded_at) DESC LIMIT 1",
+        (app_id, key, token.strip().lower()))).fetchone()
+    logger.info("ledger_lookup app=%s store=%s exists=%s", app_id, key, row is not None)
+    return {"exists": row is not None, "product_id": row["product_id"] if row else None}
 
 
 @admin_router.get("/admin/stores")

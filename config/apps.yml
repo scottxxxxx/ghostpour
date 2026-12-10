@@ -181,6 +181,13 @@ apps:
     # Kept apart from CZ_APPLE_BUNDLE_ID on purpose, because adding the bundle
     # THERE also opens Sign in with Apple while the lane is uncapped.
     purchase_ledger: true
+    # Google Play: the Android build's package name (agreed with the N-400
+    # Android team, 2026-12-09). Same id as the iOS bundle. No `products`
+    # map: a ledger app records every verified purchase and grants nothing,
+    # so no store product needs an Apple alias.
+    stores:
+      google_play:
+        package_name: com.weirtech.n400helper
     # Per-minute floor, Scott 2026-11-16: N-400 gets 15 a minute on every
     # tier (free is 5). A FLOOR, never a cap: chat.py takes the larger of
     # this and the tier's, so pro's 30 stays 30. Only this key is read here;
