@@ -1438,7 +1438,7 @@
           </div>
         </div>
       </div>
-      <div class="card dash-card span-2"><h4>Meeting starts by hour × day-of-week (UTC)</h4><div id="tel-chart-heatmap"></div></div>
+      <div class="card dash-card span-2"><h4>Meeting starts by hour × day-of-week (your time)</h4><div id="tel-chart-heatmap"></div></div>
       <div class="card dash-card"><h4>Funnel: start → meeting → stop</h4><div id="tel-chart-funnel"></div></div>
       <div class="card dash-card">
         <h4>Devices by build <span class="dash-note">build column fills as clients send app_build</span></h4>
@@ -1679,7 +1679,20 @@ const BASE = '';
 // one. Wraps `window.fetch` so every existing call site benefits
 // without per-callsite changes.
 const _origFetch = window.fetch.bind(window);
+// Every admin call (one that carries the admin key) also says how far this
+// browser's clock is from UTC, in minutes east (-360 for CST), so GP cuts
+// "Today" and every daily bucket at the operator's midnight instead of UTC's
+// (Scott, 2026-12-10: Today showed no meetings at 7 pm Central).
+function _withTzOffset(args) {
+  const init = args[1];
+  const h = init && init.headers;
+  if (!h || h instanceof Headers || !(h['X-Admin-Key'] || h['x-admin-key'])) return args;
+  const out = args.slice();
+  out[1] = {...init, headers: {...h, 'X-TZ-Offset': String(-new Date().getTimezoneOffset())}};
+  return out;
+}
 window.fetch = async function(...args) {
+  args = _withTzOffset(args);
   const resp = await _origFetch(...args);
   if (resp.status === 403 && adminKey) {
     // Only bump on admin-authenticated calls — public endpoints
@@ -2377,9 +2390,12 @@ const _ANA_ICONS = {
 // The window's days as YYYY-MM-DD, oldest first. GP's daily queries group
 // by date and so skip a day with nothing in it; drawn as-is, the remaining
 // days would stretch across the card and a quiet day would vanish. Fill
-// every day from `days` ago through today (UTC, the same clock the SQL uses).
+// every day from `days` ago through today on this browser's clock, the same
+// clock GP's daily queries now use (X-TZ-Offset).
 function _anaDays(days, today) {
-  const end = today ? new Date(today + 'T00:00:00Z') : new Date();
+  const now = new Date();
+  const end = today ? new Date(today + 'T00:00:00Z')
+                    : new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
   const out = [];
   for (let i = +days || 0; i >= 0; i--) {
     const d = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate() - i));
@@ -3430,7 +3446,7 @@ function _renderHelpTour(d) {
     <div class="dash-grid">
       <div class="card dash-card span-2">
         <h4>Help and tour views per day</h4>
-        ${cap('How many times Help was opened and the tour was watched from Settings, each day (UTC).')}
+        ${cap('How many times Help was opened and the tour was watched from Settings, each day (your time).')}
         <div id="helptour-chart-daily"></div>
       </div>
       <div class="card dash-card">
@@ -6214,7 +6230,7 @@ function renderJevHealth(d) {
   }
   const days = document.querySelector('#jev-days-table');
   if (days) {
-    days.querySelector('thead').innerHTML = '<tr><th>Day (UTC)</th><th>Attempts</th><th>Reached Jev</th><th>Failed</th><th>Failure rate</th><th>Haiku decided</th><th>Skipped (breaker)</th><th>Jev p50</th><th>Jev p95</th><th>Marks per turn</th><th>Agreed</th></tr>';
+    days.querySelector('thead').innerHTML = '<tr><th>Day</th><th>Attempts</th><th>Reached Jev</th><th>Failed</th><th>Failure rate</th><th>Haiku decided</th><th>Skipped (breaker)</th><th>Jev p50</th><th>Jev p95</th><th>Marks per turn</th><th>Agreed</th></tr>';
     days.querySelector('tbody').innerHTML = (d.by_day || []).slice().reverse().map(r =>
       `<tr><td>${esc(r.date)}</td><td>${esc(r.attempts)}</td><td>${esc(r.asked)}</td><td>${esc(r.failed)}</td>`
       + `<td>${r.failure_rate == null ? 'n/a' : (100 * r.failure_rate).toFixed(1) + '%'}</td>`
@@ -6374,8 +6390,8 @@ function renderPerformance(d) {
 
   const scope = document.getElementById('perf-scope');
   if (scope) {
-    const from = (d.window && d.window.from || '').slice(0, 10);
-    scope.textContent = `${from} to now UTC, ${d.bucket === 'hour' ? 'hourly' : 'daily'} buckets; deltas are against the ${d.days} days before that`;
+    const from = d.window && d.window.from ? new Date(d.window.from).toLocaleDateString() : '';
+    scope.textContent = `${from} to now, your time, ${d.bucket === 'hour' ? 'hourly' : 'daily'} buckets; deltas are against the ${d.days} days before that`;
   }
 
   renderPerfGlance(d);
@@ -6486,7 +6502,7 @@ function _perfBucketTip(b) {
       row('generation tok/s (streaming calls)', _latTps(b.generation_tokens_per_second))
     : '<div style="color:var(--text-dim)">no streaming calls, so no first-token data</div>';
   return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
-    `<div style="color:var(--text-dim);margin-bottom:2px">${esc(b.bucket)} UTC</div>` +
+    `<div style="color:var(--text-dim);margin-bottom:2px">${esc(b.bucket)}</div>` +
     row('p50 / p95 / p99', `${fmtMs(b.p50)} / ${fmtMs(b.p95)} / ${fmtMs(b.p99)}`) +
     row(`ok, ${fmt(b.errors)} errors (${_latPct(b.error_rate)})`, fmt(b.n)) +
     ttft +
@@ -6640,7 +6656,7 @@ function renderPerfModelShare(d) {
 
 function _perfMiniTip(name, key, t, i) {
   return '<div style="padding:8px 12px;font-size:12px;line-height:1.7">' +
-    `<div style="color:var(--text-dim)">${esc(name)}, ${esc(key)} UTC</div>` +
+    `<div style="color:var(--text-dim)">${esc(name)}, ${esc(key)}</div>` +
     `<div><b>${fmtMs(t.p50 ? t.p50[i] : null)}</b> <span style="color:var(--text-dim)">p50</span></div>` +
     `<div><b>${fmtMs(t.p95 ? t.p95[i] : null)}</b> <span style="color:var(--text-dim)">p95</span></div>` +
     `<div><b>${fmt(t.n ? t.n[i] : null)}</b> <span style="color:var(--text-dim)">calls</span></div>` +
