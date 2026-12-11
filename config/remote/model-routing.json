@@ -1,5 +1,5 @@
 {
-  "version": 48,
+  "version": 49,
   "server_only": true,
   "models": [
     {
@@ -81,20 +81,20 @@
           "label": "Interactive Query",
           "thinking": "disabled",
           "models": {
-            "free": "anthropic/claude-sonnet-5",
-            "plus": "anthropic/claude-sonnet-5",
-            "pro": "anthropic/claude-sonnet-5",
-            "automation": "anthropic/claude-sonnet-5"
+            "free": "anthropic/claude-sonnet-5-5",
+            "plus": "anthropic/claude-sonnet-5-5",
+            "pro": "anthropic/claude-sonnet-5-5",
+            "automation": "anthropic/claude-sonnet-5-5"
           }
         },
         "query_follow_up": {
           "label": "Interactive Query (Follow-up)",
           "thinking": "disabled",
           "models": {
-            "free": "anthropic/claude-sonnet-5",
-            "plus": "anthropic/claude-sonnet-5",
-            "pro": "anthropic/claude-sonnet-5",
-            "automation": "anthropic/claude-sonnet-5"
+            "free": "anthropic/claude-sonnet-5-5",
+            "plus": "anthropic/claude-sonnet-5-5",
+            "pro": "anthropic/claude-sonnet-5-5",
+            "automation": "anthropic/claude-sonnet-5-5"
           }
         },
         "meeting_chat": {
