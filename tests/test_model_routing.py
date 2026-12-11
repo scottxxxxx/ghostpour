@@ -359,8 +359,9 @@ def test_shoulder_surf_auto_summary_dials_sonnet_for_paid_tiers_in_the_shipped_f
     assert _resolve_model_routing(req, _B(), fb, "free") == "anthropic/claude-haiku-4-5-20251001"
 
 
-def test_ss_queries_route_to_sonnet_5_on_every_tier():
-    """Scott, 2026-09-28: in-meeting queries move from Sonnet 4.6 to Sonnet 5
+def test_ss_queries_route_to_sonnet_5_5_on_every_tier():
+    """Moved to Sonnet 5.5 by Scott 2026-12-11 (tests/test_ss_query_sonnet_5_5.py).
+    Before that, Scott, 2026-09-28: in-meeting queries move from Sonnet 4.6 to Sonnet 5
     (A/B on a real capture: about half the total time, about 15% cheaper, and
     4.6 dropped a route from the screen in 3 of 3 answers). Read from the REAL
     bundle, so a later edit that puts 4.6 back is caught here. Summary and the
@@ -375,7 +376,7 @@ def test_ss_queries_route_to_sonnet_5_on_every_tier():
         for tier in ("free", "plus", "pro", "automation"):
             body = ChatRequest(provider="auto", model="auto", system_prompt="s",
                                user_content="u", call_type=call_type)
-            assert _resolve_model_routing(request, body, _TIER, tier) == "anthropic/claude-sonnet-5", (call_type, tier)
+            assert _resolve_model_routing(request, body, _TIER, tier) == "anthropic/claude-sonnet-5-5", (call_type, tier)
 
 
 def test_no_shoulder_surf_route_is_left_on_sonnet_4_6():
