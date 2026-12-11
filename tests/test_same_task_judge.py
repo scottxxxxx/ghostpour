@@ -61,9 +61,9 @@ def _used(db, uid):
     return used, rows
 
 
-def test_shipped_on_in_english_and_readable_by_the_phone(client, free_user):
-    # Turned on 2026-12-10 on Scott's word in GP chat; English only.
-    assert SHIPPED["enabled"] is True and SHIPPED["languages"] == ["en"]
+def test_shipped_on_in_the_app_languages_and_readable_by_the_phone(client, free_user):
+    # Turned on 2026-12-10 on Scott's word in GP chat; five app languages 2026-12-11.
+    assert SHIPPED["enabled"] is True and SHIPPED["languages"] == ["en", "es", "fr", "ja", "pt"]
     assert "server_only" not in SHIPPED
     r = client.get("/v1/config/same-task-judge", headers=free_user["headers"])
     assert r.status_code == 200 and r.json()["enabled"] is True
@@ -99,10 +99,18 @@ def test_only_the_two_strings_and_the_language_reach_jev(on, free_user, jev):
 
 
 def test_an_unchecked_language_is_null_without_a_call(on, free_user, jev, tmp_db_path):
-    r = on.post(URL, json={"pairs": [_pair("k1", "t1", language="ja")]}, headers=free_user["headers"])
+    r = on.post(URL, json={"pairs": [_pair("k1", "t1", language="de")]}, headers=free_user["headers"])
     assert r.json()["results"][0] == {"key": "k1", "same": None, "verdict": None,
                                       "confidence": None, "reason": "language"}
     assert jev.sent == [] and _used(tmp_db_path, free_user["user_id"])[1] == []
+
+
+@pytest.mark.parametrize("code,sent", [("es", "es"), ("fr-FR", "fr"), ("ja", "ja"), ("pt-BR", "pt")])
+def test_the_five_app_languages_reach_jev(on, free_user, jev, code, sent):
+    jev.answers["t1"] = ("same", 0.9)
+    r = on.post(URL, json={"pairs": [_pair("k1", "t1", "other", code)]}, headers=free_user["headers"])
+    assert r.json()["results"][0]["same"] is True
+    assert jev.sent == [{"task_a": "t1", "task_b": "other", "language": sent}]
 
 
 def test_jev_failing_is_null_not_an_error(on, free_user, jev):
