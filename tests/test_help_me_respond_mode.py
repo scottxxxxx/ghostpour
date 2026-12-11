@@ -110,7 +110,9 @@ _UNTOUCHED_MODE_SHA = {
 # Moved 2026-10-26 with mode 4 for the prod review batch (rule 4 answers a lone
 # question, rule 6 stops narrating images, rule 8 never invents the user, What
 # Are We Missing capped at three): tests/test_ss_prod_review_batch1.py.
-_RULES_SHA = "c868e0e08ad9a47cf066be487484fb1a297a6d632e5457eb5d3a3ed6e83a9579"
+# Moved deliberately 2026-12-11: rule 4 and rule 8 and a new rule 9 so a
+# reference never limits general knowledge (tests/test_reference_not_a_limit.py).
+_RULES_SHA = "79e6f2f3f8cf94bb12677d42080c4f3976ed6d0779791f4ff645e00ebb6a3528"
 # Moved 2026-10-29: the dash rule now shows hyphens that stay (follow-up,
 # hands-on, vis-à-vis): tests/test_ss_summary_report_batch2.py.
 _TEMPLATE_SHA = "56029b889634fc65611f07e746dcfd451663accc8ecd4021c0c623521dc867d7"
