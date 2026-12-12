@@ -28,7 +28,8 @@ def test_the_grounding_rules_are_in_the_prompt():
         "Keep separate things separate.",
         "State consequences only as the speakers stated them.",
         "Report what this meeting was about.",
-        "is still written as You and Your everywhere",
+        "is still written by name everywhere",
+        "Never write \"You\" or \"Your\" for the app owner",
     ):
         assert carrier in REPORT_SYSTEM_PROMPT, carrier
 
