@@ -103,8 +103,11 @@ _REPORT_MAX_TOKENS = 8192
 _REPORT_MODEL_BY_TIER = {
     "free": "claude-haiku-4-5-20251001",
     "plus": "claude-haiku-4-5-20251001",
-    "pro": "claude-sonnet-4-6",
-    "admin": "claude-sonnet-4-6",
+    # Sonnet 5 since 2026-12-11 (Scott, after an 8-call A/B on four real
+    # reports: about twice as fast, about 25% cheaper, accuracy even, and it
+    # kept the health rule that 4.6 broke). Thinking is off on this lane.
+    "pro": "claude-sonnet-5",
+    "admin": "claude-sonnet-5",
 }
 
 
@@ -473,6 +476,10 @@ async def _generate(meeting_id, body, request, user, tier, db, meeting_data):
         # and the judges: rerunning the same conversation must not change
         # the verdict.
         temperature=0.2,
+        # Sonnet 5 thinks by default and shares max_tokens with the reply;
+        # the report is one structured pass, so thinking is off. (The
+        # adapter drops temperature where the model rejects it.)
+        thinking="disabled",
         call_type="report",
         prompt_mode="MeetingReport",
         meeting_id=meeting_id,
