@@ -84,7 +84,10 @@ def _not_held(holds: tuple[tuple[str, str, str], ...]) -> tuple[str, list]:
         return "", []
     parts, args = [], []
     for app_id, start, end in holds:
-        parts.append("(app_id = ? AND request_timestamp >= ? AND request_timestamp < ?)")
+        # COALESCE: a row with no app_id made "app_id = ?" NULL, and in the
+        # hold's day NOT(NULL AND TRUE) is NULL, so the row was held too (CI
+        # went red on 2026-12-15, the day "31 days ago" fell on 11-14).
+        parts.append("(COALESCE(app_id, '') = ? AND request_timestamp >= ? AND request_timestamp < ?)")
         args += [app_id, start, end]
     return " AND NOT (" + " OR ".join(parts) + ")", args
 

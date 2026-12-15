@@ -89,3 +89,18 @@ async def test_the_scheduled_sweep_runs_the_strip(db):
 def test_the_window_is_the_transcript_window_and_scott_is_kept():
     assert retention.RAW_REQUEST_RETENTION_DAYS == retention.TRANSCRIPT_RETENTION_DAYS == 30
     assert retention.KEEP_RAW_REQUESTS_FOR == (SCOTT,)
+
+
+@pytest.mark.asyncio
+async def test_a_hold_never_shields_a_row_with_no_app(db):
+    """Pinned inside the N-400 hold's own day, so it does not depend on
+    today's date. Before COALESCE, NULL app_id made the hold match."""
+    for rid, app in (("noapp", None), ("n400", "n400")):
+        await db.execute(
+            "INSERT INTO usage_log (id, user_id, provider, model, request_timestamp, status, metadata, app_id)"
+            " VALUES (?, 'someone', 'anthropic', 'm', '2026-11-14T12:00:00', 'success', ?, ?)",
+            (rid, json.dumps({"raw_request": "x"}), app))
+    await db.commit()
+    assert await retention.strip_old_raw_requests(db) == 1
+    assert "raw_request" not in await _meta(db, "noapp")
+    assert "raw_request" in await _meta(db, "n400")
