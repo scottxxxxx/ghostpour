@@ -885,6 +885,30 @@ async def replace_origin_term(
         body, request=request)
 
 
+@router.post("/quilt/{user_id}/replace-term")
+async def replace_quilt_term(
+    request: Request,
+    user_id: str,
+    user: UserRecord = Depends(get_current_user),
+    body: dict | None = Body(default=None),
+):
+    """Proxy: rewrite one misheard word across the user's WHOLE quilt
+    (CQ #527, SS 2026-12-15, Scott's "core.ai" that should be "Kore.ai").
+    The per-origin route above cannot reach items with no meeting and skips
+    a name shared by several meetings; this one can.
+
+    Body is {"from", "to", "match_case", "preview"}, untyped for the same
+    reasons as replace_origin_term. `preview` matters most: CQ writes only
+    when it is exactly false, so a dropped key turns the fix into a silent
+    preview with both ends looking correct. CQ's echo and its 422 detail
+    pass through whole."""
+    if user.id != user_id:
+        raise HTTPException(status_code=403, detail="Cannot modify another user's quilt")
+    return await _cq_proxy(
+        "POST", f"/v1/quilt/{_subj(request, user_id)}/replace-term",
+        body, request=request)
+
+
 # --- Ledger triage (2026-08-07, SS Turn 4) ---
 #
 # SS's ledger flow ends in Done, Still live, or Let it go. `complete` is
