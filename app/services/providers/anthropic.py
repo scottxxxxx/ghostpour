@@ -409,6 +409,13 @@ class AnthropicAdapter(ProviderAdapter):
         # would say "it was all wait", and both are fictions.
         sent_at = time.monotonic()
         first_token_at: float | None = None
+        # A search splits the answer into a text block before the
+        # server_tool_use and one after its result, and the second one starts
+        # with no whitespace, so appending deltas as they come glued them
+        # ("I'll check the latest forecasts.Disk drives", SS 2026-12-14).
+        # Only a boundary ACROSS a tool gets a break: citations also split
+        # text into blocks, mid-sentence, and those must join as they are.
+        after_tool = False
 
         upstream = self._post_stream(self.base_url, body, headers)
         try:
@@ -444,6 +451,14 @@ class AnthropicAdapter(ProviderAdapter):
                             and cb.get("name") == "web_search"
                         ):
                             web_search_count += 1
+                        cb_type = cb.get("type") or ""
+                        if cb_type != "text" and ("tool_use" in cb_type or "tool_result" in cb_type):
+                            after_tool = True
+                        elif cb_type == "text" and after_tool:
+                            after_tool = False
+                            if full_text and not full_text[-1].isspace():
+                                full_text += "\n\n"
+                                yield {"type": "text", "text": "\n\n", "done": False}
 
                     elif event_type == "content_block_delta":
                         delta = event.get("delta", {})
