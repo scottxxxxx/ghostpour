@@ -78,6 +78,9 @@ async def _newer_grant(db: aiosqlite.Connection, user_id: str, otid: str,
     return row[0] if row else None
 
 
+_RANK = {"free": 0, "plus": 1, "pro": 2, "admin": 3}
+
+
 async def reconcile_user(db: aiosqlite.Connection, user_row, tier_config) -> str | None:
     """Reconcile one user against Apple. Returns a "from->to" string if it fixed
     drift, else None (in sync, unverifiable, or unknown product)."""
@@ -101,6 +104,13 @@ async def reconcile_user(db: aiosqlite.Connection, user_row, tier_config) -> str
             return None  # entitled but product not mapped to a tier — don't guess
     else:
         apple_tier = "free"
+    # A comped account (users.comp_tier, Scott's no-pay Pro) never goes below
+    # its comp. The DB trigger users_comp_floor already puts the tier back, so
+    # lowering here only wrote a fake "pro->free" event every six hours (Steven,
+    # 2026-12-12 to 14: ten of them). Target the higher of the two instead.
+    comp = user_row["comp_tier"] if "comp_tier" in user_row.keys() else None
+    if comp and _RANK.get(comp, 0) > _RANK.get(apple_tier, 0):
+        apple_tier = comp
     if apple_tier == cur_tier:
         return None  # in sync (cache already advanced above)
     if apple_tier == "free":
@@ -131,7 +141,7 @@ async def sweep(db: aiosqlite.Connection) -> dict:
         return {"checked": 0, "fixed": 0, "fixes": [], "skipped": "not_configured"}
     tier_config = load_tier_config(get_settings().tier_config_path)
     rows = await (await db.execute(
-        "SELECT id, tier, original_transaction_id FROM users "
+        "SELECT id, tier, comp_tier, original_transaction_id FROM users "
         "WHERE original_transaction_id IS NOT NULL AND original_transaction_id != ''"
     )).fetchall()
     fixes = []
