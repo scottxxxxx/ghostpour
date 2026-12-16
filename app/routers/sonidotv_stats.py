@@ -129,9 +129,10 @@ async def sonidotv_users(
     to: date = Query(),
     tz_offset_min: int = Query(default=0, ge=-840, le=840),
     demo: bool = Query(default=False),
+    limit: int = Query(default=1000, ge=1, le=1000),
 ):
     _verify_admin(request, x_admin_key)
-    params = _params(from_, to, tz_offset_min)
+    params = {**_params(from_, to, tz_offset_min), "limit": limit}
     if demo:
         return _demo("users")
     return await _fetch(request, "/internal/stats/users", params)

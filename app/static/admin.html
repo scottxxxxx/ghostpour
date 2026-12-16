@@ -1408,7 +1408,7 @@
       </div>
       <div class="card dash-card"><h4>From install to purchase</h4><div class="share-note">Accounts first seen in this window</div><div id="stv-funnel"></div></div>
       <div class="card dash-card"><h4>Plans</h4><div id="stv-plans"></div><h4 style="margin-top:18px">Free 2 hours a day</h4><div id="stv-meter"></div></div>
-      <div class="card dash-card span-2"><h4>When people watch</h4><div class="share-note">Active users by hour, in your time zone. Darker is busier</div><div id="stv-heat"></div></div>
+      <div class="card dash-card span-2"><h4>When people watch</h4><div class="share-note">Minutes on screen by hour of the week, in your time zone. Darker is busier</div><div id="stv-heat"></div></div>
       <div class="card dash-card"><h4>Coming back</h4><div class="share-note">Of the accounts that started each week, how many were still using it</div>
         <div class="table-wrap"><table id="stv-retention"><thead><tr><th>Week of</th><th>New</th><th>Week 1</th><th>Week 2</th><th>Week 4</th></tr></thead><tbody></tbody></table></div></div>
       <div class="card dash-card"><h4>Jukebox</h4><div id="stv-jukebox"></div><h4 style="margin-top:18px">Actions</h4><div id="stv-actions"></div></div>
@@ -3780,6 +3780,10 @@ const _STV_SKIP = new Set(['pairing', 'no_connection', 'no_speakers', 'settings'
 const _STV_NR = '<span style="color:var(--text-dim)">not reported yet</span>';
 let _stvRange = null;
 
+// Feature lists show screens only: SonidoTV also files plan-qualified actions
+// (purchase_done:monthly) under features, and those aren't places in the app.
+function _stvIsScreen(k) { return !_STV_SKIP.has(k) && (!k.includes(':') || k.startsWith('display:')) && !_STV_ACTION_KEYS.has(k.split(':')[0]); }
+const _STV_ACTION_KEYS = new Set(['scene_run', 'scene_save', 'jukebox_start', 'jukebox_guest_pick', 'sleep_timer_set', 'announce_sent', 'story_opened', 'lyrics_shown', 'group_change', 'meter_cap_hit', 'paywall_shown', 'purchase_started', 'purchase_done', 'source']);
 function _stvLabel(k) {
   if (k.startsWith('display:')) return `Display: ${k.slice(8).replace(/_/g, ' ')}`;
   return _STV_LABELS[k] || k.replace(/_/g, ' ');
@@ -3871,7 +3875,7 @@ function _renderSonidoTV(d, ud) {
   if (feats) {
     // Users overlap across features, so no "Other" fold: a summed tail would
     // count one person several times. Every feature gets its own row.
-    const rows = Object.entries(feats).filter(([k]) => !_STV_SKIP.has(k)).sort((a, b) => b[1].users - a[1].users);
+    const rows = Object.entries(feats).filter(([k]) => _stvIsScreen(k)).sort((a, b) => b[1].users - a[1].users);
     _stvBars('stv-features', rows.map(([k, v]) => [_stvLabel(k), v.users, `${_stvHours(v.seconds)} h in all`]), t.active_users, `${t.active_users ?? ''} active users`);
   } else document.getElementById('stv-features').innerHTML = `<div class="share-empty">${_STV_NR}</div>`;
 
@@ -3882,7 +3886,7 @@ function _renderSonidoTV(d, ud) {
   if (fbp && plans) {
     const keys = new Set(Object.keys(fbp.free || {}).concat(Object.keys(fbp.monthly || {}), Object.keys(fbp.lifetime || {})));
     keys.forEach(k => {
-      if (_STV_SKIP.has(k)) return;
+      if (!_stvIsScreen(k)) return;
       const f = _stvPct((fbp.free?.[k]?.users) || 0, plans.free);
       const pd = _stvPct(((fbp.monthly?.[k]?.users) || 0) + ((fbp.lifetime?.[k]?.users) || 0), paidN);
       if (f == null || pd == null) return;
@@ -3895,7 +3899,8 @@ function _renderSonidoTV(d, ud) {
   // Funnel, every step against new accounts.
   const fn = d.funnel || null;
   if (fn) {
-    const steps = [['Paired a TV', fn.paired], ['Came back day 2', fn.active_day_2], ['Came back day 7', fn.active_day_7],
+    // SonidoTV doesn't send paired (2026-12-16), so that step only shows if it ever does.
+    const steps = [...(fn.paired != null ? [['Paired a TV', fn.paired]] : []), ['Came back day 2', fn.active_day_2], ['Came back day 7', fn.active_day_7],
       ['Ran out of free time', fn.hit_cap], ['Saw the upgrade screen', fn.paywall_shown], ['Started a purchase', fn.purchase_started],
       ['Bought', fn.purchased ? (fn.purchased.monthly || 0) + (fn.purchased.lifetime || 0) : null]];
     _stvBars('stv-funnel', steps, fn.new_accounts, `${fn.new_accounts} new accounts`);
@@ -3949,7 +3954,7 @@ function _stvHeat(how) {
     for (let h = 0; h < 24; h++) {
       const v = how[d * 24 + h];
       const a = v ? 0.12 + 0.88 * v / max : 0.04;
-      html += `<span title="${dn[d]} ${hr(h)}: ${v} active users" style="height:18px;border-radius:3px;background:rgba(57,135,229,${a.toFixed(2)})"></span>`;
+      html += `<span title="${dn[d]} ${hr(h)}: ${Math.round(v / 60).toLocaleString()} minutes on screen" style="height:18px;border-radius:3px;background:rgba(57,135,229,${a.toFixed(2)})"></span>`;
     }
   }
   el.innerHTML = html + '</div>';
@@ -3961,7 +3966,7 @@ function _stvUsers(list) {
   if (!list.length) { tb.innerHTML = `<tr><td colspan="8">${_STV_NR}</td></tr>`; return; }
   list = list.slice().sort((a, b) => (b.foreground_seconds || 0) - (a.foreground_seconds || 0));
   tb.innerHTML = list.map(u => {
-    const top = u.features ? Object.entries(u.features).filter(([k]) => !_STV_SKIP.has(k) && k !== 'now_playing').sort((a, b) => b[1] - a[1]).slice(0, 2) : [];
+    const top = u.features ? Object.entries(u.features).filter(([k]) => _stvIsScreen(k) && k !== 'now_playing').sort((a, b) => b[1] - a[1]).slice(0, 2) : [];
     const bought = u.purchase ? `${u.purchase.days_from_first_seen} days` : '';
     return `<tr class="heat-row" tabindex="0" data-user="${esc(u.user)}" onclick="_stvSessions(this.dataset.user)" onkeydown="if(event.key==='Enter')_stvSessions(this.dataset.user)">` +
       `<td><code>${esc(u.user)}</code></td><td>${esc(_stvLabel(u.plan || ''))}</td><td>${esc(_stvHours(u.foreground_seconds))}</td><td>${esc(u.sessions)}</td>` +
@@ -3978,9 +3983,14 @@ async function _stvSessions(user) {
   if (!r.connected) { el.innerHTML = `<div class="dq-row">${esc(_STV_REASONS[r.reason] || r.reason)}</div>`; return; }
   const ss = (r.data && r.data.sessions) || [];
   if (!ss.length) { el.innerHTML = '<div class="dq-row">No sessions in the last 30 days.</div>'; return; }
-  el.innerHTML = `<div class="dq-head">Sessions for ${esc(user)}</div><div class="table-wrap"><table><thead><tr><th>Started</th><th>Length</th><th>TV</th><th>Used</th></tr></thead><tbody>` +
-    ss.map(s => `<tr><td>${esc(new Date(s.start).toLocaleString())}</td><td>${esc(Math.round(s.seconds / 60))} min</td><td>${esc(_stvLabel(s.platform || ''))}</td>` +
-      `<td>${esc(Object.entries(s.modes || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${_stvLabel(k)} ${Math.round(v / 60)}m`).join(', '))}</td></tr>`).join('') + '</tbody></table></div>';
+  el.innerHTML = `<div class="dq-head">Sessions for ${esc(user)}</div><div class="table-wrap"><table><thead><tr><th>Started</th><th>Length</th><th>TV</th><th>Used</th><th>Did</th></tr></thead><tbody>` +
+    ss.map(s => {
+      const screens = s.screens || s.modes || {};
+      const tv = [s.platform ? _stvLabel(s.platform) : '', s.tv || ''].filter(Boolean).join(' ');
+      const acts = Object.entries(s.actions || {}).map(([k, v]) => `${_stvLabel(k.split(':')[0])} ${v}`).join(', ');
+      return `<tr><td>${esc(new Date(s.start).toLocaleString())}</td><td>${esc(Math.round(s.seconds / 60))} min</td><td>${esc(tv)}</td>` +
+        `<td>${esc(Object.entries(screens).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${_stvLabel(k)} ${Math.round(v / 60)}m`).join(', '))}</td><td>${esc(acts)}</td></tr>`;
+    }).join('') + '</tbody></table></div>';
 }
 
 // Plain sentences computed from the numbers on the page, nothing guessed.

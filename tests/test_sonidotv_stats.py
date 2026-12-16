@@ -150,3 +150,11 @@ def test_tab_is_wired():
     assert "sonidotv: () => loadSonidoTV()," in src
     # A missing number must read as missing, never as 0.
     assert "not reported yet" in src
+
+
+def test_users_asks_for_the_full_list(client, upstream):
+    seen, _ = upstream
+    _token(client)
+    client.get(f"/webhooks/admin/sonidotv/users?{Q}", headers=ADMIN)
+    assert seen[-1].url.path == "/internal/stats/users"
+    assert seen[-1].url.params["limit"] == "1000"
