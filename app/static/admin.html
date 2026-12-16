@@ -1418,7 +1418,7 @@
         <h4>Users</h4>
         <div class="share-note">Click a user to see their recent sessions (last 30 days)</div>
         <div class="table-wrap sticky-col scroll-y"><table id="stv-users"><thead><tr>
-          <th>User</th><th>Plan</th><th>Hours</th><th>Sessions</th><th>Most used</th><th>Days out of free time</th><th>Bought after</th><th>Last seen</th>
+          <th>User</th><th>Plan</th><th>Hours</th><th>Days used</th><th>Most used</th><th>Days out of free time</th><th>Bought after</th><th>Last seen</th>
         </tr></thead><tbody></tbody></table></div>
         <div id="stv-sessions" style="margin-top:12px"></div>
       </div>
@@ -3782,6 +3782,7 @@ let _stvRange = null;
 
 // Feature lists show screens only: SonidoTV also files plan-qualified actions
 // (purchase_done:monthly) under features, and those aren't places in the app.
+function _stvIsScreenEntry([k, v]) { return _stvIsScreen(k) && (v == null || typeof v !== 'object' || 'seconds' in v); }
 function _stvIsScreen(k) { return !_STV_SKIP.has(k) && (!k.includes(':') || k.startsWith('display:')) && !_STV_ACTION_KEYS.has(k.split(':')[0]); }
 const _STV_ACTION_KEYS = new Set(['scene_run', 'scene_save', 'jukebox_start', 'jukebox_guest_pick', 'sleep_timer_set', 'announce_sent', 'story_opened', 'lyrics_shown', 'group_change', 'meter_cap_hit', 'paywall_shown', 'purchase_started', 'purchase_done', 'source']);
 function _stvLabel(k) {
@@ -3797,6 +3798,15 @@ function _stvBars(divId, rows, total, head) {
     const pct = _stvPct(v, total) || 0;
     return `<div class="share-row" tabindex="0" title="${esc(`${l}: ${v} of ${total}${hint ? `, ${hint}` : ''}`)}"><span class="share-label">${esc(l)}</span><span class="share-track"><span class="share-fill" style="width:${Math.max(1, Math.min(100, pct))}%;background:var(--fill-lead)"></span></span><span class="share-value">${esc(v)}</span><span class="share-pct">${pct}%</span></div>`;
   }).join('');
+}
+// Sonos service ids, only the ones SonidoTV confirmed (2026-12-16). Anything
+// else shows its raw id, so a mapping can be added later without guessing.
+const _STV_SID = {204: 'Apple Music', 201: 'Amazon Music', 254: 'TuneIn'};
+const _STV_HINT = {tv_audio: 'TV audio', line_in: 'Line-in', airplay: 'AirPlay', spotify: 'Spotify', spotify_connect: 'Spotify Connect'};
+function _stvSource(s) {
+  if (s.sid != null && _STV_SID[s.sid]) return _STV_SID[s.sid];
+  if (s.hint) return _STV_HINT[s.hint] || s.hint.replace(/_/g, ' ');
+  return s.sid != null ? `Service ${s.sid}` : (s.scheme || 'unknown');
 }
 function _stvHours(s) { return s == null ? null : Math.round(s / 360) / 10; }
 function _stvPct(n, d) { return d ? Math.round(100 * n / d) : null; }
@@ -3851,15 +3861,26 @@ async function loadSonidoTV() {
 }
 
 function _renderSonidoTV(d, ud) {
-  const t = d.totals || {};
-  const plans = d.plans || null;
+  // The live build (60ffa4d) sends no totals, daily or plans, so those come
+  // from the users list when it is there: one row per account active in the
+  // window (up to 1000), each with its plan, seconds and active days.
+  const ul = (ud && ud.users) || [];
+  const t = Object.assign({}, d.totals || {});
+  if (t.active_users == null && ul.length) t.active_users = ul.length;
+  let plans = d.plans || null;
+  if (!plans && ul.length) {
+    plans = {free: 0, monthly: 0, lifetime: 0};
+    ul.forEach(u => { if (u.plan in plans) plans[u.plan]++; });
+  }
   const daily = d.daily || [];
-  const nDays = daily.length || 1;
   const paidN = plans ? (plans.monthly || 0) + (plans.lifetime || 0) : null;
   const allN = plans ? paidN + (plans.free || 0) : null;
   const meter = d.meter || null;
-  const avgMin = (t.foreground_seconds != null && daily.length)
+  let avgMin = (t.foreground_seconds != null && daily.length)
     ? Math.round(t.foreground_seconds / 60 / Math.max(1, daily.reduce((s, r) => s + (r.active_users || 0), 0))) : null;
+  if (avgMin == null && ul.length && ul.every(u => u.active_days)) {
+    avgMin = Math.round(ul.reduce((s, u) => s + (u.seconds ?? u.foreground_seconds ?? 0), 0) / 60 / ul.reduce((s, u) => s + u.active_days, 0));
+  }
   const kpi = (label, value, hint) => `<div class="card"><div class="card-label">${esc(label)}</div><div class="card-value">${value == null ? _STV_NR : esc(value)}</div>${hint ? `<div class="card-hint">${esc(hint)}</div>` : ''}</div>`;
   document.getElementById('stv-kpis').innerHTML = [
     kpi('Active users', t.active_users != null ? t.active_users.toLocaleString() : null, 'opened the app in this window'),
@@ -3875,7 +3896,7 @@ function _renderSonidoTV(d, ud) {
   if (feats) {
     // Users overlap across features, so no "Other" fold: a summed tail would
     // count one person several times. Every feature gets its own row.
-    const rows = Object.entries(feats).filter(([k]) => _stvIsScreen(k)).sort((a, b) => b[1].users - a[1].users);
+    const rows = Object.entries(feats).filter(_stvIsScreenEntry).sort((a, b) => b[1].users - a[1].users);
     _stvBars('stv-features', rows.map(([k, v]) => [_stvLabel(k), v.users, `${_stvHours(v.seconds)} h in all`]), t.active_users, `${t.active_users ?? ''} active users`);
   } else document.getElementById('stv-features').innerHTML = `<div class="share-empty">${_STV_NR}</div>`;
 
@@ -3886,14 +3907,16 @@ function _renderSonidoTV(d, ud) {
   if (fbp && plans) {
     const keys = new Set(Object.keys(fbp.free || {}).concat(Object.keys(fbp.monthly || {}), Object.keys(fbp.lifetime || {})));
     keys.forEach(k => {
-      if (!_stvIsScreen(k)) return;
+      const any = fbp.free?.[k] || fbp.monthly?.[k] || fbp.lifetime?.[k];
+      if (!_stvIsScreenEntry([k, any])) return;
       const f = _stvPct((fbp.free?.[k]?.users) || 0, plans.free);
       const pd = _stvPct(((fbp.monthly?.[k]?.users) || 0) + ((fbp.lifetime?.[k]?.users) || 0), paidN);
       if (f == null || pd == null) return;
       rowsFbp.push({k, f, p: pd, gap: pd - f});
     });
     rowsFbp.sort((a, b) => b.gap - a.gap);
-    tb.innerHTML = rowsFbp.map(r => `<tr><td>${esc(_stvLabel(r.k))}</td><td>${r.f}%</td><td>${r.p}%</td><td style="font-weight:600;color:${r.gap >= 15 ? 'var(--green)' : 'var(--text)'}">${r.gap > 0 ? '+' : ''}${r.gap} pts</td></tr>`).join('');
+    tb.innerHTML = rowsFbp.map(r => `<tr><td>${esc(_stvLabel(r.k))}</td><td>${esc(r.f)}%</td><td>${esc(r.p)}%</td><td style="font-weight:600;color:${r.gap >= 15 ? 'var(--green)' : 'var(--text)'}">${esc((r.gap > 0 ? '+' : '') + r.gap)} pts</td></tr>`).join('');
+    if (!rowsFbp.length) tb.innerHTML = `<tr><td colspan="4" style="color:var(--text-dim)">${paidN ? 'Nothing to compare yet.' : 'No paying users in this window yet, so there is nothing to compare.'}</td></tr>`;
   } else tb.innerHTML = `<tr><td colspan="4">${_STV_NR}</td></tr>`;
 
   // Funnel, every step against new accounts.
@@ -3927,9 +3950,9 @@ function _renderSonidoTV(d, ud) {
   if (d.actions) _renderShareBars('stv-actions', Object.entries(d.actions).map(([k, v]) => ({label: _stvLabel(k), value: v.uses, hint: `${v.users} users`})), {unit: 'times'});
   else document.getElementById('stv-actions').innerHTML = `<div class="share-empty">${_STV_NR}</div>`;
 
-  document.getElementById('stv-sources').innerHTML = d.sources
-    ? '' : '<div class="dq-row">Not collected yet. Which music service people play needs a SonidoTV TV update and a change to the SonidoTV privacy page first. The logging spec is with the SonidoTV team.</div>';
-  if (d.sources) _renderShareBars('stv-sources', d.sources.map(s => ({label: s.hint || (s.sid != null ? `Service ${s.sid}` : s.scheme), value: s.seconds, hint: `${s.users} users`})), {unit: 'seconds', fmt: v => `${_stvHours(v)} h`});
+  document.getElementById('stv-sources').innerHTML = (d.sources && d.sources.length)
+    ? '' : `<div class="dq-row">${_STV_NR} Music services are logged from the SonidoTV TV build of 2026-12-16 on, so this fills in as TVs update.</div>`;
+  if (d.sources && d.sources.length) _renderShareBars('stv-sources', d.sources.map(s => ({label: _stvSource(s), value: s.seconds, hint: `${s.users} users`})), {unit: 'on screen', fmt: v => `${_stvHours(v)} h`});
 
   if (d.platforms) _renderShareBars('stv-platforms', Object.entries(d.platforms).map(([k, v]) => ({label: _stvLabel(k), value: v})), {unit: 'users'});
   else document.getElementById('stv-platforms').innerHTML = `<div class="share-empty">${_STV_NR}</div>`;
@@ -3950,11 +3973,11 @@ function _stvHeat(how) {
   let html = '<div style="display:grid;grid-template-columns:36px repeat(24,1fr);gap:2px;font-size:11px;color:var(--text-dim)"><span></span>';
   for (let h = 0; h < 24; h++) html += `<span style="text-align:center">${h % 3 === 0 ? hr(h) : ''}</span>`;
   for (let d = 0; d < 7; d++) {
-    html += `<span style="align-self:center">${dn[d]}</span>`;
+    html += `<span style="align-self:center">${esc(dn[d])}</span>`;
     for (let h = 0; h < 24; h++) {
       const v = how[d * 24 + h];
       const a = v ? 0.12 + 0.88 * v / max : 0.04;
-      html += `<span title="${dn[d]} ${hr(h)}: ${Math.round(v / 60).toLocaleString()} minutes on screen" style="height:18px;border-radius:3px;background:rgba(57,135,229,${a.toFixed(2)})"></span>`;
+      html += `<span title="${esc(`${dn[d]} ${hr(h)}: ${Math.round(v / 60).toLocaleString()} minutes on screen`)}" style="height:18px;border-radius:3px;background:rgba(57,135,229,${a.toFixed(2)})"></span>`;
     }
   }
   el.innerHTML = html + '</div>';
@@ -3964,13 +3987,14 @@ function _stvUsers(list) {
   const tb = document.querySelector('#stv-users tbody');
   document.getElementById('stv-sessions').innerHTML = '';
   if (!list.length) { tb.innerHTML = `<tr><td colspan="8">${_STV_NR}</td></tr>`; return; }
-  list = list.slice().sort((a, b) => (b.foreground_seconds || 0) - (a.foreground_seconds || 0));
+  const secs = u => u.seconds ?? u.foreground_seconds ?? 0;
+  list = list.slice().sort((a, b) => secs(b) - secs(a));
   tb.innerHTML = list.map(u => {
     const top = u.features ? Object.entries(u.features).filter(([k]) => _stvIsScreen(k) && k !== 'now_playing').sort((a, b) => b[1] - a[1]).slice(0, 2) : [];
     const bought = u.purchase ? `${u.purchase.days_from_first_seen} days` : '';
     return `<tr class="heat-row" tabindex="0" data-user="${esc(u.user)}" onclick="_stvSessions(this.dataset.user)" onkeydown="if(event.key==='Enter')_stvSessions(this.dataset.user)">` +
-      `<td><code>${esc(u.user)}</code></td><td>${esc(_stvLabel(u.plan || ''))}</td><td>${esc(_stvHours(u.foreground_seconds))}</td><td>${esc(u.sessions)}</td>` +
-      `<td>${esc(top.map(([k]) => _stvLabel(k)).join(', '))}</td><td>${u.hit_cap_days == null ? '' : esc(u.hit_cap_days)}</td><td>${esc(bought)}</td><td>${esc((u.last_at || '').slice(0, 10))}</td></tr>`;
+      `<td><code>${esc(u.user)}</code></td><td>${esc(_stvLabel(u.plan || ''))}</td><td>${esc(_stvHours(secs(u)))}</td><td>${esc(u.active_days ?? u.sessions ?? '')}</td>` +
+      `<td>${esc(top.map(([k]) => _stvLabel(k)).join(', '))}</td><td>${u.hit_cap_days == null ? '' : esc(u.hit_cap_days)}</td><td>${esc(bought)}</td><td>${esc((u.last_seen || u.last_at || '').slice(0, 10))}</td></tr>`;
   }).join('');
 }
 
@@ -3983,13 +4007,14 @@ async function _stvSessions(user) {
   if (!r.connected) { el.innerHTML = `<div class="dq-row">${esc(_STV_REASONS[r.reason] || r.reason)}</div>`; return; }
   const ss = (r.data && r.data.sessions) || [];
   if (!ss.length) { el.innerHTML = '<div class="dq-row">No sessions in the last 30 days.</div>'; return; }
-  el.innerHTML = `<div class="dq-head">Sessions for ${esc(user)}</div><div class="table-wrap"><table><thead><tr><th>Started</th><th>Length</th><th>TV</th><th>Used</th><th>Did</th></tr></thead><tbody>` +
+  el.innerHTML = `<div class="dq-head">Sessions for ${esc(user)}</div><div class="table-wrap"><table><thead><tr><th>Started</th><th>Length</th><th>TV</th><th>Used</th><th>Music</th><th>Did</th></tr></thead><tbody>` +
     ss.map(s => {
       const screens = s.screens || s.modes || {};
       const tv = [s.platform ? _stvLabel(s.platform) : '', s.tv || ''].filter(Boolean).join(' ');
+      const src = (Array.isArray(s.sources) ? s.sources : []).map(x => `${_stvSource(x)} ${Math.round(x.seconds / 60)}m`).join(', ');
       const acts = Object.entries(s.actions || {}).map(([k, v]) => `${_stvLabel(k.split(':')[0])} ${v}`).join(', ');
       return `<tr><td>${esc(new Date(s.start).toLocaleString())}</td><td>${esc(Math.round(s.seconds / 60))} min</td><td>${esc(tv)}</td>` +
-        `<td>${esc(Object.entries(screens).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${_stvLabel(k)} ${Math.round(v / 60)}m`).join(', '))}</td><td>${esc(acts)}</td></tr>`;
+        `<td>${esc(Object.entries(screens).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${_stvLabel(k)} ${Math.round(v / 60)}m`).join(', '))}</td><td>${esc(src)}</td><td>${esc(acts)}</td></tr>`;
     }).join('') + '</tbody></table></div>';
 }
 
