@@ -3801,7 +3801,8 @@ function _stvBars(divId, rows, total, head) {
 }
 // Sonos service ids, only the ones SonidoTV confirmed (2026-12-16). Anything
 // else shows its raw id, so a mapping can be added later without guessing.
-const _STV_SID = {204: 'Apple Music', 201: 'Amazon Music', 254: 'TuneIn'};
+// Same ids and names as the TV app's SERVICE_NAMES (AmazonDev tv/music/MusicController.kt), so the tab and the TV agree.
+const _STV_SID = {204: 'Apple Music', 12: 'Spotify', 9: 'Spotify', 254: 'TuneIn', 303: 'Sonos Radio', 2: 'Deezer', 160: 'SoundCloud', 201: 'Amazon Music', 284: 'YouTube Music'};
 const _STV_HINT = {tv_audio: 'TV audio', line_in: 'Line-in', airplay: 'AirPlay', spotify: 'Spotify', spotify_connect: 'Spotify Connect'};
 function _stvSource(s) {
   if (s.sid != null && _STV_SID[s.sid]) return _STV_SID[s.sid];
