@@ -785,6 +785,7 @@
     <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="routing" onclick="switchTab('routing')">Model Routing</div>
     <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="livelog" onclick="switchTab('livelog')">Live Log</div>
     <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="telemetry" onclick="switchTab('telemetry')">Telemetry</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="sonidotv" onclick="switchTab('sonidotv')">SonidoTV</div>
   </div>
   </nav>
   <main id="main" tabindex="-1">
@@ -1381,6 +1382,48 @@
   </div>
 
   <!-- Telemetry -->
+  <div id="tab-sonidotv" class="section">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
+      <h3 style="margin:0">SonidoTV</h3>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <select id="stv-days" aria-label="Window" onchange="loadSonidoTV()" class="period-select">
+          <option value="7">7 days</option>
+          <option value="30" selected>30 days</option>
+          <option value="90">90 days</option>
+          <option value="365">1 year</option>
+        </select>
+        <label style="font-size:13px;color:var(--text-dim);display:flex;gap:6px;align-items:center"><input type="checkbox" id="stv-demo" onchange="loadSonidoTV()"> Sample data</label>
+      </div>
+    </div>
+    <div id="stv-status"></div>
+    <p style="color:var(--text-dim);margin-bottom:12px;font-size:13px">How people use SonidoTV on their TVs, built to answer pricing and marketing questions: what keeps people coming back, which features paying customers lean on, how often free users run out of their 2 hours a day, and when they watch. SonidoTV keeps the data; this page reads it each time you open it and stores nothing. Users are shown by a short code SonidoTV makes up, never by account. A number SonidoTV doesn't report yet shows as "not reported yet", never as zero.</p>
+    <div class="card viz-card" style="margin-bottom:16px"><h4>What the numbers say</h4><div id="stv-insights"></div></div>
+    <div class="cards" id="stv-kpis"></div>
+    <div class="dash-grid roomy" style="margin-top:16px">
+      <div class="card dash-card"><h4>What people use</h4><div class="share-note">Users who opened each part of the app at least once</div><div id="stv-features"></div></div>
+      <div class="card dash-card">
+        <h4>Free vs paying</h4>
+        <div class="share-note">Share of each group that used it. A big gap is a feature paying customers value</div>
+        <div class="table-wrap"><table id="stv-plan-table"><thead><tr><th>Feature</th><th>Free</th><th>Paying</th><th>Gap</th></tr></thead><tbody></tbody></table></div>
+      </div>
+      <div class="card dash-card"><h4>From install to purchase</h4><div class="share-note">Accounts first seen in this window</div><div id="stv-funnel"></div></div>
+      <div class="card dash-card"><h4>Plans</h4><div id="stv-plans"></div><h4 style="margin-top:18px">Free 2 hours a day</h4><div id="stv-meter"></div></div>
+      <div class="card dash-card span-2"><h4>When people watch</h4><div class="share-note">Minutes on screen by hour of the week, in your time zone. Darker is busier</div><div id="stv-heat"></div></div>
+      <div class="card dash-card"><h4>Coming back</h4><div class="share-note">Of the accounts that started each week, how many were still using it</div>
+        <div class="table-wrap"><table id="stv-retention"><thead><tr><th>Week of</th><th>New</th><th>Week 1</th><th>Week 2</th><th>Week 4</th></tr></thead><tbody></tbody></table></div></div>
+      <div class="card dash-card"><h4>Jukebox</h4><div id="stv-jukebox"></div><h4 style="margin-top:18px">Actions</h4><div id="stv-actions"></div></div>
+      <div class="card dash-card"><h4>Music services</h4><div id="stv-sources"></div></div>
+      <div class="card dash-card"><h4>TVs</h4><div id="stv-platforms"></div><h4 style="margin-top:18px">App versions</h4><div id="stv-versions"></div></div>
+      <div class="card dash-card span-2">
+        <h4>Users</h4>
+        <div class="share-note">Click a user to see their recent sessions (last 30 days)</div>
+        <div class="table-wrap sticky-col scroll-y"><table id="stv-users"><thead><tr>
+          <th>User</th><th>Plan</th><th>Hours</th><th>Days used</th><th>Most used</th><th>Days out of free time</th><th>Bought after</th><th>Last seen</th>
+        </tr></thead><tbody></tbody></table></div>
+        <div id="stv-sessions" style="margin-top:12px"></div>
+      </div>
+    </div>
+  </div>
   <div id="tab-telemetry" class="section">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
       <h3 style="margin:0">Telemetry <span style="font-size:11px;font-weight:normal;color:var(--text-dim)" title="telemetry_daily_rollups is keyed (day, metric) with no app column, so the trend section cannot be sliced without re-shaping the rollup job">(trend section is all apps)</span></h3>
@@ -2088,6 +2131,7 @@ const _TAB_LOADERS = {
   alerts: () => loadAlerts(),
   telemetry: () => loadTelemetry(),
   acquisition: () => loadAcquisition(),
+  sonidotv: () => loadSonidoTV(),
   latency: () => loadLatency(),
 };
 function switchTab(name) {
@@ -3715,6 +3759,294 @@ function _renderAcquisition(d) {
   document.querySelector('#acq-keyword-table tbody').innerHTML = kws.length
     ? kws.map(r => `<tr><td>${_acqId(r.keyword_id)}</td><td>${_acqId(r.campaign_id)}</td><td>${esc(r.installs)}</td><td>${esc(r.linked)}</td><td>${esc(r.activated)}</td><td>${esc(r.started)}</td><td>${esc(r.trialing)}</td><td>${esc(r.paid)}</td><td>${esc(r.paid_unconfirmed)}</td></tr>`).join('')
     : '<tr><td colspan="9" style="color:var(--text-dim)">No keyword-level installs yet.</td></tr>';
+}
+
+// --- SonidoTV (2026-12-16) -------------------------------------------------
+// Reads SonidoTV's stats through GP (/webhooks/admin/sonidotv/*), which only
+// relays: SonidoTV keeps the data. Built for Scott's pricing and marketing
+// questions. A field SonidoTV leaves out reads "not reported yet", never 0.
+const _STV_LABELS = {
+  now_playing: 'Now Playing', library: 'Library', library_favorites: 'Favorites', library_playlists: 'Playlists',
+  rooms: 'Rooms', scenes: 'Scenes', scene_edit: 'Scene editing', settings: 'Settings', announce: 'Announcements',
+  display: 'Display', full_screen_art: 'Full screen art', ambient: 'Ambient video', this_tv: 'This TV radio',
+  up_next: 'Up Next', jukebox: 'Jukebox', music: 'Music',
+  scene_run: 'Scene run', scene_save: 'Scene saved', jukebox_start: 'Jukebox started', jukebox_guest_pick: 'Guest song picks',
+  sleep_timer_set: 'Sleep timer set', announce_sent: 'Announcement sent', story_opened: 'Story opened', lyrics_shown: 'Lyrics shown',
+  group_change: 'Speakers grouped', firetv: 'Fire TV', googletv: 'Google TV',
+  free: 'Free', monthly: 'Monthly', lifetime: 'Lifetime ($20)',
+};
+// Screens that are plumbing, not features: left out of the feature lists.
+const _STV_SKIP = new Set(['pairing', 'no_connection', 'no_speakers', 'settings']);
+const _STV_NR = '<span style="color:var(--text-dim)">not reported yet</span>';
+let _stvRange = null;
+
+// Feature lists show screens only: SonidoTV also files plan-qualified actions
+// (purchase_done:monthly) under features, and those aren't places in the app.
+function _stvIsScreenEntry([k, v]) { return _stvIsScreen(k) && (v == null || typeof v !== 'object' || 'seconds' in v); }
+function _stvIsScreen(k) { return !_STV_SKIP.has(k) && (!k.includes(':') || k.startsWith('display:')) && !_STV_ACTION_KEYS.has(k.split(':')[0]); }
+const _STV_ACTION_KEYS = new Set(['scene_run', 'scene_save', 'jukebox_start', 'jukebox_guest_pick', 'sleep_timer_set', 'announce_sent', 'story_opened', 'lyrics_shown', 'group_change', 'meter_cap_hit', 'paywall_shown', 'purchase_started', 'purchase_done', 'source']);
+function _stvLabel(k) {
+  if (k.startsWith('display:')) return `Display: ${k.slice(8).replace(/_/g, ' ')}`;
+  return _STV_LABELS[k] || k.replace(/_/g, ' ');
+}
+// Bars against one total where rows may overlap (users per feature, funnel
+// steps). value null = SonidoTV didn't report it.
+function _stvBars(divId, rows, total, head) {
+  const el = document.getElementById(divId);
+  el.innerHTML = (head ? `<div class="share-total">${esc(head)}</div>` : '') + rows.map(([l, v, hint]) => {
+    if (v == null) return `<div class="share-row"><span class="share-label">${esc(l)}</span><span class="share-track"></span><span class="share-value">${_STV_NR}</span><span></span></div>`;
+    const pct = _stvPct(v, total) || 0;
+    return `<div class="share-row" tabindex="0" title="${esc(`${l}: ${v} of ${total}${hint ? `, ${hint}` : ''}`)}"><span class="share-label">${esc(l)}</span><span class="share-track"><span class="share-fill" style="width:${Math.max(1, Math.min(100, pct))}%;background:var(--fill-lead)"></span></span><span class="share-value">${esc(v)}</span><span class="share-pct">${pct}%</span></div>`;
+  }).join('');
+}
+// Sonos service ids, only the ones SonidoTV confirmed (2026-12-16). Anything
+// else shows its raw id, so a mapping can be added later without guessing.
+const _STV_SID = {204: 'Apple Music', 201: 'Amazon Music', 254: 'TuneIn'};
+const _STV_HINT = {tv_audio: 'TV audio', line_in: 'Line-in', airplay: 'AirPlay', spotify: 'Spotify', spotify_connect: 'Spotify Connect'};
+function _stvSource(s) {
+  if (s.sid != null && _STV_SID[s.sid]) return _STV_SID[s.sid];
+  if (s.hint) return _STV_HINT[s.hint] || s.hint.replace(/_/g, ' ');
+  return s.sid != null ? `Service ${s.sid}` : (s.scheme || 'unknown');
+}
+function _stvHours(s) { return s == null ? null : Math.round(s / 360) / 10; }
+function _stvPct(n, d) { return d ? Math.round(100 * n / d) : null; }
+
+function _stvQuery() {
+  const days = +(document.getElementById('stv-days')?.value || 30);
+  const now = new Date();
+  const to = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const from = new Date(Date.parse(to) - (days - 1) * 86400000).toISOString().slice(0, 10);
+  const p = new URLSearchParams({from, to, tz_offset_min: String(-now.getTimezoneOffset())});
+  if (document.getElementById('stv-demo')?.checked) p.set('demo', '1');
+  return p;
+}
+
+async function _stvGet(path, p) {
+  const resp = await fetch(`${BASE}/webhooks/admin/sonidotv/${path}?${p}`, {headers: {'X-Admin-Key': adminKey}});
+  if (!resp.ok) return {connected: false, reason: `gp_${resp.status}`};
+  return resp.json();
+}
+
+const _STV_REASONS = {
+  token_not_set: 'Not connected yet: the SonidoTV stats token isn\'t set on GP.',
+  token_rejected: 'SonidoTV turned down GP\'s token (401). The two copies of the token don\'t match.',
+  route_not_live: 'SonidoTV\'s stats route isn\'t live yet (404). It ships after the SonidoTV hold is lifted.',
+  timeout: 'SonidoTV didn\'t answer within 8 seconds.',
+  unreachable: 'GP couldn\'t reach SonidoTV\'s server.',
+  schema_mismatch: 'SonidoTV sent a newer format than this page understands.',
+  bad_json: 'SonidoTV sent something that isn\'t valid JSON.',
+};
+
+async function loadSonidoTV() {
+  const p = _stvQuery();
+  _stvRange = p;
+  const st = document.getElementById('stv-status');
+  st.innerHTML = '';
+  let stats, users;
+  try {
+    [stats, users] = await Promise.all([_stvGet('stats', p), _stvGet('users', p)]);
+  } catch (e) {
+    st.innerHTML = `<div class="card" style="margin-bottom:12px">SonidoTV load error: ${esc(e.message)}</div>`;
+    return;
+  }
+  if (_stvRange !== p) return;
+  if (!stats.connected) {
+    const why = _STV_REASONS[stats.reason] || `SonidoTV read failed (${stats.reason}).`;
+    st.innerHTML = `<div class="card" style="margin-bottom:12px;border-left:3px solid var(--orange)">${esc(why)} Tick "Sample data" to see the page with made-up numbers.</div>`;
+    _renderSonidoTV({}, {users: []});
+    return;
+  }
+  if (stats.demo) st.innerHTML = '<div class="card" style="margin-bottom:12px;border-left:3px solid #f472b6"><b>Sample data.</b> These numbers are made up to show the layout. They are not real SonidoTV users.</div>';
+  _renderSonidoTV(stats.data || {}, (users.connected && users.data) || {users: []});
+}
+
+function _renderSonidoTV(d, ud) {
+  // The live build (60ffa4d) sends no totals, daily or plans, so those come
+  // from the users list when it is there: one row per account active in the
+  // window (up to 1000), each with its plan, seconds and active days.
+  const ul = (ud && ud.users) || [];
+  const t = Object.assign({}, d.totals || {});
+  if (t.active_users == null && ul.length) t.active_users = ul.length;
+  let plans = d.plans || null;
+  if (!plans && ul.length) {
+    plans = {free: 0, monthly: 0, lifetime: 0};
+    ul.forEach(u => { if (u.plan in plans) plans[u.plan]++; });
+  }
+  const daily = d.daily || [];
+  const paidN = plans ? (plans.monthly || 0) + (plans.lifetime || 0) : null;
+  const allN = plans ? paidN + (plans.free || 0) : null;
+  const meter = d.meter || null;
+  let avgMin = (t.foreground_seconds != null && daily.length)
+    ? Math.round(t.foreground_seconds / 60 / Math.max(1, daily.reduce((s, r) => s + (r.active_users || 0), 0))) : null;
+  if (avgMin == null && ul.length && ul.every(u => u.active_days)) {
+    avgMin = Math.round(ul.reduce((s, u) => s + (u.seconds ?? u.foreground_seconds ?? 0), 0) / 60 / ul.reduce((s, u) => s + u.active_days, 0));
+  }
+  const kpi = (label, value, hint) => `<div class="card"><div class="card-label">${esc(label)}</div><div class="card-value">${value == null ? _STV_NR : esc(value)}</div>${hint ? `<div class="card-hint">${esc(hint)}</div>` : ''}</div>`;
+  document.getElementById('stv-kpis').innerHTML = [
+    kpi('Active users', t.active_users != null ? t.active_users.toLocaleString() : null, 'opened the app in this window'),
+    kpi('Minutes per user per day', avgMin, 'on the days they used it'),
+    kpi('Paying', paidN != null ? `${_stvPct(paidN, allN)}%` : null, paidN != null ? `${paidN} of ${allN} users` : ''),
+    kpi('Ran out of free time', meter && plans ? `${_stvPct(meter.users_hit_cap, plans.free)}%` : null, meter ? `${meter.users_hit_cap} free users hit 2 h a day` : ''),
+    kpi('Bought within 7 days of running out', meter && meter.users_hit_cap ? `${_stvPct(meter.purchased_within_7d_of_cap, meter.users_hit_cap)}%` : null, meter ? `${meter.purchased_within_7d_of_cap} users` : ''),
+    kpi('Jukebox guest picks', d.jukebox ? d.jukebox.guest_picks.toLocaleString() : null, d.jukebox ? `${d.jukebox.hosts} hosts, ${d.jukebox.sessions} parties` : ''),
+  ].join('');
+
+  // Features: users per feature, out of active users.
+  const feats = d.features || null;
+  if (feats) {
+    // Users overlap across features, so no "Other" fold: a summed tail would
+    // count one person several times. Every feature gets its own row.
+    const rows = Object.entries(feats).filter(_stvIsScreenEntry).sort((a, b) => b[1].users - a[1].users);
+    _stvBars('stv-features', rows.map(([k, v]) => [_stvLabel(k), v.users, `${_stvHours(v.seconds)} h in all`]), t.active_users, `${t.active_users ?? ''} active users`);
+  } else document.getElementById('stv-features').innerHTML = `<div class="share-empty">${_STV_NR}</div>`;
+
+  // Free vs paying: share of each group that used a feature.
+  const fbp = d.features_by_plan || null;
+  const tb = document.querySelector('#stv-plan-table tbody');
+  const rowsFbp = [];
+  if (fbp && plans) {
+    const keys = new Set(Object.keys(fbp.free || {}).concat(Object.keys(fbp.monthly || {}), Object.keys(fbp.lifetime || {})));
+    keys.forEach(k => {
+      const any = fbp.free?.[k] || fbp.monthly?.[k] || fbp.lifetime?.[k];
+      if (!_stvIsScreenEntry([k, any])) return;
+      const f = _stvPct((fbp.free?.[k]?.users) || 0, plans.free);
+      const pd = _stvPct(((fbp.monthly?.[k]?.users) || 0) + ((fbp.lifetime?.[k]?.users) || 0), paidN);
+      if (f == null || pd == null) return;
+      rowsFbp.push({k, f, p: pd, gap: pd - f});
+    });
+    rowsFbp.sort((a, b) => b.gap - a.gap);
+    tb.innerHTML = rowsFbp.map(r => `<tr><td>${esc(_stvLabel(r.k))}</td><td>${esc(r.f)}%</td><td>${esc(r.p)}%</td><td style="font-weight:600;color:${r.gap >= 15 ? 'var(--green)' : 'var(--text)'}">${esc((r.gap > 0 ? '+' : '') + r.gap)} pts</td></tr>`).join('');
+    if (!rowsFbp.length) tb.innerHTML = `<tr><td colspan="4" style="color:var(--text-dim)">${paidN ? 'Nothing to compare yet.' : 'No paying users in this window yet, so there is nothing to compare.'}</td></tr>`;
+  } else tb.innerHTML = `<tr><td colspan="4">${_STV_NR}</td></tr>`;
+
+  // Funnel, every step against new accounts.
+  const fn = d.funnel || null;
+  if (fn) {
+    // SonidoTV doesn't send paired (2026-12-16), so that step only shows if it ever does.
+    const steps = [...(fn.paired != null ? [['Paired a TV', fn.paired]] : []), ['Came back day 2', fn.active_day_2], ['Came back day 7', fn.active_day_7],
+      ['Ran out of free time', fn.hit_cap], ['Saw the upgrade screen', fn.paywall_shown], ['Started a purchase', fn.purchase_started],
+      ['Bought', fn.purchased ? (fn.purchased.monthly || 0) + (fn.purchased.lifetime || 0) : null]];
+    _stvBars('stv-funnel', steps, fn.new_accounts, `${fn.new_accounts} new accounts`);
+  } else document.getElementById('stv-funnel').innerHTML = `<div class="share-empty">${_STV_NR}</div>`;
+
+  if (plans) _renderShareBars('stv-plans', Object.entries(plans).map(([k, v]) => ({label: _stvLabel(k), value: v})), {unit: 'users'});
+  else document.getElementById('stv-plans').innerHTML = `<div class="share-empty">${_STV_NR}</div>`;
+  document.getElementById('stv-meter').innerHTML = meter
+    ? `<div class="dq-row">${esc(meter.users_hit_cap)} free users ran out at least once, ${esc(meter.cap_hits)} times in all.</div><div class="dq-row">${esc(meter.purchased_within_7d_of_cap)} of them bought within 7 days.</div>`
+    : `<div class="dq-row">${_STV_NR}</div>`;
+
+  _stvHeat(d.hour_of_week);
+
+  const rt = document.querySelector('#stv-retention tbody');
+  const cell = (n, base) => n == null ? '<td style="color:var(--text-dim)">too soon</td>' : `<td>${_stvPct(n, base)}%</td>`;
+  rt.innerHTML = (d.retention || []).length
+    ? d.retention.map(r => `<tr><td>${esc(r.week_start)}</td><td>${esc(r.new_accounts)}</td>${cell(r.active_w1, r.new_accounts)}${cell(r.active_w2, r.new_accounts)}${cell(r.active_w4, r.new_accounts)}</tr>`).join('')
+    : `<tr><td colspan="5">${_STV_NR}</td></tr>`;
+
+  const jb = d.jukebox;
+  document.getElementById('stv-jukebox').innerHTML = jb
+    ? `<div class="dq-row">${esc(jb.hosts)} users hosted ${esc(jb.sessions)} jukebox parties. Guests picked ${esc(jb.guest_picks.toLocaleString())} songs, about ${esc(Math.round(jb.guest_picks / Math.max(1, jb.sessions)))} a party. Every guest opened jukebox.sonidotv.com on their phone.</div>`
+    : `<div class="dq-row">${_STV_NR}</div>`;
+  if (d.actions) _renderShareBars('stv-actions', Object.entries(d.actions).map(([k, v]) => ({label: _stvLabel(k), value: v.uses, hint: `${v.users} users`})), {unit: 'times'});
+  else document.getElementById('stv-actions').innerHTML = `<div class="share-empty">${_STV_NR}</div>`;
+
+  document.getElementById('stv-sources').innerHTML = (d.sources && d.sources.length)
+    ? '' : `<div class="dq-row">${_STV_NR} Music services are logged from the SonidoTV TV build of 2026-12-16 on, so this fills in as TVs update.</div>`;
+  if (d.sources && d.sources.length) _renderShareBars('stv-sources', d.sources.map(s => ({label: _stvSource(s), value: s.seconds, hint: `${s.users} users`})), {unit: 'on screen', fmt: v => `${_stvHours(v)} h`});
+
+  if (d.platforms) _renderShareBars('stv-platforms', Object.entries(d.platforms).map(([k, v]) => ({label: _stvLabel(k), value: v})), {unit: 'users'});
+  else document.getElementById('stv-platforms').innerHTML = `<div class="share-empty">${_STV_NR}</div>`;
+  if (d.app_versions) _renderShareBars('stv-versions', Object.entries(d.app_versions).map(([k, v]) => ({label: k, value: v})), {unit: 'users'});
+  else document.getElementById('stv-versions').innerHTML = `<div class="share-empty">${_STV_NR}</div>`;
+
+  _stvUsers(ud.users || []);
+  _stvInsights(d, rowsFbp, paidN, allN);
+}
+
+// 7 x 24 grid, one hue light to dark (sequential), counts in the hover.
+function _stvHeat(how) {
+  const el = document.getElementById('stv-heat');
+  if (!Array.isArray(how) || how.length !== 168) { el.innerHTML = `<div class="share-empty">${_STV_NR}</div>`; return; }
+  const max = Math.max(1, ...how);
+  const dn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const hr = h => h === 0 ? '12a' : h < 12 ? `${h}a` : h === 12 ? '12p' : `${h - 12}p`;
+  let html = '<div style="display:grid;grid-template-columns:36px repeat(24,1fr);gap:2px;font-size:11px;color:var(--text-dim)"><span></span>';
+  for (let h = 0; h < 24; h++) html += `<span style="text-align:center">${h % 3 === 0 ? hr(h) : ''}</span>`;
+  for (let d = 0; d < 7; d++) {
+    html += `<span style="align-self:center">${esc(dn[d])}</span>`;
+    for (let h = 0; h < 24; h++) {
+      const v = how[d * 24 + h];
+      const a = v ? 0.12 + 0.88 * v / max : 0.04;
+      html += `<span title="${esc(`${dn[d]} ${hr(h)}: ${Math.round(v / 60).toLocaleString()} minutes on screen`)}" style="height:18px;border-radius:3px;background:rgba(57,135,229,${a.toFixed(2)})"></span>`;
+    }
+  }
+  el.innerHTML = html + '</div>';
+}
+
+function _stvUsers(list) {
+  const tb = document.querySelector('#stv-users tbody');
+  document.getElementById('stv-sessions').innerHTML = '';
+  if (!list.length) { tb.innerHTML = `<tr><td colspan="8">${_STV_NR}</td></tr>`; return; }
+  const secs = u => u.seconds ?? u.foreground_seconds ?? 0;
+  list = list.slice().sort((a, b) => secs(b) - secs(a));
+  tb.innerHTML = list.map(u => {
+    const top = u.features ? Object.entries(u.features).filter(([k]) => _stvIsScreen(k) && k !== 'now_playing').sort((a, b) => b[1] - a[1]).slice(0, 2) : [];
+    const bought = u.purchase ? `${u.purchase.days_from_first_seen} days` : '';
+    return `<tr class="heat-row" tabindex="0" data-user="${esc(u.user)}" onclick="_stvSessions(this.dataset.user)" onkeydown="if(event.key==='Enter')_stvSessions(this.dataset.user)">` +
+      `<td><code>${esc(u.user)}</code></td><td>${esc(_stvLabel(u.plan || ''))}</td><td>${esc(_stvHours(secs(u)))}</td><td>${esc(u.active_days ?? u.sessions ?? '')}</td>` +
+      `<td>${esc(top.map(([k]) => _stvLabel(k)).join(', '))}</td><td>${u.hit_cap_days == null ? '' : esc(u.hit_cap_days)}</td><td>${esc(bought)}</td><td>${esc((u.last_seen || u.last_at || '').slice(0, 10))}</td></tr>`;
+  }).join('');
+}
+
+async function _stvSessions(user) {
+  document.querySelectorAll('#stv-users tr.sel').forEach(r => r.classList.remove('sel'));
+  document.querySelector(`#stv-users tr[data-user="${CSS.escape(user)}"]`)?.classList.add('sel');
+  const el = document.getElementById('stv-sessions');
+  el.innerHTML = '<div class="dq-row">Loading sessions…</div>';
+  const r = await _stvGet(`users/${encodeURIComponent(user)}/sessions`, _stvRange || _stvQuery());
+  if (!r.connected) { el.innerHTML = `<div class="dq-row">${esc(_STV_REASONS[r.reason] || r.reason)}</div>`; return; }
+  const ss = (r.data && r.data.sessions) || [];
+  if (!ss.length) { el.innerHTML = '<div class="dq-row">No sessions in the last 30 days.</div>'; return; }
+  el.innerHTML = `<div class="dq-head">Sessions for ${esc(user)}</div><div class="table-wrap"><table><thead><tr><th>Started</th><th>Length</th><th>TV</th><th>Used</th><th>Music</th><th>Did</th></tr></thead><tbody>` +
+    ss.map(s => {
+      const screens = s.screens || s.modes || {};
+      const tv = [s.platform ? _stvLabel(s.platform) : '', s.tv || ''].filter(Boolean).join(' ');
+      const src = (Array.isArray(s.sources) ? s.sources : []).map(x => `${_stvSource(x)} ${Math.round(x.seconds / 60)}m`).join(', ');
+      const acts = Object.entries(s.actions || {}).map(([k, v]) => `${_stvLabel(k.split(':')[0])} ${v}`).join(', ');
+      return `<tr><td>${esc(new Date(s.start).toLocaleString())}</td><td>${esc(Math.round(s.seconds / 60))} min</td><td>${esc(tv)}</td>` +
+        `<td>${esc(Object.entries(screens).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${_stvLabel(k)} ${Math.round(v / 60)}m`).join(', '))}</td><td>${esc(src)}</td><td>${esc(acts)}</td></tr>`;
+    }).join('') + '</tbody></table></div>';
+}
+
+// Plain sentences computed from the numbers on the page, nothing guessed.
+function _stvInsights(d, rowsFbp, paidN, allN) {
+  const out = [];
+  const add = (title, body) => out.push(`<div class="insight"><div class="insight-title">${esc(title)}</div><div class="insight-body">${esc(body)}</div></div>`);
+  const top = (rowsFbp || []).filter(r => r.gap >= 15).slice(0, 2);
+  if (top.length) add(`Paying customers lean on ${top.map(r => _stvLabel(r.k)).join(' and ')}`,
+    top.map(r => `${_stvLabel(r.k)}: ${r.p}% of paying users vs ${r.f}% of free`).join('. ') + '. Worth leading with in the store listing and the upgrade screen.');
+  const named = new Set(top.map(r => r.k));
+  const low = (rowsFbp || []).filter(r => r.p >= 40 && r.f < 15 && !named.has(r.k));
+  if (low.length) add(`Free users rarely find ${_stvLabel(low[0].k)}`, `Only ${low[0].f}% of free users opened it. A nudge toward it during the free hours could lift conversion.`);
+  const m = d.meter, pl = d.plans;
+  if (m && pl && pl.free) {
+    const cap = _stvPct(m.users_hit_cap, pl.free), conv = _stvPct(m.purchased_within_7d_of_cap, m.users_hit_cap);
+    add(`${cap}% of free users run out of their 2 hours`, `${conv}% of those bought within a week. ${cap < 15 ? 'Few people reach the limit, so the free allowance may be too generous to drive upgrades.' : cap > 50 ? 'Most free users reach the limit, so it is doing its job; watch for churn instead of upgrades.' : 'The limit is reached often enough to matter without blocking most people.'}`);
+  }
+  const fn = d.funnel;
+  if (fn && fn.purchased) {
+    const mo = fn.purchased.monthly || 0, lt = fn.purchased.lifetime || 0;
+    if (mo + lt) add(`${_stvPct(lt, mo + lt)}% of buyers pick the one-time $20 option`, `${lt} lifetime vs ${mo} monthly. ${lt > mo ? 'A one-time price is winning; a higher one-time price or a yearly plan could be tested.' : 'Monthly is the stronger seller in this window.'}`);
+  }
+  const how = d.hour_of_week;
+  if (Array.isArray(how) && how.length === 168) {
+    let bi = 0; how.forEach((v, i) => { if (v > how[bi]) bi = i; });
+    const dn = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][Math.floor(bi / 24)];
+    const h = bi % 24;
+    add(`Busiest hour: ${dn} around ${h === 0 ? 12 : h > 12 ? h - 12 : h} ${h < 12 ? 'am' : 'pm'}`, 'Ads and promotions land best just before people sit down with the TV.');
+  }
+  if (d.jukebox && d.jukebox.sessions) add(`Jukebox parties bring in phones`, `${d.jukebox.guest_picks.toLocaleString()} song picks from guests across ${d.jukebox.sessions} parties. Each guest opens jukebox.sonidotv.com on their phone, so Jukebox doubles as word of mouth.`);
+  document.getElementById('stv-insights').innerHTML = out.length ? out.join('') : `<div class="dq-row">Nothing to say yet: SonidoTV hasn't sent numbers.</div>`;
 }
 
 function _renderTelemetry(d, current) {
