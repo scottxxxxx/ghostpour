@@ -166,6 +166,12 @@ class Settings(BaseSettings):
     # Admin
     admin_key: str = ""
 
+    # SonidoTV usage tab (2026-12-16). GP reads SonidoTV's stats over the
+    # proxy-tier network only; the edge 404s /internal/ publicly (Bifrost).
+    # Unset token = the tab says "not connected" and GP never calls out.
+    sonidotv_stats_url: str = "http://sonidotv_backend:4000"
+    sonidotv_stats_token: str = ""
+
     # Cert pin manifest signing (proposal in
     # /Users/scottguida/ShoulderSurf/docs/CERT_PINNING_PROPOSAL.md).
     # 32-byte Ed25519 private key, raw bytes encoded base64. Used by

@@ -627,3 +627,6 @@ app.include_router(_stores.admin_router, prefix="/webhooks", tags=["stores-admin
 # Same-task judge for SS (2026-12-09): Jev fallback, dark until the served flag.
 from app.routers import same_task_judge as _same_task  # noqa: E402
 app.include_router(_same_task.router, prefix="/v1", tags=["same-task-judge"])
+# SonidoTV usage tab (2026-12-16): admin-only reads of SonidoTV's stats API.
+from app.routers import sonidotv_stats as _sonidotv  # noqa: E402
+app.include_router(_sonidotv.router, prefix="/webhooks", tags=["sonidotv-admin"])
