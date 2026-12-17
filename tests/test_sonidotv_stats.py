@@ -158,3 +158,16 @@ def test_users_asks_for_the_full_list(client, upstream):
     client.get(f"/webhooks/admin/sonidotv/users?{Q}", headers=ADMIN)
     assert seen[-1].url.path == "/internal/stats/users"
     assert seen[-1].url.params["limit"] == "1000"
+
+
+def test_service_names_match_the_tv_app():
+    # The TV app's SERVICE_NAMES (AmazonDev tv/music/MusicController.kt).
+    # 303 Sonos Radio was the top source on the first real data and showed
+    # as "Service 303" until this map matched the TV's.
+    import re
+    src = (Path(sonidotv_stats.__file__).parent.parent / "static" / "admin.html").read_text()
+    line = re.search(r"const _STV_SID = \{([^}]*)\};", src).group(1)
+    got = {int(k): v for k, v in re.findall(r"(\d+): '([^']+)'", line)}
+    assert got == {204: "Apple Music", 12: "Spotify", 9: "Spotify", 254: "TuneIn",
+                   303: "Sonos Radio", 2: "Deezer", 160: "SoundCloud",
+                   201: "Amazon Music", 284: "YouTube Music"}
