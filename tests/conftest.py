@@ -25,6 +25,22 @@ from app.models.chat import ChatResponse
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(autouse=True)
+def _no_fx_network(monkeypatch):
+    """No test reaches the exchange-rate service (app/services/fx.py). By
+    default a fetch fails, so other currencies stay unconverted, as before
+    conversion existed; a test that wants rates patches `_fetch_day` itself
+    (tests/test_fx.py). The in-memory today cache is cleared both ways."""
+    from app.services import fx
+
+    async def _fail(day):
+        return None
+    monkeypatch.setattr(fx, "_fetch_day", _fail)
+    fx._today_cache.clear()
+    yield
+    fx._today_cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_environ_and_settings():
     """Every test starts and ends with the same os.environ and cold caches.
 
