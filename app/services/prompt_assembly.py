@@ -102,6 +102,9 @@ _CALL_TYPE_TO_CONFIG = {
     # ContextMeter (2026-12-09, Scott): writes a /loop prompt from the
     # fields of its Loops tab. One short call per button click.
     "cm_loop_prompt": "contextmeter/loop-writer",
+    # ContextMeter (2026-12-19): "Work it out" on the Loops tab quick start
+    # turns a request into one /goal, /loop or message line, as JSON.
+    "cm_quick_task": "contextmeter/quick-task",
 }
 
 
