@@ -18,13 +18,15 @@ Every figure says where it came from:
   * paid-app purchases (`app_purchases`, not revoked, `price_milli`).
   Money is NOT filtered by exclude_from_stats, matching the Subscriptions
   tab; the response says so, because which way is right is the owner's call.
-- Margin is only computed in USD, and only when the app had no money in
-  another currency, because nothing here converts currencies, and only
-  when money has ever been recorded for the app (`money_recorded`): an app
-  whose charges are not written yet is not running at a loss. When margin
-  cannot be computed it is null, never a guess. `margin_floor_usd` is USD
-  money minus AI cost (all AI cost is USD), a floor that holds while other
-  currencies are present; null only when there is no USD money.
+- Money in another currency is valued in USD at the ECB rate for the
+  charge's own day (app/services/fx.py, 2026-12-18); `money_in` keeps
+  every amount as charged. Margin is computed in USD when every charge had
+  a rate, and only when money has ever been recorded for the app
+  (`money_recorded`): an app whose charges are not written yet is not
+  running at a loss. A charge with no rate (a currency the ECB does not
+  publish, or a failed fetch) is listed in `fx.unconverted`; then margin is
+  null and `margin_floor_usd` is the converted money minus AI cost, a
+  floor the unconverted money can only raise.
 
 Attribution of a product to an app: the app's own `entitlement_products`
 in apps.yml; then the plan products in tiers.yml and the unlock products in
@@ -184,6 +186,7 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
                 "ai_cost_usd": 0.0, "ai_cost_prior_usd": 0.0, "calls": 0, "callers": 0,
                 "money_in": {"subscriptions": {}, "unlocks": {}, "app_purchases": {}, "total": {}},
                 "daily": {d: {"cost_usd": 0.0, "money_in_usd": 0.0} for d in day_keys},
+                "fx": {"converted": {}, "unconverted": {}}, "_usd": 0.0,
             }
         return rows[app_id]
 
@@ -221,23 +224,49 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
                 rows[r[0]]["ai_cost_prior_usd"] = r[1]
 
     unattributed: dict[str, dict] = {}
+    # Every charge is collected first, then valued in USD at its own day's
+    # rate (app/services/fx.py), then placed. A charge with no rate keeps
+    # its currency and lands in `fx.unconverted`, never in a USD sum.
+    charges: list[tuple] = []
 
     def money(app_id: str | None, product_id: str | None, kind: str, currency: str | None,
               amount: float, ts: str | None) -> None:
+        charges.append((app_id, product_id, kind, currency, amount, ts))
+
+    def _fx_add(fx: dict, currency: str | None, amount: float, usd: float | None) -> None:
+        c = currency or "?"
+        if c.upper() == "USD":
+            return
+        if usd is None:
+            _add(fx["unconverted"], c, amount)
+        else:
+            e = fx["converted"].setdefault(c, {"amount": 0.0, "usd": 0.0})
+            e["amount"] = round(e["amount"] + amount, 2)
+            e["usd"] = round(e["usd"] + usd, 2)
+
+    def place(app_id, product_id, kind, currency, amount, ts, usd) -> None:
         if not app_id:
             if apps_filter:
                 return      # an app filter is on, and this money is no app's
-            u = unattributed.setdefault(product_id or "?", {"product_id": product_id, "money_in": {}})
+            u = unattributed.setdefault(product_id or "?", {
+                "product_id": product_id, "money_in": {}, "money_in_usd": 0.0,
+                "fx": {"converted": {}, "unconverted": {}}})
             _add(u["money_in"], currency, amount)
+            if usd is not None:
+                u["money_in_usd"] = round(u["money_in_usd"] + usd, 2)
+            _fx_add(u["fx"], currency, amount, usd)
             return
         if apps_filter and app_id not in apps_filter:
             return
         a = row(app_id)
         _add(a["money_in"][kind], currency, amount)
         _add(a["money_in"]["total"], currency, amount)
-        day = (ts or "")[:10]
-        if (currency or "").upper() == "USD" and day in a["daily"]:
-            a["daily"][day]["money_in_usd"] += amount
+        _fx_add(a["fx"], currency, amount, usd)
+        if usd is not None:
+            a["_usd"] += usd
+            day = (ts or "")[:10]
+            if day in a["daily"]:
+                a["daily"][day]["money_in_usd"] += usd
 
     # --- subscription charges: one per transaction, Production, paid > 0
     s_where, s_params = await store_clause(db, "subscription_events", stores)
@@ -278,6 +307,11 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
         async for r in cur:
             money(r[0], r[1], "app_purchases", r[2], (r[3] or 0) / 1000.0, r[4])
 
+    from app.services import fx as _fx
+    rates = await _fx.usd_rates(db, [(c[3], c[5]) for c in charges], now)
+    for c in charges:
+        place(*c, _fx.to_usd(rates, c[3], c[5], c[4]))
+
     # Which apps have EVER had money recorded, in any window and any store
     # the filter allows. An app with none (Tech Rehearsal on 2026-12-08:
     # its charges were not being written) must read "money not recorded",
@@ -305,17 +339,18 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
     for a in rows.values():
         a["ai_cost_usd"] = round(a["ai_cost_usd"], 4)
         a["ai_cost_prior_usd"] = round(a["ai_cost_prior_usd"], 4)
-        total = a["money_in"]["total"]
-        usd_only = set(total) <= {"USD"}
-        a["money_in_usd"] = round(total.get("USD", 0.0), 2)
+        # money_in_usd: USD charges plus every other currency at its charge
+        # day's rate (2026-12-18; before this it was USD charges only). The
+        # margin is exact when every charge had a rate; when one did not
+        # (`fx.unconverted`), margin_floor_usd is the USD value minus AI
+        # cost, which the unconverted money can only add to.
+        a["money_in_usd"] = round(a.pop("_usd"), 2)
+        unconverted = bool(a["fx"]["unconverted"])
         a["money_recorded"] = a["app"] in recorded
         a["margin_usd"] = (round(a["money_in_usd"] - a["ai_cost_usd"], 2)
-                           if usd_only and a["money_recorded"] else None)
-        # Additive (2026-12-08): every AI cost is USD, so USD money minus AI
-        # cost is a floor on the margin even when other currencies (not
-        # converted) are present. Null only when no USD money exists.
+                           if a["money_recorded"] and not unconverted else None)
         a["margin_floor_usd"] = (round(a["money_in_usd"] - a["ai_cost_usd"], 2)
-                                 if a["money_recorded"] and "USD" in total else None)
+                                 if a["money_recorded"] and unconverted and a["money_in_usd"] > 0 else None)
         a["daily"] = [{"day": d, "cost_usd": round(v["cost_usd"], 4),
                        "money_in_usd": round(v["money_in_usd"], 2)} for d, v in a["daily"].items()]
         out_apps.append(a)
@@ -323,20 +358,26 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
     out_apps.sort(key=lambda a: (-(a["money_in_usd"] + a["ai_cost_usd"]), order.get(a["app"], 99)))
 
     totals_money: dict[str, float] = {}
+    totals_unconverted: dict[str, float] = {}
     for a in out_apps:
         for c, v in a["money_in"]["total"].items():
             _add(totals_money, c, v)
+        for c, v in a["fx"]["unconverted"].items():
+            _add(totals_unconverted, c, v)
     # The whole business includes money no app claims (2026-12-08), still
     # per currency: nothing is converted, so EUR never lands in a USD sum.
     for u in unattributed.values():
         for c, v in u["money_in"].items():
             _add(totals_money, c, v)
+        for c, v in u["fx"]["unconverted"].items():
+            _add(totals_unconverted, c, v)
     return {
         "days": days,
         "window": {"from": since, "to": now.isoformat()},
         "app_filter": list(apps_filter),
         "store_filter": list(stores),
-        "money_basis": "gross charges, Production, before store commission, by currency; not converted",
+        "money_basis": ("gross charges, Production, before store commission; money_in by currency as "
+                        "charged, money_in_usd at each charge day's ECB rate (about, not the store payout)"),
         "money_includes_stats_excluded": True,
         # usage_log has no store: with a store filter, money narrows to that
         # store and AI cost stays every store's. The page labels it.
@@ -346,6 +387,9 @@ async def portfolio(db: aiosqlite.Connection, *, days: int, apps_filter: tuple[s
         "totals": {
             "ai_cost_usd": round(sum(a["ai_cost_usd"] for a in out_apps), 4),
             "money_in": totals_money,
+            "money_in_usd": round(sum(a["money_in_usd"] for a in out_apps)
+                                  + sum(u["money_in_usd"] for u in unattributed.values()), 2),
+            "unconverted": totals_unconverted,
         },
     }
 
@@ -374,7 +418,11 @@ async def store_matrix(db: aiosqlite.Connection, *, days: int, apps_filter: tupl
     cells: dict[tuple[str, str], dict] = {}
 
     def cell(app_id: str, store: str) -> dict:
-        return cells.setdefault((app_id, store), {"money_in": {}, "payers": set(), "recorded": False})
+        return cells.setdefault((app_id, store), {"money_in": {}, "payers": set(), "recorded": False,
+                                                  "usd": 0.0, "unconverted": {}})
+
+    # (app, store, currency, amount, charge timestamp), valued in USD below.
+    charges: list[tuple] = []
 
     def keep(app_id: str | None) -> bool:
         return bool(app_id) and (not apps_filter or app_id in apps_filter)
@@ -383,8 +431,8 @@ async def store_matrix(db: aiosqlite.Connection, *, days: int, apps_filter: tupl
     async with db.execute(
             # One charge per (transaction, currency); product from the
             # earliest priced row, as in portfolio() above.
-            "SELECT product_id, currency, p, st, user_id FROM ("
-            f"  SELECT product_id, currency, {se} AS st, user_id,"
+            "SELECT product_id, currency, p, st, user_id, effective_at FROM ("
+            f"  SELECT product_id, currency, {se} AS st, user_id, effective_at,"
             "    MAX(price_paid) OVER w AS p,"
             "    ROW_NUMBER() OVER (w ORDER BY effective_at, recorded_at, id) AS rn"
             "  FROM subscription_events WHERE environment = ? AND price_paid > 0 AND effective_at >= ?"
@@ -394,29 +442,41 @@ async def store_matrix(db: aiosqlite.Connection, *, days: int, apps_filter: tupl
             app_id = product_apps.get(r[0] or "")
             if keep(app_id):
                 c = cell(app_id, r[3])
-                _add(c["money_in"], r[1], r[2] or 0.0)
+                charges.append((app_id, r[3], r[1], r[2] or 0.0, r[5]))
                 c["payers"].add("u:" + str(r[4]))
     pe = await _store_expr(db, "purchases")
     async with db.execute(
-            f"SELECT product_id, currency, price_paid, {pe}, user_id FROM purchases "
+            f"SELECT product_id, currency, price_paid, {pe}, user_id, COALESCE(purchased_at, recorded_at) FROM purchases "
             "WHERE environment = ? AND revoked_at IS NULL AND price_paid > 0 "
             "AND COALESCE(purchased_at, recorded_at) >= ?", (PRODUCTION, since)) as cur:
         async for r in cur:
             app_id = product_apps.get(r[0] or "")
             if keep(app_id):
                 c = cell(app_id, r[3])
-                _add(c["money_in"], r[1], r[2] or 0.0)
+                charges.append((app_id, r[3], r[1], r[2] or 0.0, r[5]))
                 c["payers"].add("u:" + str(r[4]))
     ae = await _store_expr(db, "app_purchases")
     async with db.execute(
-            f"SELECT app_id, currency, price_milli, {ae}, COALESCE(original_transaction_id, transaction_id) "
+            f"SELECT app_id, currency, price_milli, {ae}, COALESCE(original_transaction_id, transaction_id), "
+            "COALESCE(purchased_at, recorded_at) "
             "FROM app_purchases WHERE environment = ? AND revoked_at IS NULL AND price_milli > 0 "
             "AND COALESCE(purchased_at, recorded_at) >= ?", (PRODUCTION, since)) as cur:
         async for r in cur:
             if keep(r[0]):
                 c = cell(r[0], r[3])
-                _add(c["money_in"], r[1], (r[2] or 0) / 1000.0)
+                charges.append((r[0], r[3], r[1], (r[2] or 0) / 1000.0, r[5]))
                 c["payers"].add("t:" + str(r[4]))
+
+    from app.services import fx as _fx
+    rates = await _fx.usd_rates(db, [(ch[2], ch[4]) for ch in charges])
+    for app_id, store, cur_code, amount, ts in charges:
+        c = cell(app_id, store)
+        _add(c["money_in"], cur_code, amount)
+        usd = _fx.to_usd(rates, cur_code, ts, amount)
+        if usd is None:
+            _add(c["unconverted"], cur_code, amount)
+        else:
+            c["usd"] += usd
 
     # ever recorded, per (app, store), any window
     for sql, by_product in (
@@ -441,19 +501,22 @@ async def store_matrix(db: aiosqlite.Connection, *, days: int, apps_filter: tupl
         for s in stores:
             c = cells.get((a["app"], s))
             if c is None:
-                out[s] = {"money_in": {}, "money_in_usd": 0.0, "payers": 0, "recorded": False}
+                out[s] = {"money_in": {}, "money_in_usd": 0.0, "unconverted": {}, "payers": 0, "recorded": False}
             else:
                 out[s] = {"money_in": {k: round(v, 2) for k, v in c["money_in"].items()},
-                          "money_in_usd": round(c["money_in"].get("USD", 0.0), 2),
+                          # USD plus other currencies at the charge day's rate
+                          "money_in_usd": round(c["usd"], 2),
+                          "unconverted": c["unconverted"],
                           "payers": len(c["payers"]), "recorded": c["recorded"]}
         # Row margin over EVERY store's money (the page's store filter does not
-        # narrow a matrix whose columns are the stores), USD only, and only
-        # when money was ever recorded for the app somewhere.
-        currencies = {k for c in out.values() for k in c["money_in"]}
+        # narrow a matrix whose columns are the stores), in USD with other
+        # currencies converted, and only when money was ever recorded for the
+        # app somewhere. A charge with no rate makes it a floor.
+        unconverted = any(c["unconverted"] for c in out.values())
         recorded = any(c["recorded"] for c in out.values())
         money_usd = round(sum(c["money_in_usd"] for c in out.values()), 2)
-        margin = round(money_usd - a["ai_cost_usd"], 2) if recorded and currencies <= {"USD"} else None
-        floor = round(money_usd - a["ai_cost_usd"], 2) if recorded and "USD" in currencies else None
+        margin = round(money_usd - a["ai_cost_usd"], 2) if recorded and not unconverted else None
+        floor = round(money_usd - a["ai_cost_usd"], 2) if recorded and unconverted and money_usd > 0 else None
         rows.append({"app": a["app"], "label": a["label"], "ai_cost_usd": a["ai_cost_usd"],
                      "money_in_usd": money_usd, "margin_usd": margin, "margin_floor_usd": floor,
                      "money_recorded": recorded,

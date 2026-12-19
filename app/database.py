@@ -1700,6 +1700,17 @@ MIGRATIONS = [
            is_trial = 0, trial_start = NULL, trial_end = NULL
          WHERE id = NEW.id;
        END""",
+    # Exchange rates for the admin dashboard's USD values (app/services/fx.py,
+    # Scott 2026-12-18). One row per (day, currency): USD per one unit on
+    # that day, ECB reference via Frankfurter. currency '*' marks a day as
+    # fetched. A cache only: dropping it costs a refetch, never data.
+    """CREATE TABLE IF NOT EXISTS fx_rates (
+        day TEXT NOT NULL,
+        currency TEXT NOT NULL,
+        usd_per_unit REAL NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (day, currency)
+    )""",
 ]
 
 

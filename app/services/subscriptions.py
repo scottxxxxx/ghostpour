@@ -584,19 +584,47 @@ async def subscription_truth(db: aiosqlite.Connection, stores: tuple[str, ...] =
             "app_id": r.get("app_id"),
         })
     received: dict[str, float] = {}
+    charges: list[tuple] = []
     async with db.execute(
         # One charge per TRANSACTION. Every notification about a transaction
         # carries its price, so summing rows counted a Pro subscriber's
         # 69.99 PLN twice once they cancelled (2026-12-06: the cancel notice
         # repeated the charge's price), and a receipt check plus Apple's
-        # notice for the same charge would count it twice too.
-        """SELECT currency, SUM(p) AS total FROM (
-             SELECT currency, MAX(price_paid) AS p FROM subscription_events
-              WHERE environment=? AND price_paid > 0""" + e_where + """
-              GROUP BY COALESCE(transaction_id, id), currency)
-            GROUP BY currency""", (PRODUCTION, *e_params)) as cur:
+        # notice for the same charge would count it twice too. The charge's
+        # day is its earliest notice, for the USD rate below.
+        """SELECT currency, MAX(price_paid) AS p, MIN(effective_at) AS day FROM subscription_events
+            WHERE environment=? AND price_paid > 0""" + e_where + """
+            GROUP BY COALESCE(transaction_id, id), currency""", (PRODUCTION, *e_params)) as cur:
         async for r in cur:
-            received[r["currency"] or "?"] = round(r["total"] or 0.0, 2)
+            charges.append((r["currency"], r["p"] or 0.0, r["day"]))
+    for c, p, _ in charges:
+        received[c or "?"] = round(received.get(c or "?", 0.0) + p, 2)
+    # USD value of every charge at its own day's ECB rate (app/services/fx.py,
+    # Scott 2026-12-18). A charge with no rate stays out of the USD sum and is
+    # listed in received_unconverted, never guessed.
+    from app.services import fx as _fx
+    # The current period's charge on each subscriber row is valued at the
+    # rate of that transaction's latest priced notice.
+    last_charge: dict[str, str] = {}
+    async with db.execute(
+        "SELECT original_transaction_id, MAX(effective_at) FROM subscription_events "
+        "WHERE price_paid > 0 AND original_transaction_id IS NOT NULL GROUP BY original_transaction_id") as cur:
+        async for r in cur:
+            last_charge[r[0]] = r[1]
+    rates = await _fx.usd_rates(db, [(c, d) for c, _, d in charges] + [
+        (s.get("currency"), last_charge.get(s.get("original_transaction_id") or ""))
+        for s in subscribers if s.get("price_paid")])
+    received_usd, received_unconverted = 0.0, {}
+    for c, p, d in charges:
+        usd = _fx.to_usd(rates, c, d, p)
+        if usd is None:
+            received_unconverted[c or "?"] = round(received_unconverted.get(c or "?", 0.0) + p, 2)
+        else:
+            received_usd += usd
+    for s in subscribers:
+        s["price_paid_usd"] = (_fx.to_usd(rates, s.get("currency"),
+                                          last_charge.get(s.get("original_transaction_id") or ""),
+                                          s.get("price_paid")) if s.get("price_paid") else None)
     last = await (await db.execute("SELECT MAX(checked_at) AS t FROM subscription_status")).fetchone()
     net_mrr, net_unknown = _headline_net(by_store)
     return {
@@ -614,6 +642,10 @@ async def subscription_truth(db: aiosqlite.Connection, stores: tuple[str, ...] =
         "billing_retry": counts.get("billing_retry", 0),
         "lapsed_other": counts.get("lapsed", 0) + counts.get("offer_lapsed", 0),
         "received_to_date": received,
+        # Additive (2026-12-18): the same charges in USD, each at its own
+        # day's rate, and any amount that had no rate (left out of the USD).
+        "received_to_date_usd": round(received_usd, 2),
+        "received_unconverted": received_unconverted,
         "by_state": counts,
         # Additive (2026-12-08): the same Production rows split by store and
         # app, plus a zero row for every store not selling yet, so the

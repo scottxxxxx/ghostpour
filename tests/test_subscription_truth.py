@@ -443,3 +443,34 @@ def test_received_counts_each_charge_once(client, tmp_db_path, monkeypatch):
     _post(client, monkeypatch, _notification("SUBSCRIBED", "INITIAL_BUY", otid, **base))
     _post(client, monkeypatch, _notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", otid, auto_renew=0, **base))
     assert _truth(client)["received_to_date"] == {"PLN": 69.99}
+
+
+def test_received_and_the_row_price_are_valued_in_usd(client, tmp_db_path, monkeypatch):
+    """Scott 2026-12-18: the Polish Pro charge (69.99 PLN) should be tracked
+    and converted automatically. The as-charged amount stays; a USD value
+    sits beside it at the charge day's rate."""
+    from app.services import fx
+
+    async def rates(day):
+        return {"USD": 1.0, "PLN": 0.25}
+    monkeypatch.setattr(fx, "_fetch_day", rates)
+    otid = "otid-" + uuid.uuid4().hex[:6]
+    _seed_user(tmp_db_path, otid)
+    base = dict(price=69990, currency="PLN", offer_type=None, discount=None)
+    _post(client, monkeypatch, _notification("SUBSCRIBED", "INITIAL_BUY", otid, **base))
+    t = _truth(client)
+    assert t["received_to_date"] == {"PLN": 69.99}, "as charged, unchanged"
+    assert t["received_to_date_usd"] == 17.5 and t["received_unconverted"] == {}
+    row = next(s for s in t["subscribers"] if s["original_transaction_id"] == otid)
+    assert row["price_paid"] == 69.99 and row["price_paid_usd"] == 17.5
+
+
+def test_a_charge_with_no_rate_is_listed_never_guessed(client, tmp_db_path, monkeypatch):
+    otid = "otid-" + uuid.uuid4().hex[:6]
+    _seed_user(tmp_db_path, otid)
+    base = dict(price=69990, currency="PLN", offer_type=None, discount=None)
+    _post(client, monkeypatch, _notification("SUBSCRIBED", "INITIAL_BUY", otid, **base))
+    t = _truth(client)     # conftest: every rate fetch fails
+    assert t["received_to_date_usd"] == 0 and t["received_unconverted"] == {"PLN": 69.99}
+    row = next(s for s in t["subscribers"] if s["original_transaction_id"] == otid)
+    assert row["price_paid_usd"] is None

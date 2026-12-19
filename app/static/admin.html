@@ -2930,7 +2930,9 @@ function _renderSubscriptions(rep, events) {
   // money: a non-zero charge on the current period, Production only. The
   // list-price run-rate keeps its own card, labelled as a projection.
   const t = rep.truth || {};
-  const recv = Object.entries(t.received_to_date || {}).map(([c, v]) => `${c} ${v.toLocaleString()}`).join(', ') || 'none';
+  const recvAs = Object.entries(t.received_to_date || {}).map(([c, v]) => `${esc(c)} ${esc(v.toLocaleString())}`).join(', ');
+  const recvLeft = Object.entries(t.received_unconverted || {}).map(([c, v]) => `${esc(c)} ${esc(v.toLocaleString())}`).join(', ');
+  const recv = recvAs ? '$' + (t.received_to_date_usd || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) + (recvLeft ? ` + ${recvLeft}` : '') : 'none';
   const runRate = '$' + (s.current_mrr_gross_usd || 0).toLocaleString();
   document.getElementById('sub-kpis').innerHTML = [
     {label: 'Paying now (production)', value: (t.paying_now || 0).toLocaleString(),
@@ -2938,7 +2940,7 @@ function _renderSubscriptions(rep, events) {
        '; counts stats-excluded accounts too, unlike Overview'},
     {label: 'Recognised MRR', value: '$' + (t.mrr_recognized_usd || 0).toLocaleString(),
      hint: `net $${(t.mrr_recognized_net_usd || 0).toLocaleString()} after Apple's 15%`},
-    {label: 'Received to date', value: recv, hint: 'sum of charges Apple reported, by currency'},
+    {label: 'Received to date', value: recv, hint: recvAs ? `as charged: ${recvAs}; other currencies at each charge day's ECB rate, about, before commission` : 'sum of charges Apple reported'},
     {label: 'Trialing', value: ((t.trialing_auto_renew_on || 0) + (t.trialing_cancelled || 0)).toLocaleString(),
      hint: `${t.trialing_auto_renew_on || 0} auto-renew on, ${t.trialing_cancelled || 0} cancelled (will lapse)`},
     {label: 'On an offer code', value: (t.on_offer || 0).toLocaleString(), hint: 'friends and family, price 0'},
@@ -3076,7 +3078,7 @@ function _renderSubscriberTruth(t) {
       <td>${stateLabel[r.state] || esc(r.state)}</td>
       <td>${r.auto_renew === 1 ? (r.state === 'billing_retry' ? 'on <span style="color:var(--text-dim)">(retrying)</span>' : 'on') : r.auto_renew === 0 ? '<span style="color:var(--red)">off</span>' : '?'}</td>
       <td>${offerLabel(r)}</td>
-      <td>${r.price_paid == null ? '?' : (r.price_paid > 0 ? `${esc(r.currency || '')} ${esc(r.price_paid)}` : 'free')}</td>
+      <td>${r.price_paid == null ? '?' : (r.price_paid > 0 ? `${esc(r.currency || '')} ${esc(r.price_paid)}${r.price_paid_usd != null && (r.currency || '').toUpperCase() !== 'USD' ? ` <span style="color:var(--text-dim)">(about ${esc(_pfMoney(r.price_paid_usd))})</span>` : ''}` : 'free')}</td>
       <td>${esc((r.expires_at || '').slice(0, 10))}</td>
       <td>${esc(r.environment || '')}</td>
       <td>${r.paid_ever ? 'yes' : 'no'}</td>
@@ -5527,6 +5529,20 @@ function _pfOther(total) {
   return Object.entries(total || {}).filter(([c]) => c !== 'USD')
     .map(([c, v]) => `${esc(c)} ${esc(Number(v).toLocaleString())}`).join(', ');
 }
+// "PLN 69.99 (about $17.40)": money in other currencies that IS in the USD
+// figure, valued at each charge day's ECB rate (app/services/fx.py).
+function _pfConv(conv) {
+  return Object.entries(conv || {}).sort()
+    .map(([c, e]) => `${esc(c)} ${esc(Number(e.amount).toLocaleString())} (about ${_pfMoney(e.usd)})`).join(', ');
+}
+function _pfMergeConv(list) {
+  const out = {};
+  list.forEach(conv => Object.entries(conv || {}).forEach(([c, e]) => {
+    const o = out[c] || (out[c] = {amount: 0, usd: 0});
+    o.amount = Math.round((o.amount + e.amount) * 100) / 100; o.usd = Math.round((o.usd + e.usd) * 100) / 100;
+  }));
+  return out;
+}
 // One scale for every card's line (`top`), so a flat line means a small app
 // and not a zoomed-in big one. Axis cues: the first and last date under the
 // line and the peak value above it; each day has a hover title.
@@ -5553,7 +5569,7 @@ function _pfCurList(total) {
 function _pfMargin(m, why, floor, total) {
   if (m == null && floor != null) {
     const cur = _pfCurList(total);
-    return `<span class="pf-margin pf-floor ${floor >= 0 ? 'pos' : 'neg'}" title="USD money in minus AI cost; ${esc(cur)} money would add to it">margin at least<b>${_pfMoney(floor)}</b><small>${esc(cur)} not converted</small></span>`;
+    return `<span class="pf-margin pf-floor ${floor >= 0 ? 'pos' : 'neg'}" title="Money in USD (other currencies converted) minus AI cost; ${esc(cur)} has no exchange rate and would add to it">margin at least<b>${_pfMoney(floor)}</b><small>${esc(cur)} not converted</small></span>`;
   }
   return m == null
     ? `<span class="pf-margin" title="${esc(why)}">margin n/a</span>`
@@ -5574,16 +5590,17 @@ function _pfMatrixHtml(m) {
   const head = m.stores.map(id => `<th scope="col">${esc(storeLabel(id))}</th>`).join('');
   const cell = c => {
     if (!c.recorded && !Object.keys(c.money_in || {}).length) return '<td class="pf-nr">not recorded</td>';
-    const other = _pfOther(c.money_in);
-    const usd = c.money_in && c.money_in.USD != null ? _pfMoney(c.money_in.USD) : (other ? '' : _pfMoney(0));
-    return `<td>${usd}${usd && other ? ' + ' : ''}${other}<span class="pf-payers">${esc(c.payers.toLocaleString())} ${c.payers === 1 ? 'payer' : 'payers'}</span></td>`;
+    const other = _pfOther(c.unconverted);
+    const asCharged = Object.entries(c.money_in || {}).map(([k, v]) => `${k} ${v}`).join(', ');
+    const usd = c.money_in_usd > 0 || !other ? _pfMoney(c.money_in_usd || 0) : '';
+    return `<td title="${esc(asCharged ? 'as charged: ' + asCharged : '')}">${usd}${usd && other ? ' + ' : ''}${other}<span class="pf-payers">${esc(c.payers.toLocaleString())} ${c.payers === 1 ? 'payer' : 'payers'}</span></td>`;
   };
   const body = m.rows.map(r => `<tr${r.money_recorded ? '' : ' class="pf-dim"'}>
       <th scope="row">${esc(r.label)}</th>${m.stores.map(id => cell(r.cells[id] || {money_in: {}, payers: 0})).join('')}
       <td>${_pfMoney(r.ai_cost_usd)}</td>
       <td>${r.margin_usd != null ? _pfMoney(r.margin_usd)
-        : r.margin_floor_usd != null ? `<span title="USD money in minus AI cost; money in other currencies would add to it">at least ${_pfMoney(r.margin_floor_usd)}</span>`
-        : `<span title="${r.money_recorded ? 'No USD money in' : 'No charge ever recorded for this app'}">n/a</span>`}</td></tr>`).join('');
+        : r.margin_floor_usd != null ? `<span title="Money in USD (other currencies converted) minus AI cost; money with no exchange rate would add to it">at least ${_pfMoney(r.margin_floor_usd)}</span>`
+        : `<span title="${r.money_recorded ? 'No money in with an exchange rate' : 'No charge ever recorded for this app'}">n/a</span>`}</td></tr>`).join('');
   return `<div class="ana-head"><h3 id="pf-matrix-title">By app and store</h3><span class="dash-note">money in and payers per store; AI cost has no store, so it and the margin are per app</span></div>
     <div class="pf-mx-hint" aria-hidden="true">Scroll sideways for AI cost and margin \u2192</div>
     <div class="table-wrap sticky-col pf-mx-scroll" role="region" aria-labelledby="pf-matrix-title" tabindex="0"><table aria-labelledby="pf-matrix-title"><thead><tr><th scope="col">App</th>${head}<th scope="col">AI cost</th><th scope="col">Margin</th></tr></thead>
@@ -5604,19 +5621,27 @@ function renderPortfolio(p) {
   const sum = k => counted.reduce((t, a) => t + (a[k] || 0), 0);
   // Money no app claims is the business's too: its own "No app" line, in
   // the USD total when it is USD and in the not-converted line when not.
-  const noApp = {};
-  (p.unattributed || []).forEach(u => Object.entries(u.money_in || {}).forEach(([c, v]) => { noApp[c] = (noApp[c] || 0) + v; }));
+  // Every money figure here is USD with other currencies converted at each
+  // charge day's rate; only money with no rate (fx.unconverted) stays apart.
+  const noApp = {}, noAppLeft = {};
+  let noAppUsd = 0;
+  (p.unattributed || []).forEach(u => {
+    Object.entries(u.money_in || {}).forEach(([c, v]) => { noApp[c] = (noApp[c] || 0) + v; });
+    Object.entries((u.fx || {}).unconverted || {}).forEach(([c, v]) => { noAppLeft[c] = (noAppLeft[c] || 0) + v; });
+    noAppUsd += u.money_in_usd || 0;
+  });
   const hasNoApp = Object.keys(noApp).length > 0;
-  const totIn = earning.reduce((t, a) => t + a.money_in_usd, 0) + (noApp.USD || 0), totCost = sum('ai_cost_usd'), priorCost = sum('ai_cost_prior_usd');
-  const merged = Object.assign({}, noApp);
-  counted.forEach(a => Object.entries((a.money_in || {}).total || {}).forEach(([c, v]) => { merged[c] = (merged[c] || 0) + v; }));
+  const totIn = earning.reduce((t, a) => t + a.money_in_usd, 0) + noAppUsd, totCost = sum('ai_cost_usd'), priorCost = sum('ai_cost_prior_usd');
+  const merged = Object.assign({}, noAppLeft);
+  counted.forEach(a => Object.entries((a.fx || {}).unconverted || {}).forEach(([c, v]) => { merged[c] = (merged[c] || 0) + v; }));
   const other = _pfOther(merged);
+  const conv = _pfConv(_pfMergeConv(counted.map(a => (a.fx || {}).converted).concat((p.unattributed || []).map(u => (u.fx || {}).converted))));
   const hasMoney = earning.length > 0 || hasNoApp;
   const totDaily = (counted[0] && counted[0].daily || []).map((d, i) => ({day: d.day,
     money_in_usd: counted.reduce((t, a) => t + ((a.daily[i] || {}).money_in_usd || 0), 0),
     cost_usd: counted.reduce((t, a) => t + ((a.daily[i] || {}).cost_usd || 0), 0)}));
   const totMargin = hasMoney && !other ? totIn - totCost : null;
-  const totFloor = hasMoney && merged.USD != null ? totIn - totCost : null;
+  const totFloor = hasMoney && other && totIn > 0 ? totIn - totCost : null;
   const scale = Math.max(0.01, ...apps.map(a => Math.max(a.money_in_usd, a.ai_cost_usd)));
   const pct = v => v > 0 ? Math.max(1, 100 * v / scale).toFixed(1) : 0;
   const totPct = v => v > 0 ? Math.max(1, 100 * v / Math.max(0.01, totIn, totCost)).toFixed(1) : 0;
@@ -5627,22 +5652,25 @@ function renderPortfolio(p) {
     (storeFiltered ? `, ${p.store_filter.map(storeLabel).join(', ')} money only` : '');
   const trend = _pfTrend('AI cost', totCost, priorCost, days);
   const totalCard = counted.length ? `<article class="pf-card pf-total">
-      <header><span class="pf-name">Whole business</span>${_pfMargin(totMargin, other ? 'Money in more than one currency; nothing here converts currencies' : 'No money recorded for any app', totFloor, merged)}</header>
+      <header><span class="pf-name">Whole business</span>${_pfMargin(totMargin, other ? 'Money in a currency with no exchange rate' : 'No money recorded for any app', totFloor, merged)}</header>
       <div class="pf-total-body"><div>${_pfBars(totIn, totCost, totPct, hasMoney, costLabel)}
+        ${conv ? `<div class="pf-extra" title="Valued at each charge day's ECB rate; an estimate, not the store's payout">includes ${conv}</div>` : ''}
         ${other ? `<div class="pf-extra">plus ${other}, not converted</div>` : ''}
-        ${hasNoApp ? `<div class="pf-extra pf-noapp" title="Charges for products no app claims, counted in the lines above; the daily line leaves them out">No app: ${[noApp.USD != null ? _pfMoney(noApp.USD) : '', _pfOther(noApp)].filter(Boolean).join(', ')} of this</div>` : ''}
+        ${hasNoApp ? `<div class="pf-extra pf-noapp" title="Charges for products no app claims, counted in the lines above; the daily line leaves them out">No app: ${[noAppUsd > 0 ? _pfMoney(noAppUsd) : '', _pfOther(noAppLeft)].filter(Boolean).join(', ')} of this</div>` : ''}
         <footer>${esc(earning.length)} of ${esc(apps.length)} apps with money recorded${trend ? ' · ' + trend : ''}</footer></div>
         <div>${_pfSpark(totDaily, totTop)}</div></div>
     </article>` : '';
   const cardHtml = a => {
-    const oth = _pfOther(a.money_in.total);
-    const why = !a.money_recorded ? 'No charge has ever been recorded for this app, so a margin would only be its AI cost' : 'Money in more than one currency; nothing here converts currencies';
+    const oth = _pfOther((a.fx || {}).unconverted);
+    const cv = _pfConv((a.fx || {}).converted);
+    const why = !a.money_recorded ? 'No charge has ever been recorded for this app, so a margin would only be its AI cost' : 'Money in a currency with no exchange rate';
     const t = _pfTrend('cost', a.ai_cost_usd, a.ai_cost_prior_usd, days);
     const prior = t ? ' · ' + t : '';
     const per = a.callers ? ` · ${_pfMoney(a.ai_cost_usd / a.callers)} per caller` : '';
     return `<article class="pf-card${a.money_recorded ? '' : ' pf-dim'}" data-app="${esc(a.app)}">
-      <header><span class="pf-name" title="${esc(a.label)}">${esc(a.label)}</span>${a.money_recorded ? _pfMargin(a.margin_usd, why, a.margin_floor_usd, a.money_in.total) : '<span class="pf-margin">money not recorded</span>'}</header>
+      <header><span class="pf-name" title="${esc(a.label)}">${esc(a.label)}</span>${a.money_recorded ? _pfMargin(a.margin_usd, why, a.margin_floor_usd, (a.fx || {}).unconverted) : '<span class="pf-margin">money not recorded</span>'}</header>
       ${_pfBars(a.money_in_usd, a.ai_cost_usd, pct, a.money_recorded, costLabel)}
+      ${cv ? `<div class="pf-extra" title="Valued at each charge day's ECB rate; an estimate, not the store's payout">includes ${cv}</div>` : ''}
       ${oth ? `<div class="pf-extra">plus ${oth}, not converted</div>` : ''}
       ${_pfSpark(a.daily, sparkTop)}
       <footer>${esc((a.callers || 0).toLocaleString())} ${a.callers === 1 ? 'caller' : 'callers'} · ${esc((a.calls || 0).toLocaleString())} ${a.calls === 1 ? 'call' : 'calls'}${per}${prior}</footer>
@@ -5657,7 +5685,7 @@ function renderPortfolio(p) {
   if (quiet.length) notes.push(`Nothing in this window: ${quiet.map(a => esc(a.label)).join(', ')}.`);
   (p.unattributed || []).forEach(u => notes.push(
     `Money with no app: ${Object.entries(u.money_in).map(([c, v]) => `${esc(c)} ${esc(v)}`).join(', ')} from ${esc(u.product_id)}, in the whole business (add it to an app's entitlement_products, or give the app the bundle id it starts with, to place it).`));
-  notes.push('Money in is gross store charges in Production, before commission, and includes stats-excluded accounts; AI cost leaves them out, as Overview does.');
+  notes.push('Money in is gross store charges in Production, before commission, and includes stats-excluded accounts; AI cost leaves them out, as Overview does. Charges in other currencies are shown in USD at the ECB rate for the day of each charge, an estimate rather than what the store pays out.');
   document.getElementById('pf-foot').innerHTML = notes.map(n => `<div>${n}</div>`).join('');
   const mx = document.getElementById('pf-matrix');
   if (mx) mx.innerHTML = _pfMatrixHtml(p.matrix);
