@@ -375,6 +375,13 @@
           "models": {
             "default": "anthropic/claude-opus-5-5"
           }
+        },
+        "cm_quick_task": {
+          "label": "Quick task writer (/goal, /loop or message)",
+          "thinking": "disabled",
+          "models": {
+            "default": "anthropic/claude-sonnet-5-5"
+          }
         }
       }
     }

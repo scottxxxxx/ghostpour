@@ -307,7 +307,9 @@ apps:
     # fields of a /loop run and gets back a loop prompt (call_type
     # cm_loop_prompt, config/remote/contextmeter/loop-writer.json). A menu
     # bar app has no Sign in with Apple, so it comes through the anonymous
-    # door with a stored install_id UUID. The bundle id is NOT in
+    # door with a stored install_id UUID. A second call, cm_quick_task
+    # (2026-12-19, contextmeter/quick-task.json), turns a request into one
+    # /goal, /loop or message line under the same budget. The bundle id is NOT in
     # CZ_APPLE_BUNDLE_ID and does not need to be.
     anonymous_accounts: true
     strict_app_claim: true        # a token minted for another app is refused
