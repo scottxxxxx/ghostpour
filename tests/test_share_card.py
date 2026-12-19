@@ -105,7 +105,7 @@ def test_the_top_item_is_urgent_first_then_earliest_due_and_reads_as_due_who_to_
 def test_item_line_drops_unknown_parts_and_caps_at_88_on_a_word_boundary():
     assert item_line({"task": "Ship it", "owner": "Multiple"}, "en") == "Ship it"
     assert item_line({"task": "Ship it", "owner": "Ana", "deadline": "before the pilot starts, whenever that is"}, "en") == "Ana to ship it"
-    assert item_line({"task": "Ship it", "deadline": "2026-12-25"}, "en").startswith("Due Fri 25 Dec: ship it")
+    assert item_line({"task": "Ship it", "deadline": "2037-12-25"}, "en").startswith("Due Fri 25 Dec: ship it")
     long = {"task": "word " * 40, "owner": "Ana", "deadline": "Friday"}
     line = item_line(long, "en")
     assert len(line) <= 88 and line.endswith("…") and not line.endswith(" …")
@@ -283,7 +283,7 @@ def test_a_duration_is_not_a_day_and_never_gets_a_due_prefix():
 def test_real_days_and_dates_still_label_and_localize():
     assert item_line({"task": "Ship it", "deadline": "Thursday"}, "en") == "Due Thu: ship it"
     assert item_line({"task": "Ship it", "deadline": "jueves"}, "es") == "Para el jue: ship it"
-    assert item_line({"task": "Ship it", "deadline": "2026-12-25"}, "en").startswith("Due Fri 25 Dec")
+    assert item_line({"task": "Ship it", "deadline": "2037-12-25"}, "en").startswith("Due Fri 25 Dec")
 
 
 # --- render-time translation of the quoted content ------------------------------
